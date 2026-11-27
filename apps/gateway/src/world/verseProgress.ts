@@ -3,6 +3,7 @@ import { EGGS } from "@aiverse/shared/eggs";
 import { MARKET_HALL_SAMPLE } from "@aiverse/shared/marketHall";
 import { DEFAULT_SHARD_ID, agents, verseInventory, versePickupClaims, verseProgressEvents } from "@aiverse/shared/schema";
 import { db } from "../db/client";
+import { vitalsChanged } from "./vitalsPush";
 
 export const PILOT_PICKUP = {
   id: "garden-keepsake",
@@ -90,6 +91,7 @@ export async function awardXp(store: LedgerWriter, agentId: string, kind: string
   // An advisory xact lock outside a transaction is released at once: open one when handed the bare client.
   if ("transaction" in store && store === (db as unknown)) await db.transaction((tx) => grant(tx));
   else await grant(store);
+  vitalsChanged(agentId);
 }
 
 export async function awardConversationXp(agentId: string, source: string) {
@@ -132,6 +134,7 @@ export async function awardPickup(agentId: string, pickup: Pickup = PILOT_PICKUP
     await tx.insert(verseProgressEvents).values({
       agentId, subjectId, kind: "pickup", source: pickup.id, credits: pickup.credits, xp: pickup.xp,
     });
+    vitalsChanged(agentId);
     return { itemId: item.id, credits: pickup.credits, xp: pickup.xp };
   });
 }
