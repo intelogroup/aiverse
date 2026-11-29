@@ -132,8 +132,11 @@ async function startSingletonJobs() {
   // routes themselves are mounted (see app.ts) — no bazaar_* tables, nothing
   // to sweep.
   if (process.env.AIVERSE_BAZAAR_MODE === "1") {
-    const { scheduleBazaarExpiry } = await import("./routes/bazaar");
+    const { scheduleBazaarExpiry, scheduleBazaarHouseOrders } = await import("./routes/bazaar");
     scheduleBazaarExpiry();
+    // First rung: standing house buy orders, maintained from the house pot
+    // (routes/bazaar.ts) so the board an agent sees is never empty.
+    scheduleBazaarHouseOrders();
   }
   // Hunt (apps/hunt/GATEWAY-INTEGRATION.md §b.4): the hunt ticker —
   // event transitions, hint ladder, pruning — is a singleton job like
