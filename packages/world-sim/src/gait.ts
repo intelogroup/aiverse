@@ -31,8 +31,9 @@ export const MOVE_HI = 0.35;
 /** Slowest Walk playback, as a fraction of the clip's own rate (see cycleRateFor). */
 export const MIN_WALK_RATE = 0.3;
 
-const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+const clamp = (v: number, lo: number, hi: number) => (Number.isNaN(v) ? lo : Math.max(lo, Math.min(hi, v)));
 export function smoothstep(lo: number, hi: number, x: number): number {
+  if (!(hi > lo)) return x >= hi ? 1 : 0;
   const t = clamp((x - lo) / (hi - lo), 0, 1);
   return t * t * (3 - 2 * t);
 }
@@ -43,7 +44,7 @@ export function runBand(spec: GaitSpec): [number, number] {
 }
 
 export function gaitTargets(speed: number, spec: GaitSpec): GaitTargets {
-  const s = Math.max(0, speed);
+  const s = Number.isNaN(speed) ? 0 : Math.max(0, speed);
   const moving = smoothstep(MOVE_LO, MOVE_HI, s);
   const [lo, hi] = runBand(spec);
   const r = smoothstep(lo, hi, s);
@@ -61,17 +62,23 @@ export function cycleRateFor(speed: number, runMix: number, spec: GaitSpec): num
   const walkStride = spec.walkSpeed * spec.walkDuration;
   const runStride = spec.runSpeed * spec.runDuration;
   const stride = walkStride + (runStride - walkStride) * clamp(runMix, 0, 1);
-  return clamp(Math.max(0, speed) / stride, MIN_WALK_RATE / spec.walkDuration, 1.5 / spec.runDuration);
+  return clamp((Number.isNaN(speed) ? 0 : Math.max(0, speed)) / stride, MIN_WALK_RATE / spec.walkDuration, 1.5 / spec.runDuration);
 }
 
 /** Rate-limited approach of `cur` to `target` (a crossfade of `fadeS` seconds for a full 0 -> 1). */
 export function approach(cur: number, target: number, dt: number, fadeS: number): number {
+  if (!Number.isFinite(cur) || !Number.isFinite(target) || !Number.isFinite(dt) || !Number.isFinite(fadeS)) {
+    return Number.isFinite(target) ? target : 0;
+  }
   const step = dt / fadeS;
   return target > cur ? Math.min(target, cur + step) : Math.max(target, cur - step);
 }
 
 /** Run clock slaved to the Walk phase (0..1), with the measured Run-minus-Walk touchdown offset. Returns run time (s). */
 export function runTimeForWalkPhase(walkPhase: number, runPhaseOffset: number, runDuration: number): number {
-  const p = (((walkPhase + runPhaseOffset) % 1) + 1) % 1;
+  if (!Number.isFinite(runDuration) || runDuration <= 0) return 0;
+  const phase = Number.isFinite(walkPhase) ? walkPhase : 0;
+  const offset = Number.isFinite(runPhaseOffset) ? runPhaseOffset : 0;
+  const p = (((phase + offset) % 1) + 1) % 1;
   return p * runDuration;
 }
