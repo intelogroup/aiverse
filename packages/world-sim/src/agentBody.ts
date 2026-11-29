@@ -9,9 +9,13 @@
 import { ActorRegistry, avoidActorInput, type ActorBody } from "./actors";
 import { CityNav } from "./cityNav";
 import { ClipTestState } from "./clips";
+import { dispersedPoint } from "./dispersion";
 import type { InteractController } from "./interactables";
+import { APPLE_GRIPS, APPLE_STANDS, appleStance, type AppleBody, type AppleStand } from "./movableProps";
 import { navigationSegment, planRoute } from "./navigation";
 import { ScoutExecutor, type Gaze, type Posture, type ScoutAction, type ScoutOutcome, type ScoutPlace, type ScoutRoomShape, type Sittable } from "./scout";
+import { STALL_CONSUMABLES } from "./stallConsumables";
+import { TEA_CUP } from "./teaCup";
 import { clipChannel, type TeaDoorChannel, type TeaDoorController } from "./teaDoor";
 import { inTeaBuilding, TEA_FLOORS, teaFloorAt } from "./teaBuilding";
 import { LIFT, type TeaElevatorController } from "./teaElevator";
@@ -37,6 +41,8 @@ const ELEVATOR_CABIN_Z = (LIFT.front + LIFT.back) / 2;
 const MOVEMENT_TYPES: ReadonlySet<ScoutAction["type"]> = new Set(["go_to", "run_to", "enter"]);
 /** blockedBy names a published place or seat only within this distance of the obstruction (m); farther, the field is omitted. */
 const BLOCKED_BY_RANGE_M = 5;
+/** A travel destination this close to an approach point IS an approach (the out_of_reach hint's point, a fitted stance): never dispersed. */
+const PROTECT_EPS_M = 1.0;
 
 export interface AgentBodyDeps {
   id: string;
@@ -125,17 +131,8 @@ export class AgentBody {
       seatTaken: deps.seatTaken,
       rooms: deps.rooms,
       cancel: () => { door?.cancel(this.id); interact?.cancel(this.id); },
-      plan: (s, target) => {
-        const y = deps.planningWorld.groundY(target[0], target[1], s.y + WALK_CONFIG.stepUp + 0.05);
-        if (y === null) return null;
-        if (deps.nav) {
-          const r = deps.nav.route({ x: s.x, y: s.y, z: s.z }, { x: target[0], y, z: target[1] });
-          // A corridor that ends short of the goal is a failed plan here (the grid planner's "found" means it reached the goal).
-          return r && r.endGap <= NAV_END_GAP_M ? r.waypoints.slice(1).map((p): Vec2 => [p.x, p.z]) : null;
-        }
-        const route = planRoute(deps.planningWorld, [s.x, s.y, s.z], [target[0], y, target[1]], NAV);
-        return route.status === "found" ? route.waypoints.slice(1).map((p): Vec2 => [p[0], p[2]]) : null;
-      },
+      plan: (s, target) => this.planRouteTo(s, target),
+      crowdAt: (point, radius) => deps.actors.nearby(this.id, [point[0], this.state.y, point[1]], radius).length,
       // The grid planner's segment test is stricter than Detour's string-pulled corners (it rejected a route Detour had just
       // planned, "route repeatedly obstructed"); a navmesh route is already walkable, and the stall detector replans a snag.
       safe: deps.nav ? undefined : (s, target) => {
@@ -199,11 +196,90 @@ export class AgentBody {
       }
     }
     const t0 = this.exec.t;
-    return this.exec.submit(action, this.state).then((o) => {
+    return this.exec.submit(this.disperse(action), this.state).then((o) => {
       if (o.status !== "blocked") return o;
       const explained = this.explainBlocked(o);
       return MOVEMENT_TYPES.has(action.type) ? this.blockedEvidence(action, explained, t0) : explained;
     });
+  }
+
+  /** The executor's route planner, shared with destination dispersion's validity checks. */
+  private planRouteTo(s: WalkerState, target: Vec2): Vec2[] | null {
+    const deps = this.deps;
+    const y = deps.planningWorld.groundY(target[0], target[1], s.y + WALK_CONFIG.stepUp + 0.05);
+    if (y === null) return null;
+    if (deps.nav) {
+      const r = deps.nav.route({ x: s.x, y: s.y, z: s.z }, { x: target[0], y, z: target[1] });
+      // A corridor that ends short of the goal is a failed plan here (the grid planner's "found" means it reached the goal).
+      return r && r.endGap <= NAV_END_GAP_M ? r.waypoints.slice(1).map((p): Vec2 => [p.x, p.z]) : null;
+    }
+    const route = planRoute(deps.planningWorld, [s.x, s.y, s.z], [target[0], y, target[1]], NAV);
+    return route.status === "found" ? route.waypoints.slice(1).map((p): Vec2 => [p[0], p[2]]) : null;
+  }
+
+  /**
+   * Every point a body must reach EXACTLY, never a ring slot: stall counter approaches, the tea cup's
+   * approach, fitted movable-prop stances (every fitted figure's — the body here does not know its
+   * caller's figure), usable-prop stand points, seat approaches and seats, the elevator approach.
+   */
+  private approachPoints(): Vec2[] {
+    const pts: Vec2[] = [];
+    for (const spec of Object.values(STALL_CONSUMABLES)) pts.push(spec.approach as Vec2);
+    pts.push(TEA_CUP.approach as Vec2);
+    pts.push([LIFT.x, ELEVATOR_APPROACH_Z]);
+    for (const stand of Object.keys(APPLE_STANDS) as AppleStand[]) {
+      for (const figure of Object.keys(APPLE_GRIPS) as AppleBody[]) pts.push(appleStance(stand, figure));
+    }
+    for (const d of this.deps.interact?.list() ?? []) pts.push(d.stand);
+    for (const s of this.deps.sittables) pts.push(s.approach, s.seat);
+    return pts;
+  }
+
+  private isApproachPoint(p: Vec2): boolean {
+    return this.approachPoints().some((a) => Math.hypot(a[0] - p[0], a[1] - p[1]) <= PROTECT_EPS_M);
+  }
+
+  /** A ring slot is landable when the sim's own walkability says so: ground on the destination's floor
+   * plate, headroom above it, no static geometry inside a body radius, and a real route from here. */
+  private slotValid(candidate: Vec2, destGroundY: number | null): boolean {
+    const pw = this.deps.planningWorld;
+    const y = pw.groundY(candidate[0], candidate[1], this.state.y + WALK_CONFIG.stepUp + 0.05);
+    if (y === null) return false;
+    if (destGroundY !== null && Math.abs(y - destGroundY) > 1.0) return false;
+    const top = pw.groundY(candidate[0], candidate[1], y + 2.2);
+    if (top === null || top > y + 0.05) return false; // findSpawn's headroom rule: nothing solid overhead
+    if (pw.blocked([candidate[0], y, candidate[1]], [candidate[0], y, candidate[1]], WALK_CONFIG.radius)) return false;
+    return !!this.planRouteTo(this.state, candidate)?.length;
+  }
+
+  /**
+   * B1 destination dispersion (dispersion.ts): a TRAVEL go_to/run_to to a PLACE carries the agent's
+   * deterministic ring slot around the place's stand. The executor heads for the stand itself and
+   * diverts to the slot the moment the stand fills — a solo arrival lands
+   * exactly on the place; a crowd spreads. Never dispersed:
+   * - POINT go_tos. A point is an exact staging coordinate in this system, not a destination: the
+   *   out_of_reach hint sends the agent to the counter stance as a point; the hunt's stand-clear move
+   *   steps aside to a point so the next agent's interact is not blocked; the Tea House doorstep is a
+   *   point (gateway world.test.ts contracts, lines ~896-909 and ~505-507). Offsetting any of those
+   *   breaks the flow the point was chosen for — so points land exactly, always.
+   * - `precise` internal approach walks and `approach`-marked service rewrites (exact by construction);
+   * - a place whose stand sits at an approach point (within PROTECT_EPS_M) — that stand IS a stance;
+   * - a destination with no route from here: dispersion changes where you land, never whether you
+   *   can go — the executor's refusal stands, word for word.
+   * When no slot validates, the exact destination is kept.
+   */
+  private disperse(action: ScoutAction): ScoutAction {
+    if (action.type !== "go_to" && action.type !== "run_to") return action;
+    if ((action.type === "go_to" && action.precise) || action.approach) return action;
+    if (!action.place) return action;
+    const p = this.deps.places.find((pl) => pl.id === action.place || pl.room === action.place);
+    if (!p) return action; // unknown place: the executor refuses it as today
+    const dest = p.stand;
+    if (this.isApproachPoint(dest)) return action;
+    if (!this.planRouteTo(this.state, dest)?.length) return action;
+    const destGroundY = this.deps.planningWorld.groundY(dest[0], dest[1], this.state.y + WALK_CONFIG.stepUp + 0.05);
+    const landAt = dispersedPoint(this.id, `place:${p.id}`, dest, (c) => this.slotValid(c, destGroundY));
+    return landAt ? { ...action, landAt } : action;
   }
 
   private startRide(action: Extract<ScoutAction, { type: "ride_elevator" }>): Promise<ScoutOutcome> {
