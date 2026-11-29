@@ -60,7 +60,8 @@ export function noteObservation(visitId: string, obs: unknown): void {
   }
   if (typeof o.insideRoom === "string" && t.places.size < MAX_PLACES && !t.places.has(o.insideRoom)) t.places.set(o.insideRoom, o.insideRoom);
   // heard[] repeats the last 60 s when the agent polls without a cursor: count each line once, by its sequence number.
-  for (const h of o.heard ?? []) {
+  // A malformed sim payload can carry a non-array heard (number/object/boolean): iterating it would throw and break the observe.
+  for (const h of Array.isArray(o.heard) ? o.heard : []) {
     if (!isNum(h?.seq) || h.seq <= t.heardSeq) continue;
     t.heardSeq = h.seq;
     t.heardLines++;
