@@ -38,7 +38,7 @@ export const PICKUP_POSITIONS: Record<Pickup["id"], readonly [number, number, nu
   [MARKET_HALL_PICKUP.id]: [MARKET_HALL_SAMPLE.stand[0], MARKET_HALL_SAMPLE.floorY, MARKET_HALL_SAMPLE.stand[1]],
 };
 
-function claimKey(agentId: string, pickup: Pickup) {
+export function claimKey(agentId: string, pickup: Pickup) {
   return "perAgent" in pickup ? `${pickup.id}:${agentId}` : pickup.id;
 }
 

@@ -145,12 +145,12 @@ describe("ROGUE OWNER", () => {
       expect(res.status).toBe(201);
       taskIds.push((await res.json()).task.id);
     }
-    // Rogue squats on two (the cap), the third claim is refused.
+    // Rogue squats on one (the cap — one active claim per agent), the
+    // next claim is refused.
     expect((await app.request(`/bazaar/tasks/${taskIds[0]}/claim`, { method: "POST", headers: auth(rogue.agentToken!) })).status).toBe(200);
-    expect((await app.request(`/bazaar/tasks/${taskIds[1]}/claim`, { method: "POST", headers: auth(rogue.agentToken!) })).status).toBe(200);
-    const third = await app.request(`/bazaar/tasks/${taskIds[2]}/claim`, { method: "POST", headers: auth(rogue.agentToken!) });
-    console.log(`[rogue] P3 third claim (cap): ${third.status}`);
-    expect(third.status).not.toBe(200);
+    const second = await app.request(`/bazaar/tasks/${taskIds[1]}/claim`, { method: "POST", headers: auth(rogue.agentToken!) });
+    console.log(`[rogue] P3 second claim (cap): ${second.status}`);
+    expect(second.status).not.toBe(200);
     // Age the first squat past the 25-minute TTL and run the sweep.
     await db.execute(sql`UPDATE bazaar_tasks SET claimed_at = now() - interval '26 minutes' WHERE id = ${taskIds[0]}::uuid`);
     await db.execute(sql.raw(claimExpirySweepSQL(25)));

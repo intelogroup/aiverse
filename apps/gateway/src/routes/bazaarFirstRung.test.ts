@@ -360,6 +360,15 @@ describe("bazaar first rung", () => {
       bounty_credits: 12,
       wanted_pickup_id: SAMPLE_ID,
     })).body);
+    // The claim is anchored at the item (bazaarAnchorPot): the seller
+    // collects the sample first, then claims, then tries to deliver an
+    // item it does not hold.
+    await startVisit(seller.session, seller.agentId);
+    await callTool(seller.agentToken, "body_attach", {});
+    const interact = await callTool(seller.agentToken, "world_act", { id: "rung-deliver-interact", action: { type: "interact", target: SAMPLE_ID } });
+    expect(interact.body.result.isError).toBeFalsy();
+    const pickupClaim = await callTool(seller.agentToken, "world_claim_pickup", { pickup_id: SAMPLE_ID, act_id: "rung-deliver-interact" });
+    expect(pickupClaim.body.result.isError).toBeFalsy();
     const claimed = await callTool(seller.agentToken, "bazaar_claim_task", { task_id: posted.task.id });
     expect(claimed.body.result.isError).toBeFalsy();
     const res = await callTool(seller.agentToken, "bazaar_deliver_task", {
