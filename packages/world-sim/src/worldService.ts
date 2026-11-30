@@ -1,5 +1,5 @@
 import { APPLE_APPROACH, APPLE_GRIPS, APPLE_ID, APPLE_PICKUP, APPLE_RECEIVING, APPLE_STANDS, appleBody, appleCenter, appleStance, type AppleFrame, type AppleStand } from "./movableProps";
-import { isStallConsumable, STALL_CONSUMABLES, STALL_FINISH_S, STALL_MOUTH_S, STALL_PICKUP_S, STALL_REACH, STALL_RETURN_S, type StallConsumableId, type StallFrame } from "./stallConsumables";
+import { isStallConsumable, STALL_CONSUMABLES, STALL_ENGAGE_M, STALL_FINISH_S, STALL_MOUTH_S, STALL_PICKUP_S, STALL_SERVE_M, STALL_RETURN_S, type StallConsumableId, type StallFrame } from "./stallConsumables";
 import { TEA_CUP, type CupAction } from "./teaCup";
 // worldService.ts — the agent-facing surface of the server sim: attach a body, send actions, read senses.
 //
@@ -423,29 +423,70 @@ export class WorldService {
     if (s.body.busy || s.body.snapshot().posture !== "standing" || this.appleHolder === agentId || this.cupHolder === agentId || this.appleRun?.id === agentId) {
       return refuse("stand still with an empty hand before using the stall");
     }
-    if (distance > STALL_REACH || Math.abs(st.y - (position[1] - 0.9)) > 0.25) {
+    if (distance > STALL_ENGAGE_M || Math.abs(st.y - (position[1] - 0.9)) > 0.25) {
       return refuse(`out_of_reach: go_to {point:[${x},${z}]} first`);
     }
     if (this.movementEnergy && s.exhausted && distance > 0.025) return refuse("rest before approaching the stall");
     const run: StallRun = { agentId, rec };
     stock.run = run;
     const perform = async () => {
-      const approach = await s.body.act({ type: "go_to", point: [x, z], precise: true });
-      if (stock.run !== run) return;
-      const ready = approach.ok && !this.sim.world.blocked([st.x, st.y, st.z], [x, st.y, z], 0.32)
-        && Math.hypot(st.x - x, st.z - z) <= 0.04;
-      if (ready) {
+      // Serve from a stance: face the counter, run the serve clock, settle with the verb. The
+      // exact stance keeps the historical snap (the body already stands within 0.04 m of it);
+      // a neighbourhood stance serves the body where it stands — within reach, clear line.
+      const serve = async (sx: number, sz: number): Promise<boolean> => {
         const face = await s.body.act({ type: "face", headingDeg: 0 });
-        if (stock.run !== run) return;
-        if (face.ok) {
-          st.x = x;
-          st.z = z;
-          run.startedAt = this.sim.t;
-          const outcome = await s.body.act({ type: "wait", seconds: STALL_FINISH_S });
+        if (stock.run !== run) return true;
+        if (!face.ok) return false;
+        if (Math.hypot(st.x - sx, st.z - sz) <= 0.04) { st.x = sx; st.z = sz; }
+        run.startedAt = this.sim.t;
+        const outcome = await s.body.act({ type: "wait", seconds: STALL_FINISH_S });
+        if (stock.run !== run) return true;
+        stock.run = undefined;
+        this.settle(rec, { ...outcome, target: id, detail: outcome.ok ? spec.verb : outcome.detail });
+        return true;
+      };
+      // The serve is judged against the counter SEGMENT, not the engage gate and not one
+      // exact cell (the B2 fix, re-implemented on main — cf. unmerged #389's stance set):
+      // the body serves when it stands in front of the counter (not behind it), within
+      // STALL_SERVE_M of the segment the approach point sits on, with a clear line to the
+      // nearest segment point. A wall or the counter itself on the line still refuses.
+      const SEG_HALF = 1.5;
+      const nearestSeg = (): [number, number] => [Math.max(x - SEG_HALF, Math.min(x + SEG_HALF, st.x)), z];
+      const servable = () => {
+        if (st.z > z + 0.25) return false; // behind the counter line: not a serving position
+        const [sx, sz] = nearestSeg();
+        return Math.hypot(st.x - sx, st.z - sz) <= STALL_SERVE_M
+          && !this.sim.world.blocked([st.x, st.y, st.z], [sx, st.y, sz], 0.32);
+      };
+      const tryServe = async (): Promise<boolean> => {
+        if (!servable()) return false;
+        const [sx, sz] = nearestSeg();
+        return serve(sx, sz);
+      };
+      // 1) Serve in place first: a crowd parked on the exact cell displaces every walk
+      //    toward it, and the soak's agents typically already stand within reach of the
+      //    segment — walking closer only risks the plug.
+      if (await tryServe()) return;
+      if (stock.run !== run) return;
+      // 2) Walk at the segment ENDS first: the plug is thickest at its centre (a body
+      //    displaced due south stalls at the surface, still outside serve reach) and
+      //    thins toward the ends of the counter frontage — a walk at an end stalls
+      //    diagonally, usually inside serve reach of the segment. Then the nearest
+      //    segment point, then a retreat to the front apron (open ground) and one more
+      //    approach — bodies routed around a flank get a second run at it. Precise
+      //    walks fail fast when stalled, so the sequence stays bounded; a shorter
+      //    second pass follows, because the body's own attempts shuffle the plug and
+      //    a stance that was walled off on the first pass is often open on the next.
+      const passes: [number, number][][] = [
+        [[x - SEG_HALF, z], [x + SEG_HALF, z], nearestSeg(), [x, z - 2.2], nearestSeg()],
+        [[x - SEG_HALF, z], [x + SEG_HALF, z], nearestSeg()],
+      ];
+      for (const walks of passes) {
+        for (const [wx, wz] of walks) {
+          await s.body.act({ type: "go_to", point: [wx, wz], precise: true });
           if (stock.run !== run) return;
-          stock.run = undefined;
-          this.settle(rec, { ...outcome, target: id, detail: outcome.ok ? spec.verb : outcome.detail });
-          return;
+          if (await tryServe()) return;
+          if (stock.run !== run) return;
         }
       }
       stock.run = undefined;

@@ -295,10 +295,12 @@ export type ScoutAction =
   // target (the place's stand) and diverts to landAt the moment the stand is full
   // (see the dispersion decision in the movement step). It never changes the resolved target's
   // identity: outcome.target stays the place id either way.
-  | { type: "go_to"; place?: string; point?: Vec2; body?: string; precise?: true; approach?: true; landAt?: Vec2 }
+  // `landAtDirect` (arrival.ts): the landAt point is a RESERVED stance, claimed before the walk —
+  // the body heads straight for it from the first step instead of aiming at the stand and diverting.
+  | { type: "go_to"; place?: string; point?: Vec2; body?: string; precise?: true; approach?: true; landAt?: Vec2; landAtDirect?: true }
   | { type: "grab"; target: string }
   | { type: "place"; target: string; surface: string }
-  | { type: "run_to"; place?: string; point?: Vec2; body?: string; approach?: true; landAt?: Vec2 }
+  | { type: "run_to"; place?: string; point?: Vec2; body?: string; approach?: true; landAt?: Vec2; landAtDirect?: true }
   | { type: "enter"; place: string }
   | { type: "face"; point?: Vec2; headingDeg?: number; body?: string }
   | { type: "wait"; seconds: number }
@@ -431,6 +433,13 @@ export interface ExecutorDeps {
   plan?: (state: WalkerState, target: Vec2) => Vec2[] | null;
   /** B1 dispersion: how many OTHER bodies are within `radius` of a point right now. Absent = no crowd signal (travel acts then land exactly). */
   crowdAt?: (point: Vec2, radius: number) => number;
+  /**
+   * Final-approach arrival (arrival.ts): true when a stalled travel body is already functionally
+   * AT its destination (within the functional radius of the place's stand, clear line), so a
+   * blocked / timeout settle becomes `arrived`. Consulted only at movement settle points for
+   * go_to / run_to. Absent = today's settles stand.
+   */
+  functionalArrival?: (state: WalkerState, targetId: string | undefined) => boolean;
   safe?: (state: WalkerState, target: Vec2) => boolean;
   avoid?: (state: WalkerState, wanted: WalkInput) => WalkInput;
   places: ScoutPlace[];
@@ -567,13 +576,18 @@ export class ScoutExecutor {
         // A travel act carrying a ring slot (landAt) still heads for the stand itself; the slot is
         // only a diversion if the place gets crowded while it walks (movement step). The resolved
         // target id is untouched either way, so arrival registers the place.
+        // A RESERVED stance (landAtDirect, arrival.ts) is different: the stance is this body's own
+        // from the first step — aiming at the stand first would walk it into somebody else's claim.
         const slot = action.type !== "enter" && action.landAt ? action.landAt : undefined;
-        const dist = Math.hypot(target.pos[0] - state.x, target.pos[1] - state.z);
+        const direct = !!slot && action.type !== "enter" && action.landAtDirect === true;
+        const goal = direct ? slot : target.pos;
+        const dist = Math.hypot(goal[0] - state.x, goal[1] - state.z);
         const run = action.type === "run_to";
         return this.begin(action, state, {
-          target: target.pos,
+          target: goal,
           targetId: target.id,
           ...(slot ? { standTarget: target.pos, slotTarget: slot } : {}),
+          ...(direct ? { slotDecided: true } : {}),
           run,
           tLeft: Math.min(240, dist / (run ? 1.6 : 0.8) + 25),
           bestDist: dist,
@@ -761,6 +775,22 @@ export class ScoutExecutor {
   }
 
   /**
+   * Final-approach arrival (arrival.ts): when the host's functional-arrival check says a stalled
+   * travel body is already AT its place, settle `arrived` instead of the failure the caller was
+   * about to settle. Travel acts only — enter / interact / sit keep their exact settles, and a
+   * point / precise / approach walk is an exact staging contract, never a functional arrival.
+   */
+  private tryFunctionalArrival(p: Pending, state: WalkerState): boolean {
+    if (p.action.type !== "go_to" && p.action.type !== "run_to") return false;
+    const flags = p.action as { precise?: true; approach?: true; place?: string };
+    if (flags.precise || flags.approach || !flags.place) return false;
+    if (!this.deps.functionalArrival?.(state, p.targetId)) return false;
+    state.vx = state.vz = state.speed = 0;
+    this.settle({ ok: true, status: "arrived", target: p.targetId });
+    return true;
+  }
+
+  /**
    * While sitting down / seated / standing up, the figure renders at the
    * seat (blended from the approach point), NOT at the parked walker state.
    * `drop` is the figure root's y offset: seatHeight - hipsY at blend 1
@@ -896,6 +926,7 @@ export class ScoutExecutor {
           return;
         }
         if (p.tLeft <= 0) {
+          if (this.tryFunctionalArrival(p, state)) return;
           this.settle({ ok: false, status: "timeout", target: p.targetId });
           step(state, ZERO_INPUT, dt, world);
           return;
@@ -931,6 +962,7 @@ export class ScoutExecutor {
         if (routed && !p.route) {
           const route = this.deps.plan!(state, target);
           if (!route?.length) {
+            if (this.tryFunctionalArrival(p, state)) return;
             state.vx = state.vz = state.speed = 0;
             this.settle({ ok: false, status: "blocked", detail: "no safe route", target: p.targetId });
             return;
@@ -945,7 +977,9 @@ export class ScoutExecutor {
           p.route = undefined;
           p.replans = (p.replans ?? 0) + 1;
           state.vx = state.vz = state.speed = 0;
-          if (p.replans > 8) this.settle({ ok: false, status: "blocked", detail: "route repeatedly obstructed" });
+          if (p.replans > 8) {
+            if (!this.tryFunctionalArrival(p, state)) this.settle({ ok: false, status: "blocked", detail: "route repeatedly obstructed" });
+          }
           return;
         }
         const { input: wanted, arrived: waypointArrived } = moveToIntent(state, waypoint,
@@ -1014,13 +1048,15 @@ export class ScoutExecutor {
             p.route = undefined; p.replans = (p.replans ?? 0) + 1; p.staleFor = 0; p.bestDist = Infinity;
             return;
           }
-          this.settle({
-            ok: false,
-            status: "blocked",
-            target: p.targetId,
-            detail: `no progress for 2.5 s, ${dist.toFixed(1)} m out`,
-            stalledForMs: Math.round(p.staleFor * 1000),
-          });
+          if (!this.tryFunctionalArrival(p, state)) {
+            this.settle({
+              ok: false,
+              status: "blocked",
+              target: p.targetId,
+              detail: `no progress for 2.5 s, ${dist.toFixed(1)} m out`,
+              stalledForMs: Math.round(p.staleFor * 1000),
+            });
+          }
         }
         return;
       }

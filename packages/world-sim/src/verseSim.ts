@@ -5,6 +5,7 @@
 // later apps/sim) fills the collision sets and the world data; this class only simulates.
 import { DOOR_KEY_PREFIX, doorBox, doorKey, HouseDoor } from "./houseDoor";
 import { ActorRegistry } from "./actors";
+import { ArrivalReservations } from "./arrival";
 import { AgentBody, SUBSTEP_S, BODY_HEIGHT_M, type AgentBodyDeps } from "./agentBody";
 import { BODY_REMY } from "./bodies";
 import type { CityNav } from "./cityNav";
@@ -55,6 +56,8 @@ export class VerseSim {
   private readonly planningWorld: World;
   /** Mover registry (shares the walk colliders' registry, TTL on the sim clock so a paused sim does not expire bodies). */
   private readonly actors: ActorRegistry;
+  /** Arrival-stance reservations (arrival.ts): one per world, shared by every body. */
+  readonly arrivals = new ArrivalReservations();
 
   constructor() {
     this.actors = new ActorRegistry(2000, () => this.t * 1000);
@@ -146,6 +149,7 @@ export class VerseSim {
       planningWorld: this.planningWorld,
       nav: this.nav,
       actors: this.actors,
+      arrivals: this.arrivals,
       places: this.data.places,
       sittables: this.data.sittables,
       seatTaken: (seat) => this.seatTakenBy(seat, opts.id),

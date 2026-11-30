@@ -9,6 +9,25 @@ export function isStallConsumable(id: unknown): id is StallConsumableId {
 }
 
 export const STALL_REACH = 1.25;
+/**
+ * An interact may ENGAGE from this far out (m): the service's internal approach then walks the
+ * body to the counter. The old shape refused beyond STALL_REACH even when the stance cell
+ * was free and the internal approach could have served — the gate fired before the approach ran
+ * (SOAK-FIX-PHASE0 §B2). A crowd plug displaces arriving bodies up to ~3.5 m, so the gate sits
+ * at 5 m — within sight of the stall — while serving itself is judged within
+ * STALL_SERVE_M of the counter segment (see useStall).
+ */
+export const STALL_ENGAGE_M = 5.0;
+/**
+ * The serve itself is judged within this distance (m) of the counter segment (see
+ * useStall): the stance neighbourhood. A walked-in crowd plug is physically
+ * impenetrable — arriving bodies stall at its surface, measured 1.6-2.6 m from the
+ * segment across the arrival-gate battery's draws — so a serve radius of STALL_REACH
+ * (the exact stance) starves every crowded stall (Phase 0 B2 again). The keeper
+ * serves the front rank of the crowd at the counter; the front-side + clear-line
+ * conditions still refuse serves from behind the stall or through a wall.
+ */
+export const STALL_SERVE_M = 2.6;
 export const STALL_PICKUP_S = 0.7;
 export const STALL_MOUTH_S = 1.55;
 export const STALL_LOWER_S = 2.15;

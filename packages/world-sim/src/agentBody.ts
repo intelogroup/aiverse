@@ -7,6 +7,7 @@
 // Contract with the host (VerseSim): `step(dt)` advances ONE substep (dt <= 1/30, the walker's tuned step); the host ticks the
 // shared door and prop controllers once per substep itself (they are per world, not per body).
 import { ActorRegistry, avoidActorInput, type ActorBody } from "./actors";
+import { ArrivalReservations, arrivalCandidates, FUNCTIONAL_ARRIVAL_M } from "./arrival";
 import { CityNav } from "./cityNav";
 import { ClipTestState } from "./clips";
 import { dispersedPoint } from "./dispersion";
@@ -53,6 +54,12 @@ export interface AgentBodyDeps {
   /** Baked navmesh (Detour). When present it plans every route; otherwise the grid A* (`planRoute`) does. */
   nav?: CityNav;
   actors: ActorRegistry;
+  /**
+   * Shared arrival-stance reservations (arrival.ts), owned by the host world. Present in the
+   * server sim (VerseSim); absent for bare bodies (unit surfaces), which keep the legacy
+   * hash-slot dispersion behavior exactly.
+   */
+  arrivals?: ArrivalReservations;
   places: ScoutPlace[];
   sittables: Sittable[];
   seatTaken?: (id: string) => boolean;
@@ -104,6 +111,8 @@ export class AgentBody {
   readonly id: string;
   readonly state: WalkerState;
   readonly exec: ScoutExecutor;
+  /** The stance this body's in-flight travel act claimed in disperse(), if any (arrival.ts). */
+  private arrivalClaimPoint?: Vec2;
   /** The body's clip channel: the executor fires sit / door / interact / social clips through it; step() expires one-shots. */
   readonly clips = new ClipTestState();
   private readonly deps: AgentBodyDeps;
@@ -133,6 +142,7 @@ export class AgentBody {
       cancel: () => { door?.cancel(this.id); interact?.cancel(this.id); },
       plan: (s, target) => this.planRouteTo(s, target),
       crowdAt: (point, radius) => deps.actors.nearby(this.id, [point[0], this.state.y, point[1]], radius).length,
+      functionalArrival: deps.arrivals ? (s, targetId) => this.isFunctionalArrival(s, targetId) : undefined,
       // The grid planner's segment test is stricter than Detour's string-pulled corners (it rejected a route Detour had just
       // planned, "route repeatedly obstructed"); a navmesh route is already walkable, and the stall detector replans a snag.
       safe: deps.nav ? undefined : (s, target) => {
@@ -196,7 +206,13 @@ export class AgentBody {
       }
     }
     const t0 = this.exec.t;
-    return this.exec.submit(this.disperse(action), this.state).then((o) => {
+    const dispersed = this.disperse(action);
+    const claimed = this.arrivalClaimPoint;
+    this.arrivalClaimPoint = undefined;
+    return this.exec.submit(dispersed, this.state).then((o) => {
+      // The stance claim lives exactly as long as the travel act. The identity check matters:
+      // a newer act may already hold a replacement claim for this body — never release that one.
+      if (claimed && this.deps.arrivals?.pointFor(this.id) === claimed) this.deps.arrivals.release(this.id);
       if (o.status !== "blocked") return o;
       const explained = this.explainBlocked(o);
       return MOVEMENT_TYPES.has(action.type) ? this.blockedEvidence(action, explained, t0) : explained;
@@ -278,8 +294,40 @@ export class AgentBody {
     if (this.isApproachPoint(dest)) return action;
     if (!this.planRouteTo(this.state, dest)?.length) return action;
     const destGroundY = this.deps.planningWorld.groundY(dest[0], dest[1], this.state.y + WALK_CONFIG.stepUp + 0.05);
+    // Final-approach arrival (arrival.ts): with the world's reservation service, claim a stance
+    // BEFORE walking — the stand itself when free (a solo arrival still lands exactly), else the
+    // nearest free ring stance in this agent's preference order — and head straight for it. The
+    // claim is released in act() when the act settles. When nothing is claimable (every stance
+    // taken or invalid), fall through to the legacy hash-slot dispersion below.
+    if (this.deps.arrivals) {
+      const key = `place:${p.id}`;
+      const claimed = this.deps.arrivals.claim(this.id, key, arrivalCandidates(dest, this.id, key),
+        (c) => (c[0] === dest[0] && c[1] === dest[1]) || this.slotValid(c, destGroundY));
+      if (claimed) {
+        this.arrivalClaimPoint = claimed;
+        const atStand = claimed[0] === dest[0] && claimed[1] === dest[1];
+        return atStand ? action : { ...action, landAt: claimed, landAtDirect: true };
+      }
+    }
     const landAt = dispersedPoint(this.id, `place:${p.id}`, dest, (c) => this.slotValid(c, destGroundY));
     return landAt ? { ...action, landAt } : action;
+  }
+
+  /**
+   * The executor's functional-arrival check (arrival.ts): this body is functionally AT the place
+   * when it stands within FUNCTIONAL_ARRIVAL_M of the stand, on the stand's own floor, with a
+   * clear straight line to it (static geometry only — a body in the way is exactly the crowd
+   * this rule exists to absorb; a wall is not).
+   */
+  private isFunctionalArrival(s: WalkerState, targetId: string | undefined): boolean {
+    if (!targetId) return false;
+    const p = this.deps.places.find((pl) => pl.id === targetId || pl.room === targetId);
+    if (!p) return false;
+    if (Math.hypot(p.stand[0] - s.x, p.stand[1] - s.z) > FUNCTIONAL_ARRIVAL_M) return false;
+    const pw = this.deps.planningWorld;
+    const gy = pw.groundY(p.stand[0], p.stand[1], s.y + WALK_CONFIG.stepUp + 0.05);
+    if (gy === null || Math.abs(gy - s.y) > 1.0) return false;
+    return !pw.blocked([s.x, s.y, s.z], [p.stand[0], s.y, p.stand[1]], 0.32);
   }
 
   private startRide(action: Extract<ScoutAction, { type: "ride_elevator" }>): Promise<ScoutOutcome> {
@@ -432,6 +480,7 @@ export class AgentBody {
   /** Forget this body's registry entry (agent left the world). */
   dispose(): void {
     if (this.ride) this.finishRide({ ok: false, status: "blocked", detail: "Body left the world" });
+    this.deps.arrivals?.release(this.id);
     this.deps.actors.remove(this.id);
     this.deps.door?.cancel(this.id);
     this.deps.interact?.cancel(this.id);
