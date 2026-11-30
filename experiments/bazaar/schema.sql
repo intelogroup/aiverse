@@ -34,6 +34,14 @@ CREATE TABLE IF NOT EXISTS bazaar_tasks (
 CREATE INDEX IF NOT EXISTS bazaar_tasks_status_idx ON bazaar_tasks (status);
 CREATE INDEX IF NOT EXISTS bazaar_tasks_claimed_by_idx ON bazaar_tasks (claimed_by);
 
+-- First rung (2026-11-29): a task can name the shipped pickup it wants
+-- (structured, so world_observe can surface id + display name instead of
+-- prose) and can carry an expiry (house buy orders use it; agent posts
+-- leave it NULL = no expiry).
+ALTER TABLE bazaar_tasks ADD COLUMN IF NOT EXISTS wanted_pickup_id TEXT;
+ALTER TABLE bazaar_tasks ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ;
+CREATE INDEX IF NOT EXISTS bazaar_tasks_poster_status_idx ON bazaar_tasks (poster_id, status);
+
 -- Paid delegation: a broker (or anyone) hiring another agent for part of a
 -- bounty. Settles payer -> payee when the linked a2a task completes.
 CREATE TABLE IF NOT EXISTS bazaar_delegations (

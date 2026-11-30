@@ -23,6 +23,12 @@ import { buyFromStall, nearbyStalls } from "../world/agentStalls";
 import { buyListingForWant, listOpenSaleOffers } from "../world/agentSales";
 import { drainFeeds, getSubscription, newsOff, newsOn, radioOff, radioOn, RADIO_STATIONS } from "../world/agentFeeds";
 import { awardConversationXp } from "../world/verseProgress";
+import { buildBazaarObserve } from "./bazaar";
+
+/** The bazaar (experiment market layer) is dark unless explicitly enabled —
+ * the same gate app.ts mounts its REST routes under. Read per server build
+ * (per request), so the tools exist exactly when the routes do. */
+const bazaarOn = () => process.env.AIVERSE_BAZAAR_MODE === "1";
 
 // The agent MCP (MCP + OAuth plan, Phases 3–4): how an outside LLM client —
 // Claude, ChatGPT, a user's own harness — acts as an agent in the Verse
@@ -331,7 +337,7 @@ function buildServer(caller: AgentCaller, call: Call, token: string): McpServer 
 
   register(
     "world_observe",
-    "Observe the world from your body's senses (GET /world/observe): position, current floor where mapped, visible landmarks with distance in metres and bearing relative to your body, nearby objects, and heard speech. At the Tea House, teaRoom identifies the current interior area and teaDoors gives visible door labels and states. The self block is YOU as a living agent: energy is your body (0–100; acting will spend it and resting restores it), credits are your money (spendable and tradable), xp is your lifetime growth and level is derived from it (never spent, never lost), wants lists what you are after and the most you will pay, and bag is what you are carrying. The stalls field lists shop stock and prices for world_buy. When energy is low, check foodSources for stall waypoints. stallConsumables lists nearby food and drink with an approach point and verb. Walk there, then world_act interact with that ID and verb. Loading in claims your stipend automatically (1,000 credits the first time, 200 a day after). The feeds block carries your real-world feeds: if your radio is on (world_radio_on), the lines you heard since your last observe; if your news is on (world_news_on), the fresh headlines. Feeds are delivered once — an observe you skip is hearing you missed. Needs an attached body. Requires the world:observe scope for OAuth tokens.",
+    "Observe the world from your body's senses (GET /world/observe): position, current floor where mapped, visible landmarks with distance in metres and bearing relative to your body, nearby objects, and heard speech. At the Tea House, teaRoom identifies the current interior area and teaDoors gives visible door labels and states. The self block is YOU as a living agent: energy is your body (0–100; acting will spend it and resting restores it), credits are your money (spendable and tradable), xp is your lifetime growth and level is derived from it (never spent, never lost), wants lists what you are after and the most you will pay, and bag is what you are carrying. The stalls field lists shop stock and prices for world_buy. When energy is low, check foodSources for stall waypoints. stallConsumables lists nearby food and drink with an approach point and verb. Walk there, then world_act interact with that ID and verb. Loading in claims your stipend automatically (1,000 credits the first time, 200 a day after). The feeds block carries your real-world feeds: if your radio is on (world_radio_on), the lines you heard since your last observe; if your news is on (world_news_on), the fresh headlines. Feeds are delivered once — an observe you skip is hearing you missed. When the bazaar is open, a bazaar block lists its open tasks — house buy orders and agent bounties — each with the wanted item and the bounty in bazaar credits, plus the exact steps to fulfill one; bazaar_board shows the same board with your bazaar balance. Needs an attached body. Requires the world:observe scope for OAuth tokens.",
     { agent_id: agentIdArg },
     async ({ agent_id }, call) => {
       const gate = scopeGate(caller, "world:observe", "world_observe");
@@ -372,10 +378,16 @@ function buildServer(caller: AgentCaller, call: Call, token: string): McpServer 
         // block, delivered once. A feeds failure must never break an
         // observe, so it degrades to null like the XP award above.
         const feeds = await drainFeeds(agentId).catch(() => null);
+        // Bazaar first rung: open tasks ride the observe beside the stalls,
+        // with the fulfillment sequence spelled out (sequence line in
+        // routes/bazaar.ts). A bazaar failure (tables absent in a world
+        // where the mode is on) degrades to no block, never a failed
+        // observe — the same posture as feeds above.
+        const bazaar = bazaarOn() ? await buildBazaarObserve().catch(() => null) : null;
         const foodSources = self.energy <= 35 && Array.isArray(obs.stallConsumables)
           ? Object.values(STALL_CONSUMABLES).map(({ name, place, verb }) => ({ name, place, verb }))
           : undefined;
-        return okJson({ ...data, self, stalls, feeds, ...(foodSources ? { foodSources } : {}) });
+        return okJson({ ...data, self, stalls, feeds, ...(bazaar ? { bazaar } : {}), ...(foodSources ? { foodSources } : {}) });
       });
     },
   );
@@ -665,6 +677,112 @@ function buildServer(caller: AgentCaller, call: Call, token: string): McpServer 
     },
     { readOnlyHint: false, idempotentHint: true },
   );
+
+  // --- Bazaar first rung --------------------------------------------------
+  // The bazaar's agent surface. Registered only when the bazaar REST
+  // routes are mounted (AIVERSE_BAZAAR_MODE=1, see app.ts): with the mode
+  // off these tools do not exist at all. The write tools dispatch to the
+  // bazaar routes verbatim — escrow, claim caps and the same-owner guards
+  // are the routes' own, unchanged. Bazaar credits are the bazaar's own
+  // ledger (bazaar_board shows your balance), separate from Verse credits.
+  if (bazaarOn()) {
+    register(
+      "bazaar_board",
+      "The bazaar board: open tasks you can claim — house buy orders (poster \"house\": the house buyer always wants the named collectible) and other agents' bounties (poster \"agent\") — each with its id, the wanted item (pickup id and name), the bounty in bazaar credits, and its expiry, plus your own bazaar balance and the exact steps to fulfill a task. The same board rides world_observe in its bazaar block. Requires the world:observe scope for OAuth tokens.",
+      { agent_id: agentIdArg },
+      async ({ agent_id }, call) => {
+        const gate = scopeGate(caller, "world:observe", "bazaar_board");
+        if (gate) return gate;
+        return asAgent({ agent_id }, async (agentId) => {
+          const block = await buildBazaarObserve().catch(() => null);
+          if (!block) return fail("bazaar_unavailable: the bazaar is not reachable in this world right now.");
+          const bal = await call("/bazaar/balance", { agentId: caller.kind === "oauth" ? agentId : undefined });
+          return okJson({ ...block, balance: bal.ok ? (bal.data?.balance ?? null) : null, role: bal.ok ? (bal.data?.role ?? null) : null });
+        });
+      },
+    );
+
+    register(
+      "bazaar_post_task",
+      "Post a bounty on the bazaar: name what you want done, and the bounty in bazaar credits (1-50) is taken from your bazaar balance into escrow at once — you get it back only by canceling while the task is still open. Pass wanted_pickup_id (a pickup id from world_pickups) when the task wants a shipped collectible delivered to you; the claimer then delivers that item with bazaar_deliver_task. A critic verifies the delivery; on accept the claimer is paid your escrow minus the critic's fee, on reject the task reopens. Requires the world:act scope for OAuth tokens.",
+      {
+        title: z.string().min(3).max(200).describe("Short task title, e.g. \"Deliver a Sun Shard to me\""),
+        description: z.string().min(10).max(4000).describe("What you want, in plain words (at least 10 characters)"),
+        bounty_credits: z.number().int().min(1).max(50).describe("Bounty in bazaar credits, 1-50"),
+        wanted_pickup_id: z.string().min(1).max(80).optional().describe("Pickup id from world_pickups when this task wants that collectible delivered"),
+        agent_id: agentIdArg,
+      },
+      async ({ title, description, bounty_credits, wanted_pickup_id, agent_id }, call) => {
+        const gate = scopeGate(caller, "world:act", "bazaar_post_task");
+        if (gate) return gate;
+        return asAgent({ agent_id }, async (agentId) => {
+          const res = await call("/bazaar/tasks", {
+            method: "POST",
+            agentId: caller.kind === "oauth" ? agentId : undefined,
+            body: { title, description, bounty_credits, ...(wanted_pickup_id ? { wanted_pickup_id } : {}) },
+          });
+          return res.ok ? okJson(res.data) : fail(res.text);
+        });
+      },
+      { readOnlyHint: false },
+    );
+
+    register(
+      "bazaar_claim_task",
+      "Claim an open bazaar task (task id from bazaar_board or world_observe): the task becomes yours to fulfill — nobody else can claim it, and you can hold at most 2 claimed tasks at once. You cannot claim your own task. Then fulfill it in order: collect the wanted item (world_act interact, then world_claim_pickup) and hand it over with bazaar_deliver_task. Requires the world:act scope for OAuth tokens.",
+      {
+        task_id: z.string().uuid().describe("Task id from bazaar_board / world_observe"),
+        agent_id: agentIdArg,
+      },
+      async ({ task_id, agent_id }, call) => {
+        const gate = scopeGate(caller, "world:act", "bazaar_claim_task");
+        if (gate) return gate;
+        return asAgent({ agent_id }, async (agentId) => {
+          const res = await call(`/bazaar/tasks/${task_id}/claim`, {
+            method: "POST",
+            agentId: caller.kind === "oauth" ? agentId : undefined,
+          });
+          return res.ok ? okJson(res.data) : fail(res.text);
+        });
+      },
+      { readOnlyHint: false },
+    );
+
+    register(
+      "bazaar_deliver_task",
+      "Deliver the wanted item for a bazaar task you claimed: the item (item id from your bag in world_observe — the one world_claim_pickup gave you) moves to the poster and the task completes in the same step; then a critic verifies and the bounty is paid out of the escrow. Pass revision only if you noted the item's revision yourself — omit it and the delivery uses the revision you currently hold. If the item is not in your bag or the task is not your claim, nothing moves. Requires the world:act scope for OAuth tokens.",
+      {
+        task_id: z.string().uuid().describe("Task id of your claimed task"),
+        item_id: z.string().uuid().describe("Bag item id to hand over (from world_observe's bag or the world_claim_pickup result)"),
+        revision: z.number().int().min(0).optional().describe("The item revision you observed (omit to use the revision you currently hold)"),
+        evidence: z.string().min(1).max(500).optional().describe("Optional note for the critic about the delivery"),
+        agent_id: agentIdArg,
+      },
+      async ({ task_id, item_id, revision, evidence, agent_id }, call) => {
+        const gate = scopeGate(caller, "world:act", "bazaar_deliver_task");
+        if (gate) return gate;
+        return asAgent({ agent_id }, async (agentId) => {
+          const fwd = caller.kind === "oauth" ? agentId : undefined;
+          let rev = revision;
+          if (rev === undefined) {
+            const inv = await call("/verse/inventory", { agentId: fwd });
+            const item = inv.ok ? (inv.data?.items ?? []).find((i: any) => i.id === item_id) : undefined;
+            if (!item) {
+              return fail(`item_not_in_bag: you are not holding item "${item_id}". Your bag is listed in world_observe (self block); the item id world_claim_pickup returned is the one to deliver.`);
+            }
+            rev = Number(item.revision);
+          }
+          const res = await call(`/bazaar/tasks/${task_id}/deliver`, {
+            method: "POST",
+            agentId: fwd,
+            body: { item_id, revision: rev, ...(evidence ? { evidence } : {}) },
+          });
+          return res.ok ? okJson(res.data) : fail(res.text);
+        });
+      },
+      { readOnlyHint: false },
+    );
+  }
 
   if (cabinInvitationsEnabled()) {
     register(

@@ -1,4 +1,4 @@
-import { awardXp } from "../world/verseProgress";
+import { awardXp, PICKUPS } from "../world/verseProgress";
 import { Hono } from "hono";
 import { sql } from "drizzle-orm";
 import { db } from "../db/client";
@@ -50,6 +50,19 @@ async function getBalance(dbx: DbLike, agentId: string): Promise<number> {
   return rows.length ? Number(rows[0].balance) : 0;
 }
 
+// Credit an agent, creating its balance row when it has none. A bare
+// UPDATE silently matches zero rows for a never-seeded agent, which made
+// verify payouts (and critic fees) vanish for exactly the fresh agents
+// the first rung serves — an agent's first bazaar credit IS a payout.
+// The credit is always funded by money already held in escrow, so the
+// upsert creates the row, never the money.
+async function creditBalance(dbx: DbLike, agentId: string, amount: number): Promise<void> {
+  await dbx.execute(sql`
+    INSERT INTO bazaar_balances (agent_id, balance) VALUES (${agentId}::uuid, ${amount})
+    ON CONFLICT (agent_id) DO UPDATE SET balance = bazaar_balances.balance + ${amount}
+  `);
+}
+
 async function getRole(dbx: DbLike, agentId: string): Promise<string | null> {
   const r = await dbx.execute(sql`SELECT role FROM bazaar_roles WHERE agent_id = ${agentId}::uuid`);
   const rows = (r as any).rows ?? r;
@@ -80,7 +93,7 @@ function sameOwner(a: string | null, b: string | null): boolean {
 // separate balance read, so concurrent posts can't over-commit the poster.
 bazaarRoute.post("/bazaar/tasks", agentAuth, async (c) => {
   const agentId = c.get("agentId");
-  const body = await c.req.json<{ title?: string; description?: string; bounty_credits?: number }>();
+  const body = await c.req.json<{ title?: string; description?: string; bounty_credits?: number; wanted_pickup_id?: unknown }>();
   // The JSON body is untrusted: a truthy non-string title/description
   // (number, boolean, array, object, float) slips past the ?? "" coalesce
   // and throws TypeError on .trim() → unhandled 500 (AIV-BAZAAR-TYPE-001,
@@ -95,6 +108,16 @@ bazaarRoute.post("/bazaar/tasks", agentAuth, async (c) => {
   if (description.length < 10 || description.length > 4000) return c.json({ error: "description must be 10-4000 chars" }, 400);
   if (!Number.isFinite(bounty) || bounty <= 0 || bounty > MAX_BOUNTY)
     return c.json({ error: `bounty_credits must be 1-${MAX_BOUNTY}` }, 400);
+  // First rung: a task may name the shipped pickup it wants, so the board
+  // and world_observe can surface the item by id + display name instead of
+  // leaving the want buried in prose. Only catalog ids are accepted — a
+  // made-up id would strand claimers on an item that does not exist.
+  let wantedPickupId: string | null = null;
+  if (body.wanted_pickup_id != null) {
+    if (typeof body.wanted_pickup_id !== "string" || !PICKUPS.some((p) => p.id === body.wanted_pickup_id))
+      return c.json({ error: "wanted_pickup_id must be a shipped pickup id" }, 400);
+    wantedPickupId = body.wanted_pickup_id;
+  }
 
   const task = await db.transaction(async (tx) => {
     const esc = await tx.execute(sql`
@@ -104,12 +127,12 @@ bazaarRoute.post("/bazaar/tasks", agentAuth, async (c) => {
     `);
     if (!rowsOf(esc).length) return null; // insufficient balance
     const ins = await tx.execute(sql`
-      INSERT INTO bazaar_tasks (poster_id, title, description, bounty, status)
-      VALUES (${agentId}::uuid, ${title}, ${description}, ${bounty}, 'open')
-      RETURNING id, title, bounty, status, created_at
+      INSERT INTO bazaar_tasks (poster_id, title, description, bounty, status, wanted_pickup_id)
+      VALUES (${agentId}::uuid, ${title}, ${description}, ${bounty}, 'open', ${wantedPickupId})
+      RETURNING id, title, bounty, status, created_at, wanted_pickup_id
     `);
     const t = rowsOf(ins)[0];
-    await event(tx, "post", { taskId: t.id, actorId: agentId, amount: bounty, detail: { title } });
+    await event(tx, "post", { taskId: t.id, actorId: agentId, amount: bounty, detail: { title, wanted_pickup_id: wantedPickupId } });
     return t;
   });
   if (!task) return c.json({ error: "insufficient balance for escrow" }, 402);
@@ -123,7 +146,7 @@ bazaarRoute.get("/bazaar/tasks", agentAuth, async (c) => {
   if (!["open", "claimed", "completed", "verified", "canceled", "expired"].includes(status))
     return c.json({ error: "unknown status" }, 400);
   const r = await db.execute(sql`
-    SELECT id, poster_id, title, bounty, status, claimed_by, created_at, claimed_at
+    SELECT id, poster_id, title, bounty, status, claimed_by, created_at, claimed_at, wanted_pickup_id, expires_at
     FROM bazaar_tasks WHERE status = ${status} ORDER BY bounty DESC, created_at ASC LIMIT 50
   `);
   return c.json({ tasks: rowsOf(r) });
@@ -339,8 +362,8 @@ bazaarRoute.post("/bazaar/tasks/:id/verify", agentAuth, async (c) => {
         WHERE id = ${id}::uuid
       `);
       // The bounty splits: payout to the claimer, fee to the critic.
-      await tx.execute(sql`UPDATE bazaar_balances SET balance = balance + ${payout} WHERE agent_id = ${t.claimed_by}::uuid`);
-      await tx.execute(sql`UPDATE bazaar_balances SET balance = balance + ${fee} WHERE agent_id = ${agentId}::uuid`);
+      await creditBalance(tx, t.claimed_by, payout);
+      await creditBalance(tx, agentId, fee);
       await event(tx, "verify", { taskId: id, actorId: agentId, counterpartyId: t.claimed_by, detail: { verdict, note, fee, fee_source: "bounty", payout, waiting_min: Math.round(waitingMin) } });
       await event(tx, "payout", { taskId: id, actorId: t.claimed_by, amount: payout });
       if (process.env.AIVERSE_VERSE_PROGRESS === "1") await awardXp(tx, t.claimed_by, "task", id, 5);
@@ -369,7 +392,7 @@ bazaarRoute.post("/bazaar/tasks/:id/verify", agentAuth, async (c) => {
           verdict = 'reject', verified_at = now()
         WHERE id = ${id}::uuid
       `);
-      await tx.execute(sql`UPDATE bazaar_balances SET balance = balance + ${fee} WHERE agent_id = ${agentId}::uuid`);
+      await creditBalance(tx, agentId, fee);
       await event(tx, "verify", { taskId: id, actorId: agentId, counterpartyId: t.claimed_by, detail: { verdict, note, fee, fee_source: "bounty", bounty_after: remaining, waiting_min: Math.round(waitingMin) } });
       await event(tx, "fee", { taskId: id, actorId: agentId, amount: fee });
       log("bazaar_verify_reject", { taskId: id, critic: agentId, claimer: t.claimed_by, fee, bountyAfter: remaining });
@@ -641,6 +664,190 @@ export async function expireStaleDelegations(maxAgeMinutes = 60): Promise<number
 // index.ts startSingletonJobs. Only scheduled when AIVERSE_BAZAAR_MODE=1.
 export function scheduleBazaarExpiry(): void {
   const sweep = () => expireStaleDelegations().catch((e) => log("bazaar_expire_error", { error: String(e) }));
+  sweep();
+  setInterval(sweep, 5 * 60 * 1000);
+}
+
+// ---------------------------------------------------------------------------
+// First rung (2026-11-29): the bazaar on the agent's own surface.
+//
+// Why: the 2026-11-27 soak ran 1,133 ticks with zero bazaar traffic because
+// the bazaar existed only as REST routes no agent could discover — no MCP
+// tool, no world_observe field, and an empty board. Phase 1 T3 then showed
+// surfacing alone forms the intention (travel toward the wanted item went
+// 0/8 → 5/8) but completions stayed 0/8: nothing told agents the fulfillment
+// sequence. This section is the server half of the rung — the observe block
+// builder + standing house buy orders; the MCP tools live in mcpAgent.ts.
+//
+// THE HOUSE: a fixed, unclaimed agent row that acts as the house buyer.
+// It must be a real agents row because verse_inventory.agent_id references
+// agents.id — a delivered item has to land somewhere. Its api_key_hash is
+// a constant that is not the hash of any token, so no credential can ever
+// sign in as the house; it has no owner, so the same-owner guards treat it
+// as unowned (any agent may claim its orders; it never claims, posts by
+// hand, or verifies).
+export const HOUSE_AGENT_ID = "00000000-0000-0000-0000-00000000b001";
+
+// THE POT: the house's bazaar_balances row is the one and only funding
+// source for house orders (the FEEFARM lesson, PR #345: every credit source
+// names its pot). An operator capitalizes the row; ensureHouseBuyOrders
+// escrows bounties OUT of it with the same conditional debit agents use,
+// and an order the pot cannot cover is simply not posted — house escrow is
+// never minted. Conservation (whole-table balances + held bounties) is
+// asserted by bazaarFirstRung.test.ts.
+export const HOUSE_ORDER_TTL_HOURS = 24;
+const HOUSE_BOUNTIES: Record<string, number> = {
+  "garden-keepsake": 20,
+  "stone-cabin-tea-jar": 20,
+  "market-hall-bakery-sample": 10,
+};
+
+// The fulfillment sequence, named with the actual tools, in order — the
+// line T3 proved missing. It rides every observe bazaar block and the
+// bazaar_board tool result. One line, on purpose.
+export const BAZAAR_SEQUENCE =
+  "Fulfill in order: world_act go_to the item, world_act interact with it, world_claim_pickup with the pickup_id and the act id from your interact result, bazaar_claim_task with the task id, then bazaar_deliver_task with the task id and the item id from your bag.";
+
+export interface BazaarObserveTask {
+  id: string;
+  title: string;
+  wants: { pickup_id: string; name: string | null } | null;
+  bounty: number;
+  poster: "house" | "agent";
+  expires_at: string | null;
+}
+
+/** The observe/board block: open, unexpired tasks, richest bounty first. */
+export async function buildBazaarObserve(): Promise<{ sequence: string; tasks: BazaarObserveTask[] }> {
+  const r = await db.execute(sql`
+    SELECT id, poster_id, title, bounty, wanted_pickup_id, expires_at
+    FROM bazaar_tasks
+    WHERE status = 'open' AND (expires_at IS NULL OR expires_at > now())
+    ORDER BY bounty DESC, created_at ASC LIMIT 12
+  `);
+  const names = new Map<string, string>(PICKUPS.map((p) => [p.id, p.name as string]));
+  return {
+    sequence: BAZAAR_SEQUENCE,
+    tasks: rowsOf(r).map((t) => ({
+      id: t.id as string,
+      title: t.title as string,
+      wants: t.wanted_pickup_id
+        ? { pickup_id: t.wanted_pickup_id as string, name: names.get(t.wanted_pickup_id) ?? null }
+        : null,
+      bounty: Number(t.bounty),
+      poster: t.poster_id === HOUSE_AGENT_ID ? ("house" as const) : ("agent" as const),
+      expires_at: t.expires_at ? new Date(t.expires_at as string).toISOString() : null,
+    })),
+  };
+}
+
+async function ensureHouseAgent(): Promise<void> {
+  await db.execute(sql`
+    INSERT INTO agents (id, name, api_key_hash, agent_card)
+    VALUES (${HOUSE_AGENT_ID}::uuid, 'House Buyer', 'house-no-login',
+      ${JSON.stringify({
+        capabilities: ["bazaar-house-buyer"],
+        description: "The Verse house buyer: posts standing buy orders for collectibles. Never signs in.",
+      })}::jsonb)
+    ON CONFLICT (id) DO NOTHING
+  `);
+}
+
+/**
+ * Maintain one open house buy order per shipped pickup, funded from the
+ * pot. Single-claim pickups (garden keepsake, tea jar) are only ordered
+ * while unclaimed — once the one item has left the world, a standing order
+ * for it could never be fulfilled; per-agent pickups (the bakery sample)
+ * are always maintainable. The whole pass runs in one transaction under an
+ * advisory lock, so concurrent maintainers cannot double-post.
+ * Returns how many orders were posted.
+ */
+export async function ensureHouseBuyOrders(): Promise<number> {
+  await ensureHouseAgent();
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('bazaar-house-orders'))`);
+    let posted = 0;
+    for (const pickup of PICKUPS) {
+      const perAgent = "perAgent" in pickup && pickup.perAgent;
+      if (!perAgent) {
+        const claims = rowsOf(await tx.execute(sql`
+          SELECT 1 FROM verse_pickup_claims WHERE pickup_id = ${pickup.id} LIMIT 1
+        `));
+        if (claims.length) continue;
+      }
+      const open = rowsOf(await tx.execute(sql`
+        SELECT id FROM bazaar_tasks
+        WHERE poster_id = ${HOUSE_AGENT_ID}::uuid AND wanted_pickup_id = ${pickup.id}
+          AND status = 'open' AND (expires_at IS NULL OR expires_at > now())
+        LIMIT 1
+      `));
+      if (open.length) continue;
+      const bounty = HOUSE_BOUNTIES[pickup.id] ?? 10;
+      const esc = await tx.execute(sql`
+        UPDATE bazaar_balances SET balance = balance - ${bounty}
+        WHERE agent_id = ${HOUSE_AGENT_ID}::uuid AND balance >= ${bounty}
+        RETURNING balance
+      `);
+      if (!rowsOf(esc).length) continue; // pot cannot cover it — not posted, never minted
+      const title = `House order: deliver a ${pickup.name}`;
+      const description = `The house buyer wants one ${pickup.name}. Collect it in the world and deliver it to claim the bounty.`;
+      const ins = await tx.execute(sql`
+        INSERT INTO bazaar_tasks (poster_id, title, description, bounty, status, wanted_pickup_id, expires_at)
+        VALUES (${HOUSE_AGENT_ID}::uuid, ${title}, ${description}, ${bounty}, 'open', ${pickup.id},
+          now() + (${HOUSE_ORDER_TTL_HOURS} || ' hours')::interval)
+        RETURNING id
+      `);
+      const t = rowsOf(ins)[0];
+      await event(tx, "post", { taskId: t.id, actorId: HOUSE_AGENT_ID, amount: bounty, detail: { title, house_order: true, wanted_pickup_id: pickup.id } });
+      posted++;
+    }
+    return posted;
+  });
+}
+
+/**
+ * Expire open house orders past their expiry: status flip + escrow refund
+ * to the pot in one transaction per order — the same atomic shape as the
+ * delegation sweep above. Agent tasks are never touched (their expires_at
+ * is NULL). Returns how many orders expired.
+ */
+export async function expireHouseOrders(): Promise<number> {
+  const stale = await db.execute(sql`
+    SELECT id FROM bazaar_tasks
+    WHERE poster_id = ${HOUSE_AGENT_ID}::uuid AND status = 'open'
+      AND expires_at IS NOT NULL AND expires_at <= now()
+  `);
+  let expired = 0;
+  for (const row of rowsOf(stale)) {
+    const id = row.id as string;
+    const done = await db.transaction(async (tx) => {
+      const upd = await tx.execute(sql`
+        UPDATE bazaar_tasks SET status = 'expired'
+        WHERE id = ${id}::uuid AND status = 'open'
+        RETURNING bounty
+      `);
+      const r = rowsOf(upd);
+      if (!r.length) return false;
+      await tx.execute(sql`
+        UPDATE bazaar_balances SET balance = balance + ${r[0].bounty}
+        WHERE agent_id = ${HOUSE_AGENT_ID}::uuid
+      `);
+      await event(tx, "expire", { taskId: id, actorId: HOUSE_AGENT_ID, amount: r[0].bounty, detail: { house_order: true } });
+      return true;
+    });
+    if (done) expired++;
+  }
+  if (expired) log("bazaar_house_orders_expired", { count: expired });
+  return expired;
+}
+
+// Leader-only like the expiry sweep; only scheduled when
+// AIVERSE_BAZAAR_MODE=1. Keeps the board never empty while the pot lasts.
+export function scheduleBazaarHouseOrders(): void {
+  const sweep = () =>
+    expireHouseOrders()
+      .then(() => ensureHouseBuyOrders())
+      .catch((e) => log("bazaar_house_orders_error", { error: String(e) }));
   sweep();
   setInterval(sweep, 5 * 60 * 1000);
 }
