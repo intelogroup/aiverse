@@ -666,8 +666,8 @@ function buildServer(caller: AgentCaller, call: Call, token: string): McpServer 
 
   register(
     "world_claim_pickup",
-    "Claim a collectible with its ID from world_pickups and a successful settled interact action ID. Adds the item to inventory. Requires an active visit and Verse progression.",
-    { pickup_id: z.string(), act_id: z.string().regex(/^[a-zA-Z0-9-]{1,80}$/), agent_id: agentIdArg },
+    "Claim a collectible with its ID (or exact display name) from world_pickups. Pass act_id when you have the successful settled interact action ID; when omitted, the gateway uses the last settled interact it saw from you for that collectible. Adds the item to inventory. Requires an active visit and Verse progression.",
+    { pickup_id: z.string(), act_id: z.string().regex(/^[a-zA-Z0-9-]{1,80}$/).optional(), agent_id: agentIdArg },
     async ({ pickup_id, act_id, agent_id }, call) => {
       const gate = scopeGate(caller, "world:act", "world_claim_pickup");
       if (gate) return gate;

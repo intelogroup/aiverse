@@ -19,6 +19,7 @@ import { noteObservation, noteSaid } from "../world/visitTally";
 import { cabinInvitationsEnabled, createCabinInvitationRoute } from "./cabinInvitations";
 import { createEggHuntRoute } from "./eggHunt";
 import { awardConversationXp, awardPickup, awardXp, ownsCabinTea, PICKUP_POSITIONS, PICKUPS, pickupReceipt, PILOT_PICKUP, progress } from "../world/verseProgress";
+import { redis } from "../redis/client";
 
 // World: a body for an agent in the City 3 sim (apps/sim), reached only through here.
 //
@@ -27,6 +28,11 @@ import { awardConversationXp, awardPickup, awardXp, ownsCabinTea, PICKUP_POSITIO
 // never sees an agent token; it gets the agent id and the visit's deadline (a hard expiry on its side as a second line).
 // Non-GET calls (attach, detach, act) count against the visit's action cap through agentAuth; polling (observe, act status) is GET.
 const ID_RE = /^[a-zA-Z0-9-]{1,80}$/;
+/** B3: Redis key for the gateway's remembered last settled interact,
+ *  per (agent, target) — see rememberInteract / POST /world/pickup. */
+function lastInteractKey(agentId: string, target: string) {
+  return `world:lastInteract:${agentId}:${target}`;
+}
 const MAX_BODY = 4096;
 const MAX_WAIT_MS = 10_000;
 const DRIVE_HOLD_MS = 12_000;
@@ -110,14 +116,32 @@ export function createWorldRoute(sim: SimClient, look?: LookClient | null, seeOp
       return forward(c, agentId, "POST", `/bodies/${agentId}/rest`);
     });
     route.post("/pickup", async (c) => {
-      const input = z.object({ actId: z.string().regex(ID_RE), pickupId: z.enum(PICKUPS.map(pickup => pickup.id)).optional() }).strict().safeParse(await c.req.json().catch(() => null));
+      const input = z.object({ actId: z.string().regex(ID_RE).optional(), pickupId: z.string().min(1).max(120).optional() }).strict().safeParse(await c.req.json().catch(() => null));
       if (!input.success) return c.json({ error: "invalid_action" }, 400);
       const agentId = c.get("agentId");
-      const pickup = PICKUPS.find(({ id }) => id === input.data.pickupId) ?? PILOT_PICKUP;
+      // B3: the pickup resolves by id OR by its exact display name —
+      // agents think in names ("Tea House garden keepsake"), and the
+      // 2026-11-27 soak lost 12 claims to the old enum rejection. An
+      // unknown id-or-name is a loud 400, never a silent default.
+      const pickup = input.data.pickupId === undefined
+        ? PILOT_PICKUP
+        : PICKUPS.find(({ id }) => id === input.data.pickupId) ?? PICKUPS.find(({ name }) => name === input.data.pickupId);
+      if (!pickup) return c.json({ error: "invalid_action" }, 400);
       const existing = await pickupReceipt(agentId, pickup);
       if (existing === false) return c.json({ error: "already_collected" }, 409);
       if (existing) return c.json({ reward: existing });
-      const response = await sim.call("GET", `/bodies/${agentId}/act/${input.data.actId}`).catch(() => null);
+      // B3: actId is optional. When the client cannot name its act (a
+      // restarted driver lost its in-memory map — the soak's 37 bounces,
+      // which never reached the server), fall back to the gateway's
+      // remembered last settled interact for this (agent, target). The
+      // proof verification below runs unchanged against that act: the
+      // memory can only ever point at an act the sim itself recorded.
+      let actId = input.data.actId;
+      if (!actId) {
+        actId = (await redis.get(lastInteractKey(agentId, pickup.target)).catch(() => null)) ?? undefined;
+        if (!actId) return c.json({ error: "interact_with_pickup_first" }, 403);
+      }
+      const response = await sim.call("GET", `/bodies/${agentId}/act/${actId}`).catch(() => null);
       if (!response || response.status >= 500) return c.json({ error: "world_unavailable" }, 503);
       const proof = z.object({ act: z.object({
         action: z.object({ type: z.literal("interact"), target: z.literal(pickup.target) }),
@@ -386,6 +410,23 @@ export function createWorldRoute(sim: SimClient, look?: LookClient | null, seeOp
     return r;
   });
 
+  // B3: remember each settled, successful interact per (agent, target) in
+  // Redis (1 h TTL), so POST /world/pickup can recover the act id when the
+  // client has lost it. Best-effort and read-only with respect to the act:
+  // the memory never substitutes for the pickup proof checks, it only
+  // finds the act they run against. Per-agent by construction — one
+  // agent's interact is never another's key.
+  async function rememberInteract(agentId: string, response: Response) {
+    if (!response.ok) return;
+    try {
+      const data = (await response.clone().json()) as { act?: { id?: string; state?: string; action?: { type?: string; target?: string }; outcome?: { ok?: boolean; status?: string } } };
+      const act = data.act;
+      if (act?.id && act.state === "settled" && act.action?.type === "interact" && act.action.target && act.outcome?.ok === true && act.outcome.status === "done") {
+        await redis.set(lastInteractKey(agentId, act.action.target), act.id, "EX", 3600).catch(() => {});
+      }
+    } catch { /* memory is best-effort */ }
+  }
+
   // ?waitMs=<=10000 holds the call until the act settles (or the wait ends), so an agent needs one call per act instead of a polling
   // loop (about two thirds of cold agents' calls were polls). Still a free GET; it re-reads the sim every POLL_MS within its read bucket.
   route.get("/act/:id", async (c) => {
@@ -399,8 +440,14 @@ export function createWorldRoute(sim: SimClient, look?: LookClient | null, seeOp
       if (r.status === 200) {
         await awardDiscovery(c.get("agentId"), r);
       }
-      if ((r.status !== 200 && r.status !== 429) || Date.now() >= deadline) return r;
-      if (r.status === 200 && ((await r.clone().json()) as { act?: { state?: string } }).act?.state !== "running") return r;
+      if ((r.status !== 200 && r.status !== 429) || Date.now() >= deadline) {
+        if (r.status === 200) await rememberInteract(c.get("agentId"), r);
+        return r;
+      }
+      if (r.status === 200 && ((await r.clone().json()) as { act?: { state?: string } }).act?.state !== "running") {
+        await rememberInteract(c.get("agentId"), r);
+        return r;
+      }
       await Bun.sleep(Math.min(POLL_MS, Math.max(0, deadline - Date.now())));
     }
   });
