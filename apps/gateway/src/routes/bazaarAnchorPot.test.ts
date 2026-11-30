@@ -6,7 +6,7 @@ import { createApp } from "../app";
 import { db } from "../db/client";
 import { sql } from "drizzle-orm";
 import type { SimClient } from "../world/simClient";
-import { HOUSE_AGENT_ID, HOUSE_POT_SEED, ensureHouseBuyOrders, ensureHousePot } from "./bazaar";
+import { HOUSE_AGENT_ID, HOUSE_POT_SEED, ensureHouseBuyOrders, ensureHousePot, expireHouseOrders } from "./bazaar";
 
 // Bazaar anchor + house pot — acceptance tests (written before the
 // implementation; hash-pinned at build time).
@@ -30,7 +30,12 @@ const PRIOR_VERSE_PROGRESS = process.env.AIVERSE_VERSE_PROGRESS;
 process.env.AIVERSE_BAZAAR_MODE = "1";
 process.env.AIVERSE_VERSE_PROGRESS = "1";
 
-afterAll(() => {
+afterAll(async () => {
+  // Leave the shared board as we found it: force-expire any house orders
+  // this file posted (the expiry path refunds their escrow to the pot),
+  // so test files running after this one see a clean board.
+  await db.execute(sql`UPDATE bazaar_tasks SET expires_at = now() - interval '1 minute' WHERE poster_id = ${HOUSE_AGENT_ID}::uuid AND status = 'open'`);
+  await expireHouseOrders();
   if (PRIOR_BAZAAR_MODE === undefined) delete process.env.AIVERSE_BAZAAR_MODE;
   else process.env.AIVERSE_BAZAAR_MODE = PRIOR_BAZAAR_MODE;
   if (PRIOR_VERSE_PROGRESS === undefined) delete process.env.AIVERSE_VERSE_PROGRESS;
