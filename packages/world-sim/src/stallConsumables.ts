@@ -9,6 +9,14 @@ export function isStallConsumable(id: unknown): id is StallConsumableId {
 }
 
 export const STALL_REACH = 1.25;
+// B2 stance fix (Phase 0 §B2, 2026-11-28): the interact's internal
+// precise approach engages from this far out. The old flow gated the
+// interact itself at STALL_REACH — but a walked-in crowd displaces an
+// arriving agent to ~1.8 m, so the gate refused every interact before
+// the approach that could have served it ever ran (0/20 consumes).
+// Beyond ENGAGE the out_of_reach hint still applies unchanged; within
+// it, the approach runs and the serve is judged at the stance.
+export const STALL_ENGAGE_M = 3;
 export const STALL_PICKUP_S = 0.7;
 export const STALL_MOUTH_S = 1.55;
 export const STALL_LOWER_S = 2.15;

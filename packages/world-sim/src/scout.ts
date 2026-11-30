@@ -404,6 +404,11 @@ interface Pending {
   /** ... and the ring slot to divert to if the stand proves full on approach. */
   slotTarget?: Vec2;
   slotDecided?: boolean;
+  /** Corridor yield (E5, EXP-E5-2026-11-29): while set, the body is
+   * walking to a sidestep point instead of its real target (yieldReturn). */
+  yieldTarget?: Vec2;
+  yieldReturn?: Vec2;
+  yields?: number;
   phaseT?: number;
   /** interact: the prop's state when the session started (the outcome is whether it flipped). */
   wasOn?: boolean;
@@ -422,6 +427,12 @@ const STAIR_ARRIVE_M = 0.045; // Stay centred on the treads and landing turns.
 const DISPERSE_CROWD_M = 1.2;
 /** B1 dispersion: the shared stand point physically fits ~3 bodies (Phase 0 §B1) — self + this many already there = full. */
 const DISPERSE_CROWD_FULL = 2;
+/** Corridor yield constants (E5: stall sidestep — see the yield block in the travel step). */
+const YIELD_STALE_S = 1.0; // no progress for this long (and near-stopped) before sidestepping
+const YIELD_ABANDON_S = 1.5; // a sidestep that itself stalls this long is abandoned
+const YIELD_STEP_M = 1.3; // sidestep distance, perpendicular to the heading
+const YIELD_REACH_M = 0.6; // sidestep counts as reached within this distance (wider than the arrival band, so restore always wins the race)
+const YIELD_MAX = 6; // sidesteps per act, hard cap
 const FLOOR_TOLERANCE_M = 0.12;
 const ZERO_INPUT = { forward: 0, strafe: 0, turn: 0, run: false };
 
@@ -950,7 +961,13 @@ export class ScoutExecutor {
         }
         const { input: wanted, arrived: waypointArrived } = moveToIntent(state, waypoint,
           p.route && (p.routeIndex ?? 0) < p.route.length - 1 ? 0.2 : arriveR, !!p.run && !stairPoint);
-        const input = this.deps.avoid?.(state, wanted) ?? wanted;
+        // A service approach (approach-marked: stall counters, resolveBody's
+        // person/car rewrites) walks straight to its exact stance. Advisory
+        // avoidance would strafe it around the very bodies it must reach —
+        // Phase 0 §B2 measured the approacher ending FARTHER from the
+        // stance than it started (1.57 m → 1.93 m). Swept-disc physics
+        // still blocks the walk honestly at body contact.
+        const input = (p.action.type === "go_to" || p.action.type === "run_to") && p.action.approach ? wanted : (this.deps.avoid?.(state, wanted) ?? wanted);
         const arrived = waypointArrived && (!p.route || (p.routeIndex ?? 0) === p.route.length - 1);
         const held = this.deps.door?.(state, input, dt) ?? null;
         if (held) {
@@ -966,6 +983,46 @@ export class ScoutExecutor {
           p.staleFor = 0;
         } else {
           p.staleFor += dt;
+        }
+        // Corridor yield (E5, EXP-E5-2026-11-29): a body making no progress on plain
+        // go_to/run_to travel sidesteps perpendicular to its heading instead of pushing
+        // into the jam until the 2.5 s stale settle. Mirrors the dispersion diversion's
+        // target swap: the real target is saved and restored when the sidestep point is
+        // reached (or the sidestep itself stalls). Never on stairs, precise moves,
+        // sit/interact phases, or door sessions (those return/branch above or carry a phase).
+        if (!stairPoint && !precise && !p.phase && (p.action.type === "go_to" || p.action.type === "run_to")) {
+          if (p.yieldTarget) {
+            if (dist <= YIELD_REACH_M || p.staleFor >= YIELD_ABANDON_S) {
+              p.target = p.yieldReturn;
+              p.yieldTarget = undefined;
+              p.yieldReturn = undefined;
+              p.route = undefined;
+              p.routeIndex = 0;
+              p.bestDist = Infinity;
+              p.staleFor = 0;
+              return;
+            }
+          } else if (p.staleFor >= YIELD_STALE_S && state.speed < 0.12 && dist > 0.3 && (p.yields ?? 0) < YIELD_MAX && this.deps.plan && this.deps.crowdAt) {
+            const dx = (target[0] - state.x) / dist, dz = (target[1] - state.z) / dist;
+            const cands: Vec2[] = [
+              [state.x + -dz * YIELD_STEP_M, state.z + dx * YIELD_STEP_M],
+              [state.x + dz * YIELD_STEP_M, state.z + -dx * YIELD_STEP_M],
+            ];
+            const counts = cands.map((c) => this.deps.crowdAt!(c, 2));
+            let pick = counts[0] === counts[1] ? (p.yields ?? 0) % 2 : counts[0] < counts[1] ? 0 : 1;
+            if (!this.deps.plan(state, cands[pick])?.length) pick = 1 - pick;
+            if (this.deps.plan(state, cands[pick])?.length) {
+              p.yieldReturn = p.target;
+              p.yieldTarget = cands[pick];
+              p.target = cands[pick];
+              p.route = undefined;
+              p.routeIndex = 0;
+              p.bestDist = Math.hypot(cands[pick][0] - state.x, cands[pick][1] - state.z);
+              p.staleFor = 0;
+              p.yields = (p.yields ?? 0) + 1;
+              return;
+            }
+          }
         }
         if (stairPoint && stairs && (arrived || dist <= arriveR)) {
           if (stairs.approach) {
@@ -985,7 +1042,7 @@ export class ScoutExecutor {
           p.staleFor = 0;
           return;
         }
-        if (!stairPoint && (arrived || dist <= arriveR + (direct || precise ? 0 : 0.1))) {
+        if (!stairPoint && !p.yieldTarget && (arrived || dist <= arriveR + (direct || precise ? 0 : 0.1))) {
           if (p.action.type === "sit" && p.phase === "to-approach") {
             if (p.sittable!.kind === "bed" && Math.abs(state.y - p.sittable!.floorY) > FLOOR_TOLERANCE_M) {
               this.settle({ ok: false, status: "blocked", detail: "bedside floor not reached", target: p.targetId });

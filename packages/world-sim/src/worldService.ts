@@ -1,5 +1,5 @@
 import { APPLE_APPROACH, APPLE_GRIPS, APPLE_ID, APPLE_PICKUP, APPLE_RECEIVING, APPLE_STANDS, appleBody, appleCenter, appleStance, type AppleFrame, type AppleStand } from "./movableProps";
-import { isStallConsumable, STALL_CONSUMABLES, STALL_FINISH_S, STALL_MOUTH_S, STALL_PICKUP_S, STALL_REACH, STALL_RETURN_S, type StallConsumableId, type StallFrame } from "./stallConsumables";
+import { isStallConsumable, STALL_CONSUMABLES, STALL_ENGAGE_M, STALL_FINISH_S, STALL_MOUTH_S, STALL_PICKUP_S, STALL_REACH, STALL_RETURN_S, type StallConsumableId, type StallFrame } from "./stallConsumables";
 import { TEA_CUP, type CupAction } from "./teaCup";
 // worldService.ts — the agent-facing surface of the server sim: attach a body, send actions, read senses.
 //
@@ -423,30 +423,55 @@ export class WorldService {
     if (s.body.busy || s.body.snapshot().posture !== "standing" || this.appleHolder === agentId || this.cupHolder === agentId || this.appleRun?.id === agentId) {
       return refuse("stand still with an empty hand before using the stall");
     }
-    if (distance > STALL_REACH || Math.abs(st.y - (position[1] - 0.9)) > 0.25) {
+    if (distance > STALL_ENGAGE_M || Math.abs(st.y - (position[1] - 0.9)) > 0.25) {
       return refuse(`out_of_reach: go_to {point:[${x},${z}]} first`);
     }
     if (this.movementEnergy && s.exhausted && distance > 0.025) return refuse("rest before approaching the stall");
     const run: StallRun = { agentId, rec };
     stock.run = run;
     const perform = async () => {
-      const approach = await s.body.act({ type: "go_to", point: [x, z], precise: true });
-      if (stock.run !== run) return;
-      const ready = approach.ok && !this.sim.world.blocked([st.x, st.y, st.z], [x, st.y, z], 0.32)
-        && Math.hypot(st.x - x, st.z - z) <= 0.04;
-      if (ready) {
+      // The counter is a segment, not a point (stallConsumables: 1.033 m
+      // counters): the authored approach is the CENTER of a serving
+      // front. A crowd plugs the center first — Phase 0 §B2's walked-in
+      // crowd parked bodies 0.5 m from the center stance, inside its
+      // disc — so the approach tries stances along the front, nearest
+      // first, and serves from the first it can actually reach.
+      const inX = x - position[0], inZ = z - position[2];
+      const inLen = Math.hypot(inX, inZ) || 1;
+      const axis: [number, number] = [-inZ / inLen, inX / inLen];
+      const stances = [0, 0.5, -0.5, 1.0, -1.0]
+        .map((k) => [x + axis[0] * k, z + axis[1] * k] as [number, number])
+        .sort((a, b) => Math.hypot(st.x - a[0], st.z - a[1]) - Math.hypot(st.x - b[0], st.z - b[1]));
+      const serve = async (sx: number, sz: number): Promise<boolean> => {
         const face = await s.body.act({ type: "face", headingDeg: 0 });
+        if (stock.run !== run) return true; // superseded mid-serve; the canceller settles
+        if (!face.ok) return false;
+        st.x = sx;
+        st.z = sz;
+        run.startedAt = this.sim.t;
+        const outcome = await s.body.act({ type: "wait", seconds: STALL_FINISH_S });
+        if (stock.run !== run) return true;
+        stock.run = undefined;
+        this.settle(rec, { ...outcome, target: id, detail: outcome.ok ? spec.verb : outcome.detail });
+        return true;
+      };
+      for (const [cx, cz] of stances) {
         if (stock.run !== run) return;
-        if (face.ok) {
-          st.x = x;
-          st.z = z;
-          run.startedAt = this.sim.t;
-          const outcome = await s.body.act({ type: "wait", seconds: STALL_FINISH_S });
-          if (stock.run !== run) return;
-          stock.run = undefined;
-          this.settle(rec, { ...outcome, target: id, detail: outcome.ok ? spec.verb : outcome.detail });
-          return;
-        }
+        if (this.sim.world.blocked([cx, st.y, cz], [cx, st.y, cz], 0.32)) continue; // geometry inside the stance cell
+        const approach = await s.body.act({ type: "go_to", point: [cx, cz], precise: true, approach: true });
+        if (stock.run !== run) return;
+        // The serve is judged at the stance, not at the gate (B2): an
+        // exact landing (≤0.04 m, the historical stance) always serves.
+        // When bodies parked at the counter displace the approach, the
+        // body ends as close as physics allows — within STALL_REACH of
+        // the stance with a clear line to it, it is served from the
+        // stance neighborhood and snapped the last stretch exactly as
+        // the exact landing already was. A blocked line (a wall, the
+        // counter itself) still refuses.
+        const ready = !this.sim.world.blocked([st.x, st.y, st.z], [cx, st.y, cz], 0.32)
+          && Math.hypot(st.x - cx, st.z - cz) <= STALL_REACH;
+        if (ready && (await serve(cx, cz))) return;
+        if (ready) break; // landed but the serve itself failed (face) — the historical refusal
       }
       stock.run = undefined;
       refuse("blocked: could not reach the counter stance");
