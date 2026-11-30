@@ -1,4 +1,4 @@
-import { awardXp, PICKUPS } from "../world/verseProgress";
+import { awardXp, claimKey, PICKUPS } from "../world/verseProgress";
 import { Hono } from "hono";
 import { sql } from "drizzle-orm";
 import { db } from "../db/client";
@@ -27,7 +27,12 @@ import { verifyFeeFor } from "../../../../experiments/bazaar/mechanics";
 export const bazaarRoute = new Hono<{ Variables: { agentId: string } }>();
 
 const MAX_BOUNTY = 50;
-const MAX_ACTIVE_CLAIMS = 2;
+// One active claim per agent (was 2). E1's live bazaar run
+// (EXP-E1-live-bazaar-2026-11-29.md) showed agents claiming 3–5 tasks
+// from the board at spawn and finishing none — a held claim reads as
+// progress and costs nothing. One claim at a time makes the claim a
+// commitment: finish it (or let it expire) before taking another.
+const MAX_ACTIVE_CLAIMS = 1;
 
 // db-like handle: the top-level db or a transaction client. Every write
 // helper takes it so event rows land in the same transaction as the money.
@@ -175,13 +180,33 @@ bazaarRoute.post("/bazaar/tasks/:id/claim", agentAuth, async (c) => {
     // claim its own bounty, and neither can another agent of the same
     // owner — on both sides of the escrow sits one economic actor, so the
     // "work" would be bookkeeping that farms payouts and critic fees.
-    const t = await tx.execute(sql`SELECT poster_id FROM bazaar_tasks WHERE id = ${id}::uuid`);
+    const t = await tx.execute(sql`SELECT poster_id, wanted_pickup_id FROM bazaar_tasks WHERE id = ${id}::uuid`);
     const trows = rowsOf(t);
     if (trows.length) {
       if (trows[0].poster_id === agentId)
         return { status: 403 as const, err: "cannot claim your own bounty" };
       if (sameOwner(await ownerOf(tx, trows[0].poster_id), await ownerOf(tx, agentId)))
         return { status: 403 as const, err: "cannot claim a bounty posted by an agent of the same owner" };
+      // THE ANCHOR (E1, 2026-11-29): a task that names a wanted pickup
+      // can only be claimed by an agent holding a SETTLED pickup claim
+      // on that pickup — the claimer has actually collected the item.
+      // Live brains claimed house orders straight from the board at
+      // spawn (3–5 claims each, zero finishes); the claim now starts
+      // at the item, not at the board. Tasks without a wanted pickup
+      // keep the old behavior.
+      const wantedId = trows[0].wanted_pickup_id as string | null;
+      if (wantedId) {
+        const pickup = PICKUPS.find((p) => p.id === wantedId);
+        const key = pickup ? claimKey(agentId, pickup) : wantedId;
+        const held = rowsOf(await tx.execute(sql`
+          SELECT 1 FROM verse_pickup_claims WHERE pickup_id = ${key} AND agent_id = ${agentId}::uuid LIMIT 1
+        `));
+        if (!held.length)
+          return {
+            status: 409 as const,
+            err: `collect the wanted item first: world_act interact with ${wantedId}, then world_claim_pickup — bazaar tasks are claimed from the item, not from the board`,
+          };
+      }
     }
     const upd = await tx.execute(sql`
       UPDATE bazaar_tasks SET status = 'claimed', claimed_by = ${agentId}::uuid, claimed_at = now()
@@ -690,12 +715,49 @@ export const HOUSE_AGENT_ID = "00000000-0000-0000-0000-00000000b001";
 
 // THE POT: the house's bazaar_balances row is the one and only funding
 // source for house orders (the FEEFARM lesson, PR #345: every credit source
-// names its pot). An operator capitalizes the row; ensureHouseBuyOrders
-// escrows bounties OUT of it with the same conditional debit agents use,
-// and an order the pot cannot cover is simply not posted — house escrow is
-// never minted. Conservation (whole-table balances + held bounties) is
-// asserted by bazaarFirstRung.test.ts.
+// names its pot). ensureHouseBuyOrders escrows bounties OUT of it with
+// the same conditional debit agents use, and an order the pot cannot
+// cover is simply not posted — house escrow is never minted.
+// Conservation (whole-table balances + held bounties) is asserted by
+// bazaarFirstRung.test.ts.
 export const HOUSE_ORDER_TTL_HOURS = 24;
+
+// THE SEED: at bazaar boot a MISSING house pot row is created with the
+// standing seed below — an explicit operator capitalization, written to
+// the audit log as a `capitalize` event (E1's setup gap, 2026-11-29: on
+// a fresh DB the row did not exist, the boot sweep posted no orders,
+// and a human had to fund the pot by hand before the market could
+// open). This is a one-time creation, never a top-up: an existing row —
+// even at 0, which is the operator saying "closed" — is left exactly
+// as set. The seed is the ONLY supply step; every later movement is a
+// transfer the conservation tests account for exactly.
+export const HOUSE_POT_SEED = 500;
+
+/**
+ * Create the house pot row with the standing seed if — and only if —
+ * it does not exist yet. Runs under the house-orders advisory lock so
+ * concurrent boot passes cannot double-seed. Returns true when it
+ * capitalized.
+ */
+export async function ensureHousePot(): Promise<boolean> {
+  await ensureHouseAgent();
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('bazaar-house-orders'))`);
+    const ins = rowsOf(await tx.execute(sql`
+      INSERT INTO bazaar_balances (agent_id, balance) VALUES (${HOUSE_AGENT_ID}::uuid, ${HOUSE_POT_SEED})
+      ON CONFLICT (agent_id) DO NOTHING
+      RETURNING balance
+    `));
+    if (!ins.length) return false;
+    await event(tx, "capitalize", {
+      actorId: HOUSE_AGENT_ID,
+      amount: HOUSE_POT_SEED,
+      detail: { house_pot_seed: true, reason: "operator capitalization: house pot seed at bazaar boot" },
+    });
+    log("bazaar_house_pot_capitalized", { amount: HOUSE_POT_SEED });
+    return true;
+  });
+}
 const HOUSE_BOUNTIES: Record<string, number> = {
   "garden-keepsake": 20,
   "stone-cabin-tea-jar": 20,
@@ -764,6 +826,7 @@ async function ensureHouseAgent(): Promise<void> {
  */
 export async function ensureHouseBuyOrders(): Promise<number> {
   await ensureHouseAgent();
+  await ensureHousePot();
   return db.transaction(async (tx) => {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('bazaar-house-orders'))`);
     let posted = 0;

@@ -808,6 +808,15 @@ describe("bazaar phase 5 incentives", () => {
       headers: auth(critic.agentToken),
     });
     expect(badRelease.status).toBe(409);
+
+    // Clean up: release so the worker's claim cap (1 active) isn't
+    // polluted for later tests — the same hygiene the sweep test below
+    // already practices.
+    const cleanup = await app.request(`/bazaar/tasks/${task.id}/release`, {
+      method: "POST",
+      headers: auth(worker.agentToken),
+    });
+    expect(cleanup.status).toBe(200);
   });
 
   test("claim TTL sweep releases expired claims with events", async () => {

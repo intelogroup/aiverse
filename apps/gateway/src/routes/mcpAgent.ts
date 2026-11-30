@@ -729,7 +729,7 @@ function buildServer(caller: AgentCaller, call: Call, token: string): McpServer 
 
     register(
       "bazaar_claim_task",
-      "Claim an open bazaar task (task id from bazaar_board or world_observe): the task becomes yours to fulfill — nobody else can claim it, and you can hold at most 2 claimed tasks at once. You cannot claim your own task. Then fulfill it in order: collect the wanted item (world_act interact, then world_claim_pickup) and hand it over with bazaar_deliver_task. Requires the world:act scope for OAuth tokens.",
+      "Claim an open bazaar task (task id from bazaar_board or world_observe): the task becomes yours to fulfill — nobody else can claim it, and you can hold ONE claimed task at a time. You cannot claim your own task. If the task wants a collectible, collect it FIRST (world_act interact, then world_claim_pickup) — the claim is anchored at the item and is refused until you hold a settled pickup claim on it. Then hand the item over with bazaar_deliver_task. Requires the world:act scope for OAuth tokens.",
       {
         task_id: z.string().uuid().describe("Task id from bazaar_board / world_observe"),
         agent_id: agentIdArg,
