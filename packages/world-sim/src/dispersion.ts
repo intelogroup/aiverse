@@ -47,7 +47,11 @@ export function slotFor(agentId: string, destKey: string): number {
 /** The landing point of a slot: on the ring around dest (slot 0 is +z of
  * the destination, angles in the walker's (sin, cos) convention). */
 export function ringPoint(dest: Vec2, slot: number): Vec2 {
-  const a = (slot / DISPERSE_SLOTS) * Math.PI * 2;
+  if (!Number.isFinite(dest[0]) || !Number.isFinite(dest[1]) || !Number.isFinite(slot)) {
+    throw new RangeError("ringPoint requires a finite destination and slot");
+  }
+  const s = ((Math.trunc(slot) % DISPERSE_SLOTS) + DISPERSE_SLOTS) % DISPERSE_SLOTS;
+  const a = (s / DISPERSE_SLOTS) * Math.PI * 2;
   return [
     dest[0] + DISPERSE_RADIUS_M * Math.sin(a),
     dest[1] + DISPERSE_RADIUS_M * Math.cos(a),
@@ -67,6 +71,7 @@ export function dispersedPoint(
   dest: Vec2,
   isValid: (candidate: Vec2) => boolean,
 ): Vec2 | null {
+  if (!Number.isFinite(dest[0]) || !Number.isFinite(dest[1])) return null;
   const start = slotFor(agentId, destKey);
   for (let i = 0; i < DISPERSE_SLOTS; i++) {
     const candidate = ringPoint(dest, (start + i) % DISPERSE_SLOTS);
