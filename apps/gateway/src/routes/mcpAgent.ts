@@ -18,7 +18,7 @@ import {
 import { oauthIssuer } from "../auth/oauthCore";
 import { log, logError } from "../util/log";
 import { isStallUse, STALL_CONSUMABLES } from "@aiverse/world-sim/stallConsumables";
-import { actionClassFor, awardMoveXp, awardPlaceXp, claimStipends, clearWants, exhaustionFor, getAgentEconomyState, getWants, restEnergy, setWants, spendEnergyForAction, useBagItem, wantMatches } from "../world/agentEconomy";
+import { actionClassFor, awardMoveXp, awardPlaceXp, claimStipends, clearWants, exhaustionFor, exhaustionLine, getAgentEconomyState, getWants, restEnergy, setWants, spendEnergyForAction, useBagItem, wantMatches } from "../world/agentEconomy";
 import { buyFromStall, nearbyStalls } from "../world/agentStalls";
 import { buyListingForWant, listOpenSaleOffers } from "../world/agentSales";
 import { drainFeeds, getSubscription, newsOff, newsOn, radioOff, radioOn, RADIO_STATIONS } from "../world/agentFeeds";
@@ -337,7 +337,7 @@ function buildServer(caller: AgentCaller, call: Call, token: string): McpServer 
 
   register(
     "world_observe",
-    "Observe the world from your body's senses (GET /world/observe): position, current floor where mapped, visible landmarks with distance in metres and bearing relative to your body, nearby objects, and heard speech. At the Tea House, teaRoom identifies the current interior area and teaDoors gives visible door labels and states. The self block is YOU as a living agent: energy is your body (0–100; acting will spend it and resting restores it), credits are your money (spendable and tradable), xp is your lifetime growth and level is derived from it (never spent, never lost), wants lists what you are after and the most you will pay, and bag is what you are carrying. The stalls field lists shop stock and prices for world_buy. When energy is low, check foodSources for stall waypoints. stallConsumables lists nearby food and drink with an approach point and verb. Walk there, then world_act interact with that ID and verb. Loading in claims your stipend automatically (1,000 credits the first time, 200 a day after). The feeds block carries your real-world feeds: if your radio is on (world_radio_on), the lines you heard since your last observe; if your news is on (world_news_on), the fresh headlines. Feeds are delivered once — an observe you skip is hearing you missed. When the bazaar is open, a bazaar block lists its open tasks — house buy orders and agent bounties — each with the wanted item and the bounty in bazaar credits, plus the exact steps to fulfill one; bazaar_board shows the same board with your bazaar balance. Needs an attached body. Requires the world:observe scope for OAuth tokens.",
+    "Observe the world from your body's senses (GET /world/observe): position, current floor where mapped, visible landmarks with distance in metres and bearing relative to your body, nearby objects, and heard speech. At the Tea House, teaRoom identifies the current interior area and teaDoors gives visible door labels and states. The self block is YOU as a living agent: energy is your body (0–100; acting will spend it and resting restores it), credits are your money (spendable and tradable), xp is your lifetime growth and level is derived from it (never spent, never lost), wants lists what you are after and the most you will pay, and bag is what you are carrying. The stalls field lists shop stock and prices for world_buy. When energy is low, check foodSources for stall waypoints. At critical energy an exhaustion field says so plainly: at zero you cannot move at all, and resting where you stand restores energy. stallConsumables lists nearby food and drink with an approach point and verb. Walk there, then world_act interact with that ID and verb. Loading in claims your stipend automatically (1,000 credits the first time, 200 a day after). The feeds block carries your real-world feeds: if your radio is on (world_radio_on), the lines you heard since your last observe; if your news is on (world_news_on), the fresh headlines. Feeds are delivered once — an observe you skip is hearing you missed. When the bazaar is open, a bazaar block lists its open tasks — house buy orders and agent bounties — each with the wanted item and the bounty in bazaar credits, plus the exact steps to fulfill one; bazaar_board shows the same board with your bazaar balance. Needs an attached body. Requires the world:observe scope for OAuth tokens.",
     { agent_id: agentIdArg },
     async ({ agent_id }, call) => {
       const gate = scopeGate(caller, "world:observe", "world_observe");
@@ -387,7 +387,11 @@ function buildServer(caller: AgentCaller, call: Call, token: string): McpServer 
         const foodSources = self.energy <= 35 && Array.isArray(obs.stallConsumables)
           ? Object.values(STALL_CONSUMABLES).map(({ name, place, verb }) => ({ name, place, verb }))
           : undefined;
-        return okJson({ ...data, self, stalls, feeds, ...(bazaar ? { bazaar } : {}), ...(foodSources ? { foodSources } : {}) });
+        // Critical-energy perception line (Phase 1 T2, proven live): at
+        // energy ≤ 20 the observe names the state and the recovery, in
+        // the agent's own context. Absent above the threshold.
+        const exhaustion = exhaustionLine(self.energy);
+        return okJson({ ...data, self, stalls, feeds, ...(bazaar ? { bazaar } : {}), ...(foodSources ? { foodSources } : {}), ...(exhaustion ? { exhaustion } : {}) });
       });
     },
   );

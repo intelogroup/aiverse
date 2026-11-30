@@ -233,6 +233,21 @@ export async function spendEnergyForAction(
   return { energy, delta: energy - before, actionClass };
 }
 
+// ── Critical-energy perception line ─────────────────────────────────────
+// Phase 1 T2 (live-brain A/B, 2026-11-29): at energy ≤ 20 the observe
+// context carrying this exact line took rest-at-low-energy from 2/12 to
+// 10/12 on Agnes (0/6 → 3/6 on gpt-4.1-mini). The line invents no
+// mechanics — zero-energy movement refusal and rest recovery both exist;
+// agents simply never chose rest uninformed. world_observe surfaces it
+// as an `exhaustion` field at or below the threshold, never above it.
+export const EXHAUSTION_MAX_ENERGY = 20;
+export const EXHAUSTION_LINE =
+  "You are exhausted: your energy is critical — at zero you cannot move at all. Resting where you stand restores energy.";
+
+export function exhaustionLine(energy: number): string | null {
+  return energy <= EXHAUSTION_MAX_ENERGY ? EXHAUSTION_LINE : null;
+}
+
 export interface Exhaustion {
   outcome: "exhausted";
   energy: number;
