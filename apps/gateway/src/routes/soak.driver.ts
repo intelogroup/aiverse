@@ -50,11 +50,20 @@ type ModelKind = keyof typeof PRICE;
 const CLI: Record<ModelKind, { bin: string; model: string; fallback?: string; extraArgs?: string[] }> = {
   agnes: { bin: `${process.env.HOME}/workspace/custom-connectors/custom.legacy-agnes-ai/bin/agnes`, model: "agnes-3.0-flash" },
   openai: { bin: `${process.env.HOME}/workspace/custom-connectors/custom.legacy-openai/bin/openai`, model: "gpt-4.1-mini" },
-  // --max-tokens 2000: the free router serves reasoning models whose thinking
-  // eats the CLI default budget, returning content:null (printed as "None").
-  // Pilot 2026-11-27: 5/5 free calls returned "None" at the default; with
-  // 2000 the same prompt returned clean grammar JSON. (AGENTS.md rule 15.)
-  openrouter: { bin: `${process.env.HOME}/workspace/custom-connectors/custom.legacy-openrouter/bin/openrouter`, model: "openrouter/free", fallback: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", extraArgs: ["--max-tokens", "2000"] },
+  // Free arm PINNED (Phase 0 B4 + E7, 2026-11-28/29): the bare
+  // openrouter/free router serves whatever free model has capacity —
+  // including small reasoning models whose thinking eats the completion
+  // budget and returns content:null (printed as "None"). The 2026-11-27
+  // run's --max-tokens 2000 did NOT hold (40% None all run): the router
+  // still landed on the small models, and the CLI fallback only fires
+  // on a nonzero exit, never on a null-content 200. E7's live re-test
+  // (200 calls): the pinned model below produced 0/135 Nones while two
+  // router-served small models produced ~14% each at ANY budget.
+  // The durable fix is the pin, with --max-tokens 6000 as the second
+  // belt (Phase 0 replay: router @6000 → 0/12 None). This config is
+  // the experiment/soak free arm only — NOT the native runtime
+  // allowlist (AGENTS.md rule 15), which this file does not touch.
+  openrouter: { bin: `${process.env.HOME}/workspace/custom-connectors/custom.legacy-openrouter/bin/openrouter`, model: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", extraArgs: ["--max-tokens", "6000"] },
 };
 console.log(JSON.stringify({ event: "soak_config", mode: MODE, gateway: GATEWAY, db: DATABASE_URL.replace(/:[^:@/]*@/, ":***@"), dir: SOAK_DIR, runMinutes: RUN_MINUTES }));
 
