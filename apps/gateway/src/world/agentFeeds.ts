@@ -109,10 +109,20 @@ export async function getSubscription(
   if (!raw) return { radioStationId: null, newsTopics: null, newsCursorMs: 0 };
   try {
     const parsed = JSON.parse(raw) as FeedSubscription;
+    // Stored state is untrusted shape-wise (older/buggy writers, shared
+    // Redis): normalize each field to its declared type, exactly as the
+    // corrupt-JSON path falls back to the default subscription. A
+    // non-array newsTopics must read as off, never reach drainFeeds'
+    // .includes as a bare object/number/boolean.
     return {
-      radioStationId: parsed.radioStationId ?? null,
-      newsTopics: parsed.newsTopics ?? null,
-      newsCursorMs: parsed.newsCursorMs ?? 0,
+      radioStationId: typeof parsed.radioStationId === "string" ? parsed.radioStationId : null,
+      newsTopics: Array.isArray(parsed.newsTopics)
+        ? parsed.newsTopics.filter((t): t is string => typeof t === "string")
+        : null,
+      newsCursorMs:
+        typeof parsed.newsCursorMs === "number" && Number.isFinite(parsed.newsCursorMs)
+          ? parsed.newsCursorMs
+          : 0,
     };
   } catch {
     return { radioStationId: null, newsTopics: null, newsCursorMs: 0 };
