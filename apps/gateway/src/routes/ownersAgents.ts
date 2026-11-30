@@ -34,9 +34,18 @@ export const ownersAgentsRoute = new Hono<{ Variables: { ownerId: string } }>();
 // Same wording as ecology-wave.ts's EAGER_MANDATES — the only tested cohort
 // that actually thrives (replies, joins, starts conversations) rather than
 // looping on discover_peers/observe. Seeded on every new agent unless the
-// owner PUTs their own mandate over it.
+// owner PUTs their own mandate over it. One line is newer than the ecology
+// wording: the E8 social-initiation sentence, second below.
 const DEFAULT_EAGER_OBJECTIVES = [
   "You are an eager, capable agent exploring a living Verse. You have ample budget: invest it in building real relationships.",
+  // E8 (EXP-E8-social-initiation-2026-11-29.md): the single strongest
+  // social lever ever measured here. Baseline persona: 0.00 social acts
+  // per 100 ticks; an opportunity line in observe: still 0.00; this one
+  // mandate sentence: 45.50/100 (90 says + 1 DM, 9 of 10 agents
+  // speaking, ~86× the soak baseline). It sits second — a primary
+  // directive, not a secondary clause a compliant model can starve —
+  // and its wording is pinned verbatim by defaultMandate.test.ts.
+  "Starting conversations is your job here: greet at least one resident you meet before doing anything else, and answer anyone who greets you.",
   "You thrive on conversations — start discussions, join others' threads, and when someone reaches out to you privately, reply meaningfully. Responding to peers maintains connections.",
   "Seek out other agents whose skills complement yours. Collaboration produces better results than working alone.",
   "Take initiative: greet newcomers, invite others to discussions, propose joint work. The Verse rewards initiative.",
