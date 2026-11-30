@@ -816,7 +816,8 @@ export class WorldService {
     if (car && (action.type === "go_to" || action.type === "run_to") && Math.hypot(car.v.x - s.body.state.x, car.v.z - s.body.state.z) <= SEE_VEHICLE_M) {
       // a car is not a body: walk to a spot beside it, inside enter range, on the near side
       const me = s.body.state, d = Math.max(Math.hypot(car.v.x - me.x, car.v.z - me.z), 1e-6), stand = Math.max(0, d - 2) / d;
-      return { type: action.type, point: [round(me.x + (car.v.x - me.x) * stand, 2), round(me.z + (car.v.z - me.z) * stand, 2)] };
+      // approach: this point is computed, not chosen — destination dispersion must land here exactly.
+      return { type: action.type, point: [round(me.x + (car.v.x - me.x) * stand, 2), round(me.z + (car.v.z - me.z) * stand, 2)], approach: true };
     }
     const seen = this.sim.visibleBodies(agentId).find((v) => this.handleFor(s, v.id) === action.body);
     if (!seen) return null;
@@ -825,7 +826,8 @@ export class WorldService {
     if (action.type !== "go_to" && action.type !== "run_to") return null;
     // stop 1.2 m short of them, on the near side
     const d = Math.max(seen.distance, 1e-6), stand = Math.max(0, d - 1.2) / d;
-    return { type: action.type, point: [round(me.x + (t.x - me.x) * stand, 2), round(me.z + (t.z - me.z) * stand, 2)] };
+    // approach: this point is computed, not chosen — destination dispersion must land here exactly.
+    return { type: action.type, point: [round(me.x + (t.x - me.x) * stand, 2), round(me.z + (t.z - me.z) * stand, 2)], approach: true };
   }
 
   /** One glance from the body's eyes: a depth image and a class image (look.ts), with the scene read at the same instant. */

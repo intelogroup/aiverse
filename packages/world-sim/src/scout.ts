@@ -288,10 +288,17 @@ export function oracleScene(
 export { SOCIAL_CLIPS };
 
 export type ScoutAction =
-  | { type: "go_to"; place?: string; point?: Vec2; body?: string; precise?: true }
+  // `precise`, `approach` and `landAt` are INTERNAL fields, set only by the sim itself (the action protocol
+  // rejects them from agents): `precise` marks an interact-driven approach walk to an exact point;
+  // `approach` marks a service-resolved approach point (WorldService.resolveBody's person/car rewrites);
+  // `landAt` is the ring slot AgentBody computed for a travel act — the body heads for the resolved
+  // target (the place's stand) and diverts to landAt the moment the stand is full
+  // (see the dispersion decision in the movement step). It never changes the resolved target's
+  // identity: outcome.target stays the place id either way.
+  | { type: "go_to"; place?: string; point?: Vec2; body?: string; precise?: true; approach?: true; landAt?: Vec2 }
   | { type: "grab"; target: string }
   | { type: "place"; target: string; surface: string }
-  | { type: "run_to"; place?: string; point?: Vec2; body?: string }
+  | { type: "run_to"; place?: string; point?: Vec2; body?: string; approach?: true; landAt?: Vec2 }
   | { type: "enter"; place: string }
   | { type: "face"; point?: Vec2; headingDeg?: number; body?: string }
   | { type: "wait"; seconds: number }
@@ -392,6 +399,11 @@ interface Pending {
   faceTarget?: number;
   sittable?: Sittable;
   phase?: SitPhase;
+  /** B1 dispersion: the place's real stand (the movement target until the decision) ... */
+  standTarget?: Vec2;
+  /** ... and the ring slot to divert to if the stand proves full on approach. */
+  slotTarget?: Vec2;
+  slotDecided?: boolean;
   phaseT?: number;
   /** interact: the prop's state when the session started (the outcome is whether it flipped). */
   wasOn?: boolean;
@@ -404,6 +416,12 @@ interface Pending {
 const SIT_DOWN_S = clipDef("SitDown")?.duration ?? 2.2333;
 const STAND_UP_S = clipDef("StandUp")?.duration ?? 2.2667;
 const STAIR_ARRIVE_M = 0.045; // Stay centred on the treads and landing turns.
+/** B1 dispersion: bodies this close to the stand (m) count as occupying it. (A wider approach-zone
+ * signal was also measured — battery attempt 4 — and did worse: early diversion churned the ring
+ * itself into the jam. The stand count is the honest signal; its lag is priced into the results.) */
+const DISPERSE_CROWD_M = 1.2;
+/** B1 dispersion: the shared stand point physically fits ~3 bodies (Phase 0 §B1) — self + this many already there = full. */
+const DISPERSE_CROWD_FULL = 2;
 const FLOOR_TOLERANCE_M = 0.12;
 const ZERO_INPUT = { forward: 0, strafe: 0, turn: 0, run: false };
 
@@ -411,6 +429,8 @@ export interface ExecutorDeps {
   cancel?: () => void;
   /** Collision-aware planner. Null means no safe route; never silently steer through it. */
   plan?: (state: WalkerState, target: Vec2) => Vec2[] | null;
+  /** B1 dispersion: how many OTHER bodies are within `radius` of a point right now. Absent = no crowd signal (travel acts then land exactly). */
+  crowdAt?: (point: Vec2, radius: number) => number;
   safe?: (state: WalkerState, target: Vec2) => boolean;
   avoid?: (state: WalkerState, wanted: WalkInput) => WalkInput;
   places: ScoutPlace[];
@@ -544,11 +564,16 @@ export class ScoutExecutor {
             detail: action.type === "enter" ? `no room to enter: ${action.place}${action.place && /^(hall|stall)-/.test(action.place) ? ` (${action.place} has no interior: use go_to to stand at it)` : " (rooms are the shop lots and tea; GET /world/map)"}` : action.place ? `unknown place: ${action.place}` : "go_to needs a place or a point",
           });
         }
+        // A travel act carrying a ring slot (landAt) still heads for the stand itself; the slot is
+        // only a diversion if the place gets crowded while it walks (movement step). The resolved
+        // target id is untouched either way, so arrival registers the place.
+        const slot = action.type !== "enter" && action.landAt ? action.landAt : undefined;
         const dist = Math.hypot(target.pos[0] - state.x, target.pos[1] - state.z);
         const run = action.type === "run_to";
         return this.begin(action, state, {
           target: target.pos,
           targetId: target.id,
+          ...(slot ? { standTarget: target.pos, slotTarget: slot } : {}),
           run,
           tLeft: Math.min(240, dist / (run ? 1.6 : 0.8) + 25),
           bestDist: dist,
@@ -874,6 +899,24 @@ export class ScoutExecutor {
           this.settle({ ok: false, status: "timeout", target: p.targetId });
           step(state, ZERO_INPUT, dt, world);
           return;
+        }
+        // B1 dispersion decision: while an act carrying a ring slot is still walking, watch the
+        // stand — the moment it is full, divert to the slot (replan from here) so the approach
+        // routes fan out with most of the walk remaining. A one-shot decision on final approach
+        // was measured too late (battery attempt 1: the jam forms 3–7 m out, before the decision
+        // point, and a diverted body cannot push sideways through it). If the stand never fills,
+        // the act lands exactly on it — a solo arrival lands AT the place, a crowd spreads. The
+        // diversion is one-way: once on the slot, never back. (Skipped mid-stairs.)
+        if (p.slotTarget && !p.slotDecided && !p.stairs) {
+          const crowd = this.deps.crowdAt?.(p.standTarget!, DISPERSE_CROWD_M) ?? 0;
+          if (crowd >= DISPERSE_CROWD_FULL) {
+            p.slotDecided = true;
+            p.target = p.slotTarget;
+            p.route = undefined;
+            p.routeIndex = 0;
+            p.bestDist = Math.hypot(p.slotTarget[0] - state.x, p.slotTarget[1] - state.z);
+            p.staleFor = 0;
+          }
         }
         const stairs = p.stairs;
         const stairPoint = stairs?.points[0];
