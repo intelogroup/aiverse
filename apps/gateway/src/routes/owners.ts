@@ -566,6 +566,7 @@ ownersRoute.get("/agents", ownerSessionOrReadKey, async (c) => {
       status: a.status,
       body: a.body ?? null,
       lastSeenAt: a.lastSeenAt,
+      pausedBy: a.pausedBy ?? null,
       killedAt: a.killedAt ?? null,
     })),
   });

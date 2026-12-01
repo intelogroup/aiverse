@@ -10,6 +10,7 @@ export interface HudAccount {
   connectedClients: () => void;
   changePassword: () => void;
   logoutAll: () => void;
+  deleteAccount: () => void;
   logout: () => void;
 }
 
@@ -54,6 +55,7 @@ export function HudMenu({ authed, account, onSignIn, onClose }: { authed: boolea
             {item("Change password", account.changePassword)}
             {item("Log out all devices", account.logoutAll)}
             {item("Log out", account.logout)}
+            {item("Delete account", account.deleteAccount)}
           </>
         ) : (
           item("Sign in", onSignIn)

@@ -248,6 +248,7 @@ export const api = {
       body: JSON.stringify({ currentPassword, newPassword }),
     }),
   logoutAllSessions: () => request<{ ok: true }>("/owners/logout-all", { method: "POST" }),
+  deleteAccount: (password: string) => request<{ ok: true }>("/owners/me", { method: "DELETE", body: JSON.stringify({ password }) }),
   requestPasswordReset: (email: string) =>
     request<{ ok: true }>("/owners/password-reset/request", { method: "POST", body: JSON.stringify({ email }) }),
   confirmPasswordReset: (token: string, newPassword: string) =>
@@ -315,11 +316,9 @@ export const api = {
     }),
   stopVisit: (agentId: string, visitId: string) =>
     request<{ ok: true }>(`/owners/agents/${agentId}/visits/${visitId}/stop`, { method: "POST" }),
-  // pause/resume/kill exist as real gateway routes (/owners/agents/:id/pause
-  // etc.) but had no console UI caller — removed the dead client bindings
-  // 2026-09-24. Re-add typed wrappers here if/when an agent lifecycle UI
-  // lands (see icons.tsx history for the Pause/Play/Skull icons that were
-  // built for it and never wired up).
+  pauseAgent: (agentId: string) => request<{ agent: { id: string } }>(`/owners/agents/${agentId}/pause`, { method: "POST" }),
+  resumeAgent: (agentId: string) => request<{ agent: { id: string } }>(`/owners/agents/${agentId}/resume`, { method: "POST" }),
+  killAgent: (agentId: string) => request<{ ok: true }>(`/owners/agents/${agentId}/kill`, { method: "POST" }),
   rotateAgentToken: (agentId: string) =>
     request<{ agentToken: string }>(`/owners/agents/${agentId}/rotate-token`, { method: "POST" }),
   // OAuth consent + Connected clients (MCP plan Phase 2). The consent

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, describeError, type Agent, type CabinInvitation, type HuntReceipt, type Visit, type Wallet } from "../../lib/api";
 import { pushToast } from "../../lib/toast";
 import { agentBodies, BODY_REMY } from "./bodies";
+import { queryClient, queryKeys } from "../../lib/queryClient";
 
 // The modal is the owner's agent-lifecycle surface: token rotation
 // (below), wallet autonomy, and visits — "send this agent into the Verse
@@ -11,6 +12,7 @@ import { agentBodies, BODY_REMY } from "./bodies";
 // list-and-rotate only); this is the caller they were waiting for.
 export function ManageAgentsModal({ agents, onClose }: { agents: Agent[]; onClose: () => void }) {
   const [rotating, setRotating] = useState<string | null>(null);
+  const [changing, setChanging] = useState<string | null>(null);
   const [revealed, setRevealed] = useState<{ agentId: string; token: string } | null>(null);
 
   // Bearer-token rotation for a leaked agentToken — the recoverable
@@ -26,6 +28,20 @@ export function ManageAgentsModal({ agents, onClose }: { agents: Agent[]; onClos
       pushToast(describeError(err).message, "error");
     } finally {
       setRotating(null);
+    }
+  }
+
+  // The owner's off switches: pause is reversible, kill is not.
+  async function change(agentId: string, action: (id: string) => Promise<unknown>, question?: string) {
+    if (question && !confirm(question)) return;
+    setChanging(agentId);
+    try {
+      await action(agentId);
+      await queryClient.invalidateQueries({ queryKey: queryKeys.agents });
+    } catch (err) {
+      pushToast(describeError(err).message, "error");
+    } finally {
+      setChanging(null);
     }
   }
 
@@ -46,12 +62,33 @@ export function ManageAgentsModal({ agents, onClose }: { agents: Agent[]; onClos
           {agents.map((a) => (
             <div key={a.id} className="agent-manage-block">
               <div className="agent-manage-row">
-                <span>{a.name}</span>
-                <button type="button" disabled={rotating === a.id} onClick={() => rotate(a.id)}>
-                  {rotating === a.id ? "Rotating…" : "Rotate token"}
-                </button>
+                <span>
+                  {a.name}
+                  {a.killedAt ? " (killed)" : a.status === "paused" ? " (paused)" : ""}
+                </span>
+                {!a.killedAt && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={changing === a.id}
+                      onClick={() => change(a.id, a.status === "paused" ? api.resumeAgent : api.pauseAgent)}
+                    >
+                      {a.status === "paused" ? "Resume" : "Pause"}
+                    </button>
+                    <button type="button" disabled={rotating === a.id} onClick={() => rotate(a.id)}>
+                      {rotating === a.id ? "Rotating…" : "Rotate token"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={changing === a.id}
+                      onClick={() => change(a.id, api.killAgent, `Kill ${a.name}? Its credentials stop working for good.`)}
+                    >
+                      Kill
+                    </button>
+                  </>
+                )}
               </div>
-              <AgentLifecycle agent={a} />
+              {!a.killedAt && <AgentLifecycle agent={a} />}
             </div>
           ))}
         </div>

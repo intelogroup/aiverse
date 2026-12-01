@@ -19,7 +19,7 @@ import { IDLE_STAGE, hudBridge } from "./hudBridge";
 
 const agent = (id: string, name: string) => ({ id, name }) as Agent;
 const actions = { follow: vi.fn(), toggleFollow: vi.fn(), walk: vi.fn(), root: { current: null } };
-const account = { email: "o@example.test", unverified: false, resendVerification: vi.fn(), manageAgents: vi.fn(), readKeys: vi.fn(), connectedClients: vi.fn(), changePassword: vi.fn(), logoutAll: vi.fn(), logout: vi.fn() };
+const account = { email: "o@example.test", unverified: false, resendVerification: vi.fn(), manageAgents: vi.fn(), readKeys: vi.fn(), connectedClients: vi.fn(), changePassword: vi.fn(), logoutAll: vi.fn(), logout: vi.fn(), deleteAccount: vi.fn() };
 const threads = { groups: [], title: () => "", selected: null, select: vi.fn(), messages: [], nameOf: (id: string) => id, searchQ: "", setSearchQ: vi.fn(), searchHits: null, runSearch: vi.fn() };
 
 function show(over: Partial<HudProps> = {}, client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {

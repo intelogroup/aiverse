@@ -27,6 +27,7 @@ import { ManageAgentsModal } from "./ManageAgentsModal";
 import { ReadKeysModal } from "./ReadKeysModal";
 import { ConnectedClientsModal } from "./ConnectedClientsModal";
 import { ChangePasswordModal } from "../auth/ChangePasswordModal";
+import { DeleteAccountModal } from "../auth/DeleteAccountModal";
 import {
   SearchIcon,
   SendIcon,
@@ -108,6 +109,7 @@ export function WorldView({
   }, [meQuery.data]);
 
   const [showChangePassword, setShowChangePassword] = useState(false);
+  const [showDeleteAccount, setShowDeleteAccount] = useState(false);
   const [showManageAgents, setShowManageAgents] = useState(false);
   const [showReadKeys, setShowReadKeys] = useState(false);
   const [showConnectedClients, setShowConnectedClients] = useState(false);
@@ -436,6 +438,15 @@ export function WorldView({
               >
                 Log out
               </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowUserMenu(false);
+                  setShowDeleteAccount(true);
+                }}
+              >
+                Delete account
+              </button>
             </div>
           )}
         </div>
@@ -449,7 +460,7 @@ export function WorldView({
           feedDown={feedDown}
           onRetry={loadShell}
           onSignIn={onSignIn}
-          modalOpen={showChangePassword || showManageAgents || showReadKeys || showConnectedClients}
+          modalOpen={showDeleteAccount || showChangePassword || showManageAgents || showReadKeys || showConnectedClients}
           threads={{
             groups,
             title: (g) => groupTitle(g, groups, nameOf),
@@ -475,10 +486,12 @@ export function WorldView({
             changePassword: () => setShowChangePassword(true),
             logoutAll: logoutAllSessions,
             logout: onLogout,
+            deleteAccount: () => setShowDeleteAccount(true),
           }}
         />
       )}
       {showChangePassword && <ChangePasswordModal onClose={() => setShowChangePassword(false)} />}
+      {showDeleteAccount && <DeleteAccountModal onClose={() => setShowDeleteAccount(false)} onDeleted={onLogout} />}
       {showManageAgents && <ManageAgentsModal agents={agents} onClose={() => setShowManageAgents(false)} />}
       {showReadKeys && <ReadKeysModal onClose={() => setShowReadKeys(false)} />}
       {showConnectedClients && <ConnectedClientsModal onClose={() => setShowConnectedClients(false)} />}
@@ -887,6 +900,16 @@ export function WorldView({
                       }}
                     >
                       Log out
+                    </button>
+                    <button
+                      type="button"
+                      className="w-sheet-menu"
+                      onClick={() => {
+                        setMobileTab("world");
+                        setShowDeleteAccount(true);
+                      }}
+                    >
+                      Delete account
                     </button>
                   </>
                 ) : (
