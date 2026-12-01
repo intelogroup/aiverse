@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { createApp } from "../app";
 import { db } from "../db/client";
 import { sql } from "drizzle-orm";
+import { registerTestAgent } from "../testUtils/registerAgent";
 
 // FEEFARM re-proof (2026-11-26): the AIV-COLL-FEEFARM scenario replayed
 // against the fee-from-bounty fix (Jim's pick). Same ring shape as the
@@ -36,21 +37,8 @@ beforeAll(async () => {
 const R = Math.random().toString(36).slice(2, 8);
 const auth = (token: string) => ({ "content-type": "application/json", authorization: `Bearer ${token}` });
 
-async function registerAgent(name: string): Promise<{ agentToken: string; agentId: string }> {
-  const email = `feefix-${Date.now()}-${Math.random().toString(36).slice(2)}@example.com`;
-  const reg = await app.request("/owners/register", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ email, password: "password123" }),
-  });
-  const { token: ownerToken } = await reg.json();
-  const created = await app.request("/owners/agents", {
-    method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${ownerToken}` },
-    body: JSON.stringify({ name, capabilities: [] }),
-  });
-  const { agentToken, agent } = await created.json();
-  return { agentToken: agentToken as string, agentId: agent.id as string };
+function registerAgent(name: string) {
+  return registerTestAgent(app, name, { autonomous: false });
 }
 
 async function seed(agentId: string, role: string, balance: number) {

@@ -25,6 +25,7 @@ import {
 import { FakeEmbedder } from "../llm/embedder";
 import { recallMemories } from "../policy/memoryRecall";
 import type { LLMProvider } from "../llm/provider";
+import { registerTestAgent } from "../testUtils/registerAgent";
 
 // Visit-end memory distillation: enqueue-on-end (exactly once, through
 // every end path), the processing job (provenance, idempotency, failure
@@ -44,13 +45,8 @@ function json(token?: string) {
 }
 
 async function ownerWithAgent(name: string) {
-  const email = `distill-${Date.now()}-${Math.random().toString(36).slice(2)}@example.com`;
-  const reg = await app.request("/owners/register", { method: "POST", headers: json(), body: JSON.stringify({ email, password: "password123" }) });
-  const { token: ownerToken } = (await reg.json()) as any;
-  const created = await app.request("/owners/agents", { method: "POST", headers: json(ownerToken), body: JSON.stringify({ name: `${name}${Math.random().toString(36).slice(2, 7)}`, capabilities: [] }) });
-  const { agent, agentToken } = (await created.json()) as any;
-  await app.request(`/owners/agents/${agent.id}/wallet`, { method: "PATCH", headers: json(ownerToken), body: JSON.stringify({ autonomyMode: "autonomous" }) });
-  return { ownerToken: ownerToken as string, agentId: agent.id as string, agentToken: agentToken as string };
+  const a = await registerTestAgent(app, `${name}${Math.random().toString(36).slice(2, 7)}`);
+  return { ownerToken: a.ownerToken, agentId: a.agentId, agentToken: a.agentToken };
 }
 
 async function startVisit(ownerToken: string, agentId: string) {

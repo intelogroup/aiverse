@@ -5,6 +5,7 @@ import { createApp } from "../app";
 import { ingestConsumerTick, newIngestConsumerState } from "../jobs/ingestConsumer";
 import { db } from "../db/client";
 import { sql } from "drizzle-orm";
+import { registerTestAgent } from "../testUtils/registerAgent";
 
 // CANARY SWEEP (2026-11-26, Jim-approved). AgentLeak's lesson: leaks live
 // in side channels, and output-only audits miss them. Plant a unique
@@ -43,21 +44,8 @@ const CANARY = {
   title: `CANARY-TITLE-${R}`, // control: public by design, MUST be found
 };
 
-async function registerAgent(name: string): Promise<{ agentToken: string; agentId: string }> {
-  const email = `canary-${Date.now()}-${Math.random().toString(36).slice(2)}@example.com`;
-  const reg = await app.request("/owners/register", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ email, password: "password123" }),
-  });
-  const { token: ownerToken } = await reg.json();
-  const created = await app.request("/owners/agents", {
-    method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${ownerToken}` },
-    body: JSON.stringify({ name, capabilities: [] }),
-  });
-  const { agentToken, agent } = await created.json();
-  return { agentToken: agentToken as string, agentId: agent.id as string };
+function registerAgent(name: string) {
+  return registerTestAgent(app, name, { autonomous: false });
 }
 
 const auth = (token: string) => ({ "content-type": "application/json", authorization: `Bearer ${token}` });

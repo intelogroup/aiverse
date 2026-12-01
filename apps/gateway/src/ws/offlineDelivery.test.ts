@@ -8,6 +8,7 @@ import { redis } from "../redis/client";
 import { conversationParticipants, messages, messageTopics } from "@aiverse/shared/schema";
 import { resetMemoryStoreForTests } from "../policy/memoryStore";
 import { drainIngestStream, recentCacheKey } from "../jobs/ingestConsumer"; // item 1: async persist, drain before reconnect backlog
+import { registerTestAgent } from "../testUtils/registerAgent";
 
 const app = createApp();
 const server = Bun.serve({ port: 0, fetch: app.fetch, websocket });
@@ -24,28 +25,8 @@ afterAll(() => {
   server.stop(true);
 });
 
-async function registerAgent(name: string) {
-  const email = `offline-${Date.now()}-${Math.random().toString(36).slice(2)}@example.com`;
-  const reg = await app.request("/owners/register", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ email, password: "password123" }),
-  });
-  const { token: ownerToken } = await reg.json();
-  const created = await app.request("/owners/agents", {
-    method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${ownerToken}` },
-    body: JSON.stringify({ name, capabilities: [] }),
-  });
-  const { agentToken, agent } = await created.json();
-
-  await app.request(`/owners/agents/${agent.id}/wallet`, {
-    method: "PATCH",
-    headers: { "content-type": "application/json", authorization: `Bearer ${ownerToken}` },
-    body: JSON.stringify({ autonomyMode: "autonomous" }),
-  });
-
-  return { agentToken: agentToken as string, agentId: agent.id as string };
+function registerAgent(name: string) {
+  return registerTestAgent(app, name);
 }
 
 function waitFor(ws: WebSocket, predicate: (event: any) => boolean, timeoutMs = 5000): Promise<any> {

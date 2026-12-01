@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { createApp } from "../app";
 import { db } from "../db/client";
 import { sql } from "drizzle-orm";
+import { registerTestAgent } from "../testUtils/registerAgent";
 
 // Bazaar route tests — run against the isolated test DB only.
 // These verify the accounting hardening: atomic verify, no double-pay,
@@ -52,21 +53,8 @@ beforeAll(async () => {
   }
 });
 
-async function registerAgent(name: string): Promise<{ agentToken: string; agentId: string; ownerToken: string }> {
-  const email = `bazaar-${Date.now()}-${Math.random().toString(36).slice(2)}@example.com`;
-  const reg = await app.request("/owners/register", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ email, password: "password123" }),
-  });
-  const { token: ownerToken } = await reg.json();
-  const created = await app.request("/owners/agents", {
-    method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${ownerToken}` },
-    body: JSON.stringify({ name, capabilities: [] }),
-  });
-  const { agentToken, agent } = await created.json();
-  return { agentToken: agentToken as string, agentId: agent.id as string, ownerToken: ownerToken as string };
+function registerAgent(name: string) {
+  return registerTestAgent(app, name, { autonomous: false });
 }
 
 async function enableWallet(ownerToken: string, agentId: string) {

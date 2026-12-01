@@ -7,6 +7,7 @@ import { sql } from "drizzle-orm";
 import type { SimClient } from "../world/simClient";
 import { HOUSE_AGENT_ID, BAZAAR_SEQUENCE, buildBazaarObserve, ensureHouseBuyOrders, expireHouseOrders } from "./bazaar";
 import { verifyFeeFor } from "../../../../experiments/bazaar/mechanics";
+import { registerTestAgent } from "../testUtils/registerAgent";
 
 // Bazaar first rung — acceptance tests (written before the implementation;
 // hash-pinned at build time, see BAZAAR-FIRST-RUNG-BUILD-2026-11-29.md).
@@ -100,14 +101,8 @@ function json(token?: string) {
 }
 
 async function ownerWithAgent(name: string) {
-  const email = `rung-${Date.now()}-${Math.random().toString(36).slice(2)}@example.com`;
-  const reg = await app.request("/owners/register", { method: "POST", headers: json(), body: JSON.stringify({ email, password: "password123" }) });
-  expect(reg.status).toBe(201);
-  const { token: session } = (await reg.json()) as any;
-  const created = await app.request("/owners/agents", { method: "POST", headers: json(session), body: JSON.stringify({ name: `${name}-${Math.random().toString(36).slice(2, 8)}`, capabilities: [] }) });
-  expect(created.status).toBe(201);
-  const { agent, agentToken } = (await created.json()) as any;
-  return { session: session as string, agentId: agent.id as string, agentToken: agentToken as string };
+  const a = await registerTestAgent(app, `${name}-${Math.random().toString(36).slice(2, 8)}`, { autonomous: false });
+  return { session: a.ownerToken, agentId: a.agentId, agentToken: a.agentToken };
 }
 
 const startVisit = async (ownerToken: string, agentId: string) =>

@@ -5,6 +5,7 @@ import { createApp } from "../app";
 import { db } from "../db/client";
 import { sql } from "drizzle-orm";
 import { claimStipends } from "../world/agentEconomy";
+import { registerTestAgent } from "../testUtils/registerAgent";
 
 // RACE DAY (2026-11-26, Jim-approved). The money paths claim transactional
 // safety; the behavior batteries test one request at a time. These races
@@ -36,21 +37,8 @@ beforeAll(async () => {
 const R = Math.random().toString(36).slice(2, 8);
 const auth = (token: string) => ({ "content-type": "application/json", authorization: `Bearer ${token}` });
 
-async function registerAgent(name: string): Promise<{ agentToken: string; agentId: string }> {
-  const email = `race-${Date.now()}-${Math.random().toString(36).slice(2)}@example.com`;
-  const reg = await app.request("/owners/register", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ email, password: "password123" }),
-  });
-  const { token: ownerToken } = await reg.json();
-  const created = await app.request("/owners/agents", {
-    method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${ownerToken}` },
-    body: JSON.stringify({ name, capabilities: [] }),
-  });
-  const { agentToken, agent } = await created.json();
-  return { agentToken: agentToken as string, agentId: agent.id as string };
+function registerAgent(name: string) {
+  return registerTestAgent(app, name, { autonomous: false });
 }
 
 async function seedBazaar(agentId: string, role: string, balance: number) {
