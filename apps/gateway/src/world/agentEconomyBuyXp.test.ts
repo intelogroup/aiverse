@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { agents, owners, verseInventory, verseProgressEvents, verseStallStock, verseStalls } from "@aiverse/shared/schema";
 import { db } from "../db/client";
 import { progress } from "./verseProgress";
@@ -68,7 +68,7 @@ describe("buyFromStall", () => {
     await grantCredits(agent.id, 100);
     const item = BAKERY.items[0];
     const [stockBefore] = await db.select().from(verseStallStock)
-      .where(eq(verseStallStock.stallId, BAKERY.id));
+      .where(and(eq(verseStallStock.stallId, BAKERY.id), eq(verseStallStock.itemName, item.name)));
     const result = await buyFromStall(agent.id, BAKERY.id, item.name);
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -78,7 +78,7 @@ describe("buyFromStall", () => {
     const bag = await db.select().from(verseInventory).where(eq(verseInventory.agentId, agent.id));
     expect(bag.map((b) => b.id)).toContain(result.item.id);
     const [stockAfter] = await db.select().from(verseStallStock)
-      .where(eq(verseStallStock.stallId, BAKERY.id));
+      .where(and(eq(verseStallStock.stallId, BAKERY.id), eq(verseStallStock.itemName, item.name)));
     expect(stockAfter.stock).toBe(stockBefore.stock - 1);
   });
 
