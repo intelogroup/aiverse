@@ -23,7 +23,7 @@ describe("OpenRouterProvider", () => {
     expect(calls.length).toBe(0);
   });
 
-  test("disables reasoning where allowed (hidden-token burn), low effort where the endpoint makes it mandatory", async () => {
+  test("disables reasoning (hidden-token burn) and falls through to the next model on an error", async () => {
     const bodies: any[] = [];
     const fetchImpl = ((_url: unknown, init: any) => {
       bodies.push(JSON.parse(init.body));
@@ -38,12 +38,11 @@ describe("OpenRouterProvider", () => {
       messages: [{ role: "user", content: "hey" }],
     });
 
-    // liquid rejects enabled:false with a 400 ("Reasoning is mandatory"), 2026-09-22.
-    expect(bodies[0].model).toBe("liquid/lfm-2.5-2.6b:free");
-    expect(bodies[0].reasoning).toEqual({ effort: "low" });
-    expect(bodies[1].model).toBe("nvidia/nemotron-3-super-120b-a12b:free");
+    expect(bodies[0].model).toBe("nvidia/nemotron-3.5-super-vl:free");
+    expect(bodies[0].reasoning).toEqual({ enabled: false });
+    expect(bodies[1].model).toBe("nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free");
     expect(bodies[1].reasoning).toEqual({ enabled: false });
-    expect(result).toEqual({ content: "hi", tokensUsed: 42, model: "nvidia/nemotron-3-super-120b-a12b:free" });
+    expect(result).toEqual({ content: "hi", tokensUsed: 42, model: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free" });
   });
 
   test("empty content falls through to the next model instead of reading as a silent idle", async () => {
