@@ -43,6 +43,13 @@ describe("kill is terminal", () => {
     expect((await call("POST", `/admin/agents/${id}/resume`, admin)).status).toBe(409);
   });
 
+  test("the owner's list says which agents are killed", async () => {
+    const { owner, id } = await killedAgent();
+    const list = (await call("GET", "/owners/agents", owner)).data.agents as any[];
+    expect(list.find((a) => a.id === id).killedAt).toBeTruthy();
+    expect(list.find((a) => a.id !== id).killedAt).toBeNull();
+  });
+
   test("a killed agent is gone from discovery, its card and the relay", async () => {
     const { id, name, callerToken } = await killedAgent();
     for (const query of ["", `?skill=${name}`, `?q=${name}`]) {

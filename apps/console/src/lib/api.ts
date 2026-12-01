@@ -116,6 +116,8 @@ export interface Agent {
   /** The owner's default verse body (a bodies.ts id); null = platform default. */
   body?: string | null;
   lastSeenAt?: string;
+  /** Set once the owner (or account deletion) killed the agent; terminal. */
+  killedAt?: string | null;
 }
 
 export interface Wallet {
