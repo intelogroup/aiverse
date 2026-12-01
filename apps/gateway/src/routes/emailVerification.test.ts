@@ -138,4 +138,19 @@ describe("owner email verification", () => {
     const { token } = await register();
     expect((await createAgent(token)).status).toBe(201);
   });
+
+  test("admin routes need a verified email while verification is required", async () => {
+    const { email, token } = await register();
+    const verifyToken = tokenFromLastEmail();
+    (env.ADMIN_EMAILS as string[]).push(email);
+    try {
+      const suspend = () =>
+        app.request("/admin/agents/00000000-0000-0000-0000-000000000000/suspend", { method: "POST", headers: json(token), body: "{}" });
+      expect((await suspend()).status).toBe(403);
+      await app.request("/owners/verify-email", { method: "POST", headers: json(), body: JSON.stringify({ token: verifyToken }) });
+      expect((await suspend()).status).toBe(404);
+    } finally {
+      (env.ADMIN_EMAILS as string[]).pop();
+    }
+  });
 });
