@@ -382,7 +382,7 @@ describe("native agents", () => {
     // never bump a DEFAULT_ROOM_SLUGS room's sequence, so tick 3 would skip
     // forever and this assertion would never see a second LLM call
     // (observed in CI 2026-09-23: seen.length stuck at 1).
-    const { sendMessageService } = await import("../routes/conversations");
+    const { sendMessageService } = await import("../services/conversations");
     const sent = await sendMessageService(fixer.id, roomConvs[0].id, { content: "idle-skip probe" });
     expect(sent.status).toBe(201);
     await drainIngestStream(); // persist + bump roomseq
