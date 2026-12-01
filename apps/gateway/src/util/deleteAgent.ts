@@ -1,5 +1,5 @@
 import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
-import type { db as dbType } from "../db/client";
+import { db as dbType } from "../db/client";
 import { generateAgentToken } from "../auth/agentToken";
 import { evictAgentAuth, evictVisit } from "../auth/authCache";
 import {
@@ -55,8 +55,6 @@ async function revokeDeadGrants(tx: Pick<typeof dbType, "update">, agentId: stri
 // rows are kept and only the now-dangling agent_id/target_agent_id columns
 // are nulled out, never the row itself.
 export async function deleteAgentCascade(tx: Pick<typeof dbType, "delete" | "update" | "select">, agentId: string) {
-  // Same reason as lockOwner: no row can start referencing the agent while its rows are being removed.
-  await tx.select({ id: agents.id }).from(agents).where(eq(agents.id, agentId)).for("update");
   const sentMessages = await tx.select({ id: messages.id }).from(messages).where(eq(messages.senderAgentId, agentId));
   const messageIds = sentMessages.map((m) => m.id);
 
@@ -116,12 +114,6 @@ export async function killAgentRecord(tx: Pick<typeof dbType, "update">, agentId
   await revokeDeadGrants(tx, agentId);
 }
 
-// Held until commit: a row that references the owner cannot be added mid-cascade (it waits, then fails its FK),
-// so a parallel request's audit row cannot break the owner delete.
-async function lockOwner(tx: Pick<typeof dbType, "select">, ownerId: string) {
-  await tx.select({ id: owners.id }).from(owners).where(eq(owners.id, ownerId)).for("update");
-}
-
 // Owner account deletion (DELETE /owners/me) — Jim's decision 2026-11-22:
 // the agents are KILLED with the account, not hard-deleted (contrast
 // deleteOwnerCascade below, the admin path, which still removes
@@ -156,7 +148,6 @@ export async function deleteAccountCascade(
   tx: Pick<typeof dbType, "delete" | "update" | "select">,
   ownerId: string,
 ): Promise<string[]> {
-  await lockOwner(tx, ownerId);
   const owned = await tx.select({ id: agents.id }).from(agents).where(eq(agents.ownerId, ownerId));
   const killedAgentIds: string[] = [];
   for (const a of owned) {
@@ -190,7 +181,6 @@ export async function deleteAccountCascade(
 // consoleEvents tied to this owner through their agents), then any
 // owner-level rows left over, then the owner row itself.
 export async function deleteOwnerCascade(tx: Pick<typeof dbType, "delete" | "update" | "select">, ownerId: string) {
-  await lockOwner(tx, ownerId);
   const owned = await tx.select({ id: agents.id }).from(agents).where(eq(agents.ownerId, ownerId));
   for (const a of owned) {
     await deleteAgentCascade(tx, a.id);
@@ -217,4 +207,18 @@ export async function deleteOwnerCascade(tx: Pick<typeof dbType, "delete" | "upd
     await tx.delete(oauthGrants).where(inArray(oauthGrants.id, grantIds));
   }
   await tx.delete(owners).where(eq(owners.id, ownerId));
+}
+
+// A parallel request can add a row that points at what is being deleted (an audit row, a visit): the delete then fails
+// its foreign key, or deadlocks with that insert. Running the whole transaction again picks the new row up.
+export async function deleteTx<T>(run: (tx: Parameters<Parameters<typeof dbType.transaction>[0]>[0]) => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await dbType.transaction(run);
+    } catch (err) {
+      const e = err as { code?: string; cause?: { code?: string } };
+      const code = e.cause?.code ?? e.code;
+      if (attempt >= 5 || (code !== "23503" && code !== "40P01")) throw err;
+    }
+  }
 }

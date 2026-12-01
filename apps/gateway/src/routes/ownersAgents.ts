@@ -23,7 +23,7 @@ import { redis } from "../redis/client";
 import { todayUTC } from "../policy/gate";
 import { audit } from "../util/audit";
 import { clientIp } from "../util/clientIp";
-import { deleteAgentCascade, killAgentRecord } from "../util/deleteAgent";
+import { deleteAgentCascade, killAgentRecord, deleteTx } from "../util/deleteAgent";
 import { logError } from "../util/log";
 import { agentNameLockKey, generateAgentName, isAgentNameTaken, isAgentNameTakenTx } from "../util/agentName";
 import { EMAIL_NOT_VERIFIED, liveEditRefusal, loadOwnedAgent, ownerNeedsEmailVerification, KILLED_REFUSAL, stillAlive } from "./ownersShared";
@@ -697,7 +697,7 @@ ownersAgentsRoute.delete("/agents/:id", ownerAuth, async (c) => {
   // audit before the cascade — security_events.target_agent_id FKs to
   // agents.id, so it must be written while the row still exists.
   await audit({ event: "agent.deleted", ownerId, actorType: "owner", actorId: ownerId, targetAgentId: agentId, metadata: { name: agent.name } });
-  await db.transaction((tx) => deleteAgentCascade(tx, agentId));
+  await deleteTx((tx) => deleteAgentCascade(tx, agentId));
   broadcastToOwnerConsole(ownerId, envelope(WS_EVENTS.AGENT_STATUS_CHANGED, { agent_id: agentId, status: "deleted" }));
 
   return c.json({ ok: true });

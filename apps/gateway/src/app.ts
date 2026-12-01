@@ -339,6 +339,12 @@ export function createApp(opts: CreateAppOpts = {}) {
       if (["22021", "22P05"].includes((cause as { code?: string })?.code ?? "")) {
         return c.json({ error: "text must not contain NUL characters" }, 400);
       }
+      // An insert pointing at a row a parallel request just deleted (visit start vs agent delete). Only the insert side:
+      // a delete that fails its foreign key means a cascade missed a table, which must stay a 500.
+      const pg = cause as { code?: string; detail?: string };
+      if (pg?.code === "23503" && pg.detail?.includes("is not present in table")) {
+        return c.json({ error: "not found" }, 404);
+      }
       cause = (cause as { cause?: unknown })?.cause;
     }
     // Telemetry Phase 1: only true 500s go back home — the two 400-class

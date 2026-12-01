@@ -6,7 +6,7 @@ import { adminAuth } from "../middleware/adminAuth";
 import { forceDisconnectAgent } from "../ws/gateway";
 import { audit } from "../util/audit";
 import { validateWalletPatch } from "../util/walletPatch";
-import { deleteAgentCascade, deleteOwnerCascade } from "../util/deleteAgent";
+import { deleteAgentCascade, deleteOwnerCascade, deleteTx } from "../util/deleteAgent";
 import { evictAgentAuth } from "../auth/authCache";
 import { KILLED_REFUSAL, stillAlive } from "./ownersShared";
 
@@ -139,7 +139,7 @@ adminRoute.delete("/agents/:id", adminAuth, async (c) => {
     targetAgentId: agentId,
     metadata: { name: agent.name, previousOwnerId: agent.ownerId },
   });
-  await db.transaction((tx) => deleteAgentCascade(tx, agentId));
+  await deleteTx((tx) => deleteAgentCascade(tx, agentId));
 
   return c.json({ ok: true });
 });
@@ -164,7 +164,7 @@ adminRoute.delete("/owners/:id", adminAuth, async (c) => {
     actorId: adminOwnerId,
     metadata: { deletedOwnerId: ownerId, email: owner.email, agentCount: ownedAgents.length },
   });
-  await db.transaction((tx) => deleteOwnerCascade(tx, ownerId));
+  await deleteTx((tx) => deleteOwnerCascade(tx, ownerId));
 
   return c.json({ ok: true });
 });

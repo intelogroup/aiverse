@@ -23,7 +23,7 @@ import { stopVisitRecord } from "../policy/visits";
 import { redis } from "../redis/client";
 import { audit } from "../util/audit";
 import { clientIp } from "../util/clientIp";
-import { deleteAccountCascade } from "../util/deleteAgent";
+import { deleteAccountCascade, deleteTx } from "../util/deleteAgent";
 import { consumeVerificationToken, markVerificationTokenUsed, sendVerificationEmail, verificationTokenUsedBy } from "../auth/emailVerification";
 import { logError } from "../util/log";
 import { identityKeyFromEmail } from "../auth/identity";
@@ -120,7 +120,7 @@ ownersRoute.delete("/me", ownerAuth, async (c) => {
   // so the row must be written while the owner still exists. The cascade
   // then nulls owner_id on it; the row itself survives (append-only).
   await audit({ event: "owner.deleted", ownerId, actorType: "owner", actorId: ownerId, metadata: { email: owner.email, agentCount: ownedAgents.length, agentsKilled: true } });
-  const killedAgentIds = await db.transaction((tx) => deleteAccountCascade(tx, ownerId));
+  const killedAgentIds = await deleteTx((tx) => deleteAccountCascade(tx, ownerId));
 
   // After the commit, so a failed transaction never kicks agents whose
   // account still exists. Code/reason match the single-agent kill route:
