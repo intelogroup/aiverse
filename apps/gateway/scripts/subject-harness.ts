@@ -112,6 +112,9 @@ if (!model) {
   process.exit(1);
 }
 
+// The family map names cloud models; a local backend serves what OLLAMA_MODEL names, and the run record says the same.
+const OLLAMA_MODEL = process.env.OLLAMA_MODEL ?? "qwen3:8b";
+
 async function decide(system: string, context: unknown): Promise<string | null> {
   // Ollama backend (small-scale local runs): no paid provider reachable —
   // OpenAI keys in env return 401, OpenRouter account is out of credits.
@@ -120,12 +123,11 @@ async function decide(system: string, context: unknown): Promise<string | null> 
   // token budget on `reasoning` and returns empty content. Verified live.
   if (process.env.ECOLOGY_LLM_BACKEND === "ollama") {
     const baseUrl = (process.env.OLLAMA_BASE_URL ?? "http://127.0.0.1:11434").replace(/\/$/, "");
-    const ollamaModel = model.replace(/^openai\//, "").replace(/^ollama\//, "");
     const res = await fetch(`${baseUrl}/api/chat`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        model: ollamaModel,
+        model: OLLAMA_MODEL,
         messages: [
           { role: "system", content: system },
           { role: "user", content: JSON.stringify(context) },
@@ -136,7 +138,7 @@ async function decide(system: string, context: unknown): Promise<string | null> 
       }),
     });
     if (!res.ok) {
-      throw new Error(`ollama ${res.status} for ${model}: ${(await res.text()).slice(0, 200)}`);
+      throw new Error(`ollama ${res.status} for ${OLLAMA_MODEL}: ${(await res.text()).slice(0, 200)}`);
     }
     const data: any = await res.json();
     return data?.message?.content ?? null;
@@ -858,7 +860,7 @@ if (logWasEmpty) {
 // operator watched OpenAI; this makes that failure visible in seconds.
 const resolvedBackend =
   process.env.ECOLOGY_LLM_BACKEND === "ollama"
-    ? `ollama:${process.env.OLLAMA_BASE_URL ?? "http://127.0.0.1:11434"} model=${process.env.OLLAMA_MODEL ?? "qwen3:8b"}`
+    ? `ollama:${process.env.OLLAMA_BASE_URL ?? "http://127.0.0.1:11434"} model=${OLLAMA_MODEL}`
     : model.startsWith("openrouter/")
       ? `openrouter model=${model.replace(/^openrouter\//, "")} key=${process.env.OPENROUTER_API_KEY ? "present" : "MISSING"}`
       : `openai model=${model.replace(/^openai\//, "")} key=${process.env.OPENAI_API_KEY || process.env.OPENAI_REAL_API_KEY || process.env.BUDDY_OPENAI_API_KEY ? "present" : "MISSING"}`;
