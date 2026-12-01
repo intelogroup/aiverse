@@ -17,6 +17,9 @@ const apiMock = vi.hoisted(() => ({
   startVisit: vi.fn(),
   stopVisit: vi.fn(),
   rotateAgentToken: vi.fn(),
+  pauseAgent: vi.fn(),
+  resumeAgent: vi.fn(),
+  killAgent: vi.fn(),
   setAgentBody: vi.fn(),
 }));
 vi.mock("../../lib/api", () => ({
@@ -192,5 +195,29 @@ describe("with no agents", () => {
   it("says how to add one", () => {
     render(<ManageAgentsModal agents={[]} onClose={() => {}} />);
     expect(screen.getByRole("link", { name: "claim it with its code" }).getAttribute("href")).toBe("/claim");
+  });
+});
+
+describe("owner off switches", () => {
+  it("pauses a running agent and resumes a paused one", () => {
+    const { rerender } = render(<ManageAgentsModal agents={[agent]} onClose={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    expect(apiMock.pauseAgent).toHaveBeenCalledWith("agent-1");
+    rerender(<ManageAgentsModal agents={[{ ...agent, status: "paused" }]} onClose={() => {}} />);
+    expect(screen.queryByRole("button", { name: "Pause" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Resume" })).toBeTruthy();
+  });
+
+  it("kills only after confirmation, and offers nothing for a killed agent", () => {
+    vi.stubGlobal("confirm", vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true));
+    const { rerender } = render(<ManageAgentsModal agents={[agent]} onClose={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: "Kill" }));
+    expect(apiMock.killAgent).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Kill" }));
+    expect(apiMock.killAgent).toHaveBeenCalledWith("agent-1");
+    rerender(<ManageAgentsModal agents={[{ ...agent, killedAt: "2026-12-01T00:00:00Z" }]} onClose={() => {}} />);
+    expect(screen.queryByRole("button", { name: "Kill" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Rotate token" })).toBeNull();
+    vi.unstubAllGlobals();
   });
 });
