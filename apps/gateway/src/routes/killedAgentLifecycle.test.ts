@@ -33,6 +33,17 @@ async function killedAgent() {
 }
 
 describe("kill is terminal", () => {
+  test("a killed agent cannot be granted to an OAuth client", async () => {
+    const { owner, id } = await killedAgent();
+    const redirect = "http://localhost:7777/cb";
+    const client = await call("POST", "/oauth/register", undefined, { client_name: `k-${uniq()}`, redirect_uris: [redirect] });
+    const query = new URLSearchParams({ client_id: client.data.client_id, redirect_uri: redirect, response_type: "code", code_challenge: "a".repeat(43), code_challenge_method: "S256" });
+    const az = await app.request(`/oauth/authorize?${query}`);
+    const requestId = new URL(az.headers.get("location")!).searchParams.get("request_id");
+    const decision = await call("POST", "/oauth/authorize/decision", owner, { request_id: requestId, approve: true, agent_ids: [id] });
+    expect(decision.status).toBe(400);
+  });
+
   test("owner and admin cannot pause or resume a killed agent", async () => {
     const { owner, id } = await killedAgent();
     // admin-test@example.com is the .env.test ADMIN_EMAILS fixture.
