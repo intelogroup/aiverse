@@ -94,8 +94,18 @@ export async function recordLedger(
 }
 
 /** What the agent reads back: rows at this place, its pinned rows, then the most recent, each list deduplicated against the ones before it. */
+/** A caller-supplied limit reaches the SQL LIMIT clause, which accepts only
+ * integers: a fractional or non-finite value (e.g. ?limit=2.5, which the
+ * routes' Number.isFinite check passes through) throws at the database.
+ * Normalize to a whole number inside the route's existing range, falling
+ * back to the default for anything that is not a finite number. */
+function intLimit(raw: number | undefined, fallback: number, max: number): number {
+  const n = raw === undefined || !Number.isFinite(raw) ? fallback : Math.floor(raw);
+  return Math.min(Math.max(n, 1), max);
+}
+
 export async function recall(agentId: string, opts: { place?: string; kind?: string; limit?: number } = {}) {
-  const limit = Math.min(Math.max(opts.limit ?? 10, 1), 50);
+  const limit = intLimit(opts.limit, 10, 50);
   const base = (...more: ReturnType<typeof eq>[]) => and(eq(verseMemory.agentId, agentId), ...(opts.kind ? [eq(verseMemory.kind, opts.kind)] : []), ...more);
   const here = opts.place ? await db.select().from(verseMemory).where(base(eq(verseMemory.placeId, opts.place))).orderBy(desc(verseMemory.createdAt)).limit(limit) : [];
   const seen = new Set(here.map((r) => r.id));
@@ -107,7 +117,7 @@ export async function recall(agentId: string, opts: { place?: string; kind?: str
 
 /** The owner's view of one agent's memory, newest first, plus how many rows the owner has not seen yet. */
 export async function listForOwner(ownerId: string, agentId: string, opts: { tier?: string; kind?: string; limit?: number } = {}) {
-  const limit = Math.min(Math.max(opts.limit ?? 100, 1), 500);
+  const limit = intLimit(opts.limit, 100, 500);
   const where = and(eq(verseMemory.agentId, agentId), eq(verseMemory.ownerId, ownerId),
     ...(opts.tier ? [eq(verseMemory.tier, opts.tier)] : []), ...(opts.kind ? [eq(verseMemory.kind, opts.kind)] : []));
   const rows = await db.select().from(verseMemory).where(where).orderBy(desc(verseMemory.createdAt), desc(verseMemory.id)).limit(limit);
