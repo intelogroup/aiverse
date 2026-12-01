@@ -11,11 +11,13 @@ payment keys, `ADMIN_EMAILS=admin-eval@example.test`), logging the gateway to a 
     GW_LOG=/path/to/gateway.log OUT=results.json bun run run.ts            # all groups
     GW_LOG=/path/to/gateway.log bun run run.ts oauth accountDelete         # some groups
     bun run fuzz.ts                                                        # wrong-type fuzz, ~25 min
+    bun run fuzz-get.ts                                                    # GET path/query fuzz, ~20 min
     bun run races.ts                                                       # concurrent lifecycle transitions
 
 `run.ts` reads verification and reset links from the gateway log (they are logged, not sent, when
 there is no `RESEND_API_KEY`). It exits 1 if any check fails. `fuzz.ts` sends wrong types to every
 mutating route found in the source and fails on any 5xx; `START=<n>` resumes at route n.
+`fuzz-get.ts` does the same with hostile path and query values on every GET route.
 
 Groups: register, verifyEmail, passwords, readKeys, agentSetup, selfRegisterClaim,
 revocationAndStatus, worldBodies, oauth, oauthEdges, adminLifecycle, deleteAfterVisit, accountDelete.
