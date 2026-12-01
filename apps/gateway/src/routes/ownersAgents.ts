@@ -403,6 +403,7 @@ ownersAgentsRoute.patch("/agents/:id/policy", ownerAuth, async (c) => {
   if (typeof body.maxParallelDelegations === "number" && body.maxParallelDelegations >= 1 && body.maxParallelDelegations <= 50) {
     patch.maxParallelDelegations = Math.floor(body.maxParallelDelegations);
   }
+  if (Object.keys(patch).length === 0) return c.json({ error: "no valid policy fields to update" }, 400);
   const [updated] = await db.update(agentPolicyScope).set(patch).where(eq(agentPolicyScope.agentId, agentId)).returning();
   // audit trust changes
   if (body.trustedAgentIds) await audit({ event: "agent.trusted", agentId, ownerId, actorType: "owner", actorId: ownerId, targetAgentId: body.trustedAgentIds[0] ?? null, metadata: { trusted: body.trustedAgentIds } });

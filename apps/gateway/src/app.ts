@@ -83,6 +83,16 @@ export function createApp(opts: CreateAppOpts = {}) {
 
   app.use("*", cors({ origin: env.CONSOLE_ORIGINS, credentials: true }));
 
+  // A literal `null` body parses fine, then every handler's `body.field` throws (500).
+  // Only a tiny body can be `null`; clone so routes that read c.req.raw still can.
+  app.use("*", async (c, next) => {
+    const length = Number(c.req.header("content-length") ?? 0);
+    if (c.req.raw.body && length <= 32 && (await c.req.raw.clone().text()).trim() === "null") {
+      return c.json({ error: "request body must be a JSON object" }, 400);
+    }
+    await next();
+  });
+
   // Correlation ID: reuse an inbound x-request-id (lets a caller thread its
   // own trace through), otherwise mint one. Every request gets one log line
   // with method/path/status/latency — the baseline "what happened, how long,

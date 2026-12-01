@@ -1,0 +1,52 @@
+import { describe, expect, test } from "bun:test";
+import { createApp } from "../app";
+
+const app = createApp();
+
+async function send(method: string, path: string, raw: string, token?: string) {
+  const res = await app.request(path, {
+    method,
+    headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    body: raw,
+  });
+  return { status: res.status, data: (await res.json().catch(() => null)) as any };
+}
+
+const uniq = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+async function ownerWithAgent() {
+  const reg = await send("POST", "/owners/register", JSON.stringify({ email: `input-${uniq()}@example.com`, password: "password123" }));
+  const token = reg.data.token as string;
+  const created = await send("POST", "/owners/agents", JSON.stringify({ name: `input-${uniq()}` }), token);
+  return { token, agentId: created.data.agent.id as string };
+}
+
+describe("hostile request bodies are client errors, never 500", () => {
+  test("a literal JSON null body is 400", async () => {
+    const { token, agentId } = await ownerWithAgent();
+    const calls: Array<[string, string, string?]> = [
+      ["POST", "/owners/register"],
+      ["POST", "/owners/login"],
+      ["POST", "/owners/password-reset/request"],
+      ["PATCH", "/owners/me", token],
+      ["DELETE", "/owners/me", token],
+      ["POST", "/owners/agents", token],
+      ["PATCH", `/owners/agents/${agentId}/policy`, token],
+    ];
+    for (const [method, path, auth] of calls) {
+      expect({ path, status: (await send(method, path, " null ", auth)).status }).toEqual({ path, status: 400 });
+    }
+  });
+
+  test("non-string one-time tokens are 400", async () => {
+    for (const path of ["/owners/verify-email", "/owners/password-reset/confirm"]) {
+      const res = await send("POST", path, JSON.stringify({ token: { a: 1 }, newPassword: "password123" }));
+      expect(res.status).toBe(400);
+    }
+  });
+
+  test("an empty policy patch is 400", async () => {
+    const { token, agentId } = await ownerWithAgent();
+    expect((await send("PATCH", `/owners/agents/${agentId}/policy`, "{}", token)).status).toBe(400);
+  });
+});

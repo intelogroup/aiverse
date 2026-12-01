@@ -216,7 +216,7 @@ ownersRoute.post("/register", async (c) => {
 // The token itself is the credential (256-bit, single-use, 24h), so no session needed.
 ownersRoute.post("/verify-email", async (c) => {
   const body = await c.req.json<{ token?: string }>().catch(() => ({}) as { token?: string });
-  if (!body.token) return c.json({ error: "token required" }, 400);
+  if (typeof body.token !== "string" || !body.token) return c.json({ error: "token required" }, 400);
   const ownerId = await consumeVerificationToken(body.token);
   if (!ownerId) {
     // Consumed already? The tombstone says by whom; if that owner is
@@ -339,7 +339,7 @@ ownersRoute.post("/password-reset/confirm", async (c) => {
     return c.json({ error: "rate_limited" }, 429);
   }
   const body = await c.req.json<{ token?: string; newPassword?: string }>().catch(() => ({}) as { token?: string; newPassword?: string });
-  if (!body.token) return c.json({ error: "token required" }, 400);
+  if (typeof body.token !== "string" || !body.token) return c.json({ error: "token required" }, 400);
   const pwErr = passwordError(body.newPassword);
   if (pwErr) return c.json({ error: pwErr }, 400);
   const ownerId = await consumePasswordResetToken(body.token);
