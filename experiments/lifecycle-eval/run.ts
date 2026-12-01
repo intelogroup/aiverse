@@ -354,6 +354,34 @@ const groups: Record<string, () => Promise<void>> = {
     await call("DELETE", `/owners/agents/${gone.id}`, { token: o.token });
     await toolRefused("edge.deletedToolRefused", tg.access_token);
   },
+  async adminLifecycle() {
+    const email = "admin-eval@example.test";
+    let admin = (await call("POST", "/owners/register", { body: { email, password: PW, displayName: "Eval admin" } })).data?.token as string | undefined;
+    admin ??= (await call("POST", "/owners/login", { body: { email, password: PW } })).data.token as string;
+    const o = await newOwner("ad");
+    const a = await newAgent(o.token, "adminbot");
+    const P = `/admin/agents/${a.id}`;
+    expect("admin.nonAdminRefused", await call("POST", `${P}/suspend`, { token: o.token }), 403);
+    expect("admin.suspend", await call("POST", `${P}/suspend`, { token: admin }), 200);
+    expect("admin.ownerCannotLift", await call("POST", `/owners/agents/${a.id}/resume`, { token: o.token }), [403, 409]);
+    expect("admin.resume", await call("POST", `${P}/resume`, { token: admin }), 200);
+    expect("admin.agentWorksAgain", await call("GET", "/mandate", { token: a.token }), 200);
+    expect("admin.deleteAgent", await call("DELETE", P, { token: admin }), 200);
+    expect("admin.deletedTokenDead", await call("GET", "/mandate", { token: a.token }), 401);
+
+    const b = await newAgent(o.token, "adminbot-b");
+    const key = (await call("POST", "/owners/read-keys", { token: o.token, body: { label: "k" } })).data.key as string;
+    const attach = await call("POST", "/owners/world-presence", { token: o.token });
+    check("admin.ownerBodyIn", (await simBody(b.id)) === 200, 200, `${await simBody(b.id)} ${JSON.stringify(attach.data)}`);
+    expect("admin.deleteOwner", await call("DELETE", `/admin/owners/${o.id}`, { token: admin }), 200);
+    await Bun.sleep(800);
+    check("admin.bodyGone", (await simBody(b.id)) === 404, 404, await simBody(b.id));
+    expect("admin.ownerSessionDead", await call("GET", "/owners/agents", { token: o.token }), 401);
+    expect("admin.readKeyDead", await call("GET", "/owners/agents", { token: key }), 401);
+    expect("admin.agentTokenDead", await call("GET", "/mandate", { token: b.token }), 401);
+    expect("admin.loginDead", await call("POST", "/owners/login", { body: { email: o.email, password: PW } }), 401);
+    expect("admin.emailReusable", await call("POST", "/owners/register", { body: { email: o.email, password: PW } }), 201);
+  },
   async deleteAfterVisit() {
     const o = await newOwner("dv");
     const a = await newAgent(o.token, "visited");
