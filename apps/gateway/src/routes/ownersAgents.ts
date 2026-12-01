@@ -27,7 +27,7 @@ import { deleteAgentCascade, killAgentRecord, deleteTx } from "../util/deleteAge
 import { logError } from "../util/log";
 import { insertAgent } from "../util/insertAgent";
 import { agentNameLockKey, generateAgentName, isAgentNameTaken, isAgentNameTakenTx } from "../util/agentName";
-import { EMAIL_NOT_VERIFIED, liveEditRefusal, loadOwnedAgent, ownerNeedsEmailVerification, KILLED_REFUSAL, stillAlive } from "./ownersShared";
+import { EMAIL_NOT_VERIFIED, liveEditRefusal, loadOwnedAgent, ownerNeedsEmailVerification, KILLED_REFUSAL, stillAlive } from "../services/ownerAccess";
 import { evictAgentAuth } from "../auth/authCache";
 
 export const ownersAgentsRoute = new Hono<{ Variables: { ownerId: string } }>();

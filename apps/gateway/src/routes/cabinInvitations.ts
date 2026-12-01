@@ -4,11 +4,10 @@ import { z } from "zod";
 import { agentVisits, verseCabinInvitations as invites } from "@aiverse/shared/schema";
 import { db } from "../db/client";
 import { ownerAuth } from "../middleware/ownerAuth";
-import { loadOwnedAgent } from "./ownersShared";
+import { loadOwnedAgent } from "../services/ownerAccess";
 import { getActiveVisit } from "../policy/visits";
-import type { SimClient } from "../world/simClient";
+import { cabinInvitationsEnabled, type SimClient } from "../world/simClient";
 
-export const cabinInvitationsEnabled = () => process.env.AIVERSE_CABIN_INVITATIONS === "1";
 const speechInput = z.object({ actId: z.string().regex(/^[a-zA-Z0-9-]{1,80}$/) }).strict();
 type Invitation = typeof invites.$inferSelect;
 

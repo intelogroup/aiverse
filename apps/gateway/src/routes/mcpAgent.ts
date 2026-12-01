@@ -1,4 +1,4 @@
-import { cabinInvitationsEnabled } from "./cabinInvitations";
+import { cabinInvitationsEnabled } from "../world/simClient";
 import { Hono } from "hono";
 import { randomBytes } from "node:crypto";
 import { and, eq, isNull } from "drizzle-orm";
