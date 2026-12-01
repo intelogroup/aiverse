@@ -28,6 +28,7 @@ Blender always goes through `tools/city3/blender_lock.sh` — one at a time.
 | `extract.py` | pose + per-hand crops → `pose.json` (`image`, `world`, `vis`, `Left`/`Right` hands) |
 | `cam.py` | per-frame camera `up` from the room's vertical edges → `cam.json` (handheld only) |
 | `pose_check.py` | fast gate on `pose.json` alone: coverage, NaNs, collapsed segments, hand coverage |
+| `preview.py` | before the bake: video + 2D skeleton, 3D side and top views → `preview.mp4`/`.png`/`.json`; `--selftest` |
 | `retarget.py` | the bake: limbs, torso, feet, hands → `cipher.blend` + `checks.json`, gated |
 | `run.sh` | pose gate → bake → penetration check; non-zero exit on any gate |
 | `audit.py` | grade an already-baked `cipher.blend` against its `pose.json` (same limits as the gate) |
