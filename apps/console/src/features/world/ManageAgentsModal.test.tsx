@@ -187,3 +187,10 @@ describe("ManageAgentsModal lifecycle controls", () => {
     expect(((await screen.findByLabelText("ProbeOne body")) as HTMLSelectElement).value).toBe("remy");
   });
 });
+
+describe("with no agents", () => {
+  it("says how to add one", () => {
+    render(<ManageAgentsModal agents={[]} onClose={() => {}} />);
+    expect(screen.getByRole("link", { name: "claim it with its code" }).getAttribute("href")).toBe("/claim");
+  });
+});

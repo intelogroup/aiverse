@@ -23,10 +23,10 @@ import { redis } from "../redis/client";
 import { todayUTC } from "../policy/gate";
 import { audit } from "../util/audit";
 import { clientIp } from "../util/clientIp";
-import { deleteAgentCascade, killAgentRecord } from "../util/deleteAgent";
+import { deleteAgentCascade, killAgentRecord, deleteTx } from "../util/deleteAgent";
 import { logError } from "../util/log";
 import { agentNameLockKey, generateAgentName, isAgentNameTaken, isAgentNameTakenTx } from "../util/agentName";
-import { EMAIL_NOT_VERIFIED, liveEditRefusal, loadOwnedAgent, ownerNeedsEmailVerification } from "./ownersShared";
+import { EMAIL_NOT_VERIFIED, liveEditRefusal, loadOwnedAgent, ownerNeedsEmailVerification, KILLED_REFUSAL, stillAlive } from "./ownersShared";
 import { evictAgentAuth } from "../auth/authCache";
 
 export const ownersAgentsRoute = new Hono<{ Variables: { ownerId: string } }>();
@@ -403,6 +403,7 @@ ownersAgentsRoute.patch("/agents/:id/policy", ownerAuth, async (c) => {
   if (typeof body.maxParallelDelegations === "number" && body.maxParallelDelegations >= 1 && body.maxParallelDelegations <= 50) {
     patch.maxParallelDelegations = Math.floor(body.maxParallelDelegations);
   }
+  if (Object.keys(patch).length === 0) return c.json({ error: "no valid policy fields to update" }, 400);
   const [updated] = await db.update(agentPolicyScope).set(patch).where(eq(agentPolicyScope.agentId, agentId)).returning();
   // audit trust changes
   if (body.trustedAgentIds) await audit({ event: "agent.trusted", agentId, ownerId, actorType: "owner", actorId: ownerId, targetAgentId: body.trustedAgentIds[0] ?? null, metadata: { trusted: body.trustedAgentIds } });
@@ -531,6 +532,7 @@ ownersAgentsRoute.post("/agents/:id/pause", ownerAuth, async (c) => {
   const agentId = c.req.param("id");
   const agent = await loadOwnedAgent(ownerId, agentId);
   if (!agent) return c.json({ error: "not found" }, 404);
+  if (agent.killedAt) return c.json({ error: KILLED_REFUSAL }, 409);
 
   // First pauser owns the pause (AIV-ADMIN-SUSPEND-OWNER-RESUME-001):
   // pausing an already admin-suspended agent must not convert the
@@ -540,8 +542,9 @@ ownersAgentsRoute.post("/agents/:id/pause", ownerAuth, async (c) => {
   const [updated] = await db
     .update(agents)
     .set({ status: "paused", pausedBy })
-    .where(eq(agents.id, agentId))
+    .where(stillAlive(agentId))
     .returning();
+  if (!updated) return c.json({ error: KILLED_REFUSAL }, 409);
   evictAgentAuth(agentId);
 
   forceDisconnectAgent(agentId, 4003, "agent paused");
@@ -558,6 +561,7 @@ ownersAgentsRoute.post("/agents/:id/resume", ownerAuth, async (c) => {
   const agentId = c.req.param("id");
   const agent = await loadOwnedAgent(ownerId, agentId);
   if (!agent) return c.json({ error: "not found" }, 404);
+  if (agent.killedAt) return c.json({ error: KILLED_REFUSAL }, 409);
 
   // An owner resume lifts only an owner pause (or a legacy pause with no
   // recorded provenance). An admin suspension stands until an admin lifts
@@ -572,8 +576,9 @@ ownersAgentsRoute.post("/agents/:id/resume", ownerAuth, async (c) => {
   const [updated] = await db
     .update(agents)
     .set({ status: "offline", pausedBy: null })
-    .where(eq(agents.id, agentId))
+    .where(stillAlive(agentId))
     .returning();
+  if (!updated) return c.json({ error: KILLED_REFUSAL }, 409);
   evictAgentAuth(agentId);
 
   return c.json({ agent: { id: updated.id, status: updated.status } });
@@ -590,7 +595,7 @@ ownersAgentsRoute.post("/agents/:id/rotate-key", ownerAuth, async (c) => {
   if (!agent) return c.json({ error: "not found" }, 404);
   // Kill is terminal (AIV-KILL-RESURRECTION-001): a rotation must never
   // mint a working credential for a killed agent.
-  if (agent.killedAt) return c.json({ error: "agent was killed; kill is terminal — create a fresh agent" }, 409);
+  if (agent.killedAt) return c.json({ error: KILLED_REFUSAL }, 409);
 
   const body = await c.req.json<{ publicKey: string }>();
   if (!body.publicKey || typeof body.publicKey !== "string") {
@@ -602,7 +607,8 @@ ownersAgentsRoute.post("/agents/:id/rotate-key", ownerAuth, async (c) => {
   }
 
   try {
-    const [updated] = await db.update(agents).set({ publicKey: body.publicKey }).where(eq(agents.id, agentId)).returning();
+    const [updated] = await db.update(agents).set({ publicKey: body.publicKey }).where(stillAlive(agentId)).returning();
+    if (!updated) return c.json({ error: KILLED_REFUSAL }, 409);
     evictAgentAuth(agentId);
     forceDisconnectAgent(agentId, 4005, "key rotated");
     // audit as console event + immutable security stream
@@ -640,10 +646,11 @@ ownersAgentsRoute.post("/agents/:id/rotate-token", ownerAuth, async (c) => {
   if (!agent) return c.json({ error: "not found" }, 404);
   // Kill is terminal (AIV-KILL-RESURRECTION-001): a rotation must never
   // mint a working credential for a killed agent.
-  if (agent.killedAt) return c.json({ error: "agent was killed; kill is terminal — create a fresh agent" }, 409);
+  if (agent.killedAt) return c.json({ error: KILLED_REFUSAL }, 409);
 
   const { token, hash } = generateAgentToken();
-  await db.update(agents).set({ apiKeyHash: hash }).where(eq(agents.id, agentId));
+  const [rotated] = await db.update(agents).set({ apiKeyHash: hash }).where(stillAlive(agentId)).returning({ id: agents.id });
+  if (!rotated) return c.json({ error: KILLED_REFUSAL }, 409);
   evictAgentAuth(agentId);
   forceDisconnectAgent(agentId, 4007, "token rotated");
   await audit({ event: "agent.token_rotated", agentId, ownerId, actorType: "owner", actorId: ownerId, metadata: { name: agent.name } });
@@ -690,7 +697,7 @@ ownersAgentsRoute.delete("/agents/:id", ownerAuth, async (c) => {
   // audit before the cascade — security_events.target_agent_id FKs to
   // agents.id, so it must be written while the row still exists.
   await audit({ event: "agent.deleted", ownerId, actorType: "owner", actorId: ownerId, targetAgentId: agentId, metadata: { name: agent.name } });
-  await db.transaction((tx) => deleteAgentCascade(tx, agentId));
+  await deleteTx((tx) => deleteAgentCascade(tx, agentId));
   broadcastToOwnerConsole(ownerId, envelope(WS_EVENTS.AGENT_STATUS_CHANGED, { agent_id: agentId, status: "deleted" }));
 
   return c.json({ ok: true });

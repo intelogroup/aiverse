@@ -83,6 +83,16 @@ export function createApp(opts: CreateAppOpts = {}) {
 
   app.use("*", cors({ origin: env.CONSOLE_ORIGINS, credentials: true }));
 
+  // A literal `null` body parses fine, then every handler's `body.field` throws (500).
+  // Only a tiny body can be `null`; clone so routes that read c.req.raw still can.
+  app.use("*", async (c, next) => {
+    const length = Number(c.req.header("content-length") ?? 0);
+    if (c.req.raw.body && length <= 32 && (await c.req.raw.clone().text()).trim() === "null") {
+      return c.json({ error: "request body must be a JSON object" }, 400);
+    }
+    await next();
+  });
+
   // Correlation ID: reuse an inbound x-request-id (lets a caller thread its
   // own trace through), otherwise mint one. Every request gets one log line
   // with method/path/status/latency — the baseline "what happened, how long,
@@ -324,6 +334,16 @@ export function createApp(opts: CreateAppOpts = {}) {
     while (cause) {
       if ((cause as { code?: string })?.code === "22P02") {
         return c.json({ error: "invalid parameter format (e.g. malformed uuid)" }, 400);
+      }
+      // 22021 / 22P05: a NUL byte in client text, which Postgres cannot store.
+      if (["22021", "22P05"].includes((cause as { code?: string })?.code ?? "")) {
+        return c.json({ error: "text must not contain NUL characters" }, 400);
+      }
+      // An insert pointing at a row a parallel request just deleted (visit start vs agent delete). Only the insert side:
+      // a delete that fails its foreign key means a cascade missed a table, which must stay a 500.
+      const pg = cause as { code?: string; detail?: string };
+      if (pg?.code === "23503" && pg.detail?.includes("is not present in table")) {
+        return c.json({ error: "not found" }, 404);
       }
       cause = (cause as { cause?: unknown })?.cause;
     }

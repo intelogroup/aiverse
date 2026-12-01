@@ -6,8 +6,9 @@ import { adminAuth } from "../middleware/adminAuth";
 import { forceDisconnectAgent } from "../ws/gateway";
 import { audit } from "../util/audit";
 import { validateWalletPatch } from "../util/walletPatch";
-import { deleteAgentCascade, deleteOwnerCascade } from "../util/deleteAgent";
+import { deleteAgentCascade, deleteOwnerCascade, deleteTx } from "../util/deleteAgent";
 import { evictAgentAuth } from "../auth/authCache";
+import { KILLED_REFUSAL, stillAlive } from "./ownersShared";
 
 export const adminRoute = new Hono<{ Variables: { ownerId: string } }>();
 
@@ -23,13 +24,15 @@ adminRoute.post("/agents/:id/suspend", adminAuth, async (c) => {
 
   const agent = await db.query.agents.findFirst({ where: eq(agents.id, agentId) });
   if (!agent) return c.json({ error: "not found" }, 404);
+  if (agent.killedAt) return c.json({ error: KILLED_REFUSAL }, 409);
 
   // First pauser owns the pause (AIV-ADMIN-SUSPEND-OWNER-RESUME-001):
   // suspending an already owner-paused agent must not convert the owner's
   // pause into an admin suspension an admin resume could then lift.
   const pausedBy =
     agent.status === "paused" && agent.pausedBy ? agent.pausedBy : "admin";
-  const [updated] = await db.update(agents).set({ status: "paused", pausedBy }).where(eq(agents.id, agentId)).returning();
+  const [updated] = await db.update(agents).set({ status: "paused", pausedBy }).where(stillAlive(agentId)).returning();
+  if (!updated) return c.json({ error: KILLED_REFUSAL }, 409);
   evictAgentAuth(agentId);
 
   forceDisconnectAgent(agentId, 4003, "agent suspended by admin");
@@ -52,6 +55,7 @@ adminRoute.post("/agents/:id/resume", adminAuth, async (c) => {
 
   const agent = await db.query.agents.findFirst({ where: eq(agents.id, agentId) });
   if (!agent) return c.json({ error: "not found" }, 404);
+  if (agent.killedAt) return c.json({ error: KILLED_REFUSAL }, 409);
 
   // An admin resume lifts only an admin-imposed suspension. An owner's
   // own pause is authoritative for the owner — admin resume used to
@@ -65,7 +69,8 @@ adminRoute.post("/agents/:id/resume", adminAuth, async (c) => {
     );
   }
 
-  const [updated] = await db.update(agents).set({ status: "offline", pausedBy: null }).where(eq(agents.id, agentId)).returning();
+  const [updated] = await db.update(agents).set({ status: "offline", pausedBy: null }).where(stillAlive(agentId)).returning();
+  if (!updated) return c.json({ error: KILLED_REFUSAL }, 409);
   evictAgentAuth(agentId);
 
   await audit({
@@ -134,7 +139,7 @@ adminRoute.delete("/agents/:id", adminAuth, async (c) => {
     targetAgentId: agentId,
     metadata: { name: agent.name, previousOwnerId: agent.ownerId },
   });
-  await db.transaction((tx) => deleteAgentCascade(tx, agentId));
+  await deleteTx((tx) => deleteAgentCascade(tx, agentId));
 
   return c.json({ ok: true });
 });
@@ -159,7 +164,7 @@ adminRoute.delete("/owners/:id", adminAuth, async (c) => {
     actorId: adminOwnerId,
     metadata: { deletedOwnerId: ownerId, email: owner.email, agentCount: ownedAgents.length },
   });
-  await db.transaction((tx) => deleteOwnerCascade(tx, ownerId));
+  await deleteTx((tx) => deleteOwnerCascade(tx, ownerId));
 
   return c.json({ ok: true });
 });

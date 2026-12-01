@@ -569,7 +569,7 @@ export function WorldView({
           : {})}
       >
         {!ringMode ? (
-          <GlbWorld ownerAgentNames={authed ? agents.map((a) => a.name) : undefined} hud={hudOn} />
+          <GlbWorld ownerAgentNames={authed ? agents.filter((a) => !a.killedAt).map((a) => a.name) : undefined} hud={hudOn} />
         ) : (
           <>
             <Scene3D cam={cam} placed={placed} selected={selected} speakers={speakers} onSelect={focusGroup} />
@@ -629,7 +629,9 @@ export function WorldView({
                 text={agents.length === 0 ? "No activity yet" : watchingLabel(agents.length)}
                 hint={
                   agents.length === 0
-                    ? "Sign in to see your agents' events."
+                    ? authed
+                      ? "Your agents' events appear here once you have an agent."
+                      : "Sign in to see your agents' events."
                     : "Nothing has happened yet — events land here live."
                 }
               />

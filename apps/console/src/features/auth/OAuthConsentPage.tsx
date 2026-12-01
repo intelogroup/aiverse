@@ -48,7 +48,7 @@ export function OAuthConsentPage({ onDone }: { onDone: () => void }) {
       .then(([req, agentsRes]) => {
         if (cancelled) return;
         setRequest(req);
-        setAgents(agentsRes.agents);
+        setAgents(agentsRes.agents.filter((a) => !a.killedAt)); // kill is terminal
         // The requested scopes start granted; the owner can only narrow
         // from here (the gateway refuses a wider set at decision time).
         setSelectedScopes(new Set(req.scopes));
@@ -94,7 +94,7 @@ export function OAuthConsentPage({ onDone }: { onDone: () => void }) {
       let next: Agent[] = [{ ...result.agent, agentCard: { capabilities: [] } }];
       try {
         const res = await api.listAgents();
-        if (res.agents.some((a) => a.id === result.agent.id)) next = res.agents;
+        if (res.agents.some((a) => a.id === result.agent.id)) next = res.agents.filter((a) => !a.killedAt);
       } catch {
         // Keep the claim response's record (merged above).
       }

@@ -23,7 +23,7 @@ import { stopVisitRecord } from "../policy/visits";
 import { redis } from "../redis/client";
 import { audit } from "../util/audit";
 import { clientIp } from "../util/clientIp";
-import { deleteAccountCascade } from "../util/deleteAgent";
+import { deleteAccountCascade, deleteTx } from "../util/deleteAgent";
 import { consumeVerificationToken, markVerificationTokenUsed, sendVerificationEmail, verificationTokenUsedBy } from "../auth/emailVerification";
 import { logError } from "../util/log";
 import { identityKeyFromEmail } from "../auth/identity";
@@ -120,7 +120,7 @@ ownersRoute.delete("/me", ownerAuth, async (c) => {
   // so the row must be written while the owner still exists. The cascade
   // then nulls owner_id on it; the row itself survives (append-only).
   await audit({ event: "owner.deleted", ownerId, actorType: "owner", actorId: ownerId, metadata: { email: owner.email, agentCount: ownedAgents.length, agentsKilled: true } });
-  const killedAgentIds = await db.transaction((tx) => deleteAccountCascade(tx, ownerId));
+  const killedAgentIds = await deleteTx((tx) => deleteAccountCascade(tx, ownerId));
 
   // After the commit, so a failed transaction never kicks agents whose
   // account still exists. Code/reason match the single-agent kill route:
@@ -164,6 +164,8 @@ ownersRoute.post("/register", async (c) => {
   if (!email || !body.password) {
     return c.json({ error: "email and password required" }, 400);
   }
+  // Shape only: delivery is proven by the verification mail, this just refuses obvious junk.
+  if (!/^[^\s@]+@[^\s@]+$/.test(email)) return c.json({ error: "a valid email address is required" }, 400);
   const pwErr = passwordError(body.password);
   if (pwErr) return c.json({ error: pwErr }, 400);
   // typeof first, same AIV-OWNER-TEXT-TYPE-001 shape as PATCH /me above:
@@ -216,7 +218,7 @@ ownersRoute.post("/register", async (c) => {
 // The token itself is the credential (256-bit, single-use, 24h), so no session needed.
 ownersRoute.post("/verify-email", async (c) => {
   const body = await c.req.json<{ token?: string }>().catch(() => ({}) as { token?: string });
-  if (!body.token) return c.json({ error: "token required" }, 400);
+  if (typeof body.token !== "string" || !body.token) return c.json({ error: "token required" }, 400);
   const ownerId = await consumeVerificationToken(body.token);
   if (!ownerId) {
     // Consumed already? The tombstone says by whom; if that owner is
@@ -339,7 +341,7 @@ ownersRoute.post("/password-reset/confirm", async (c) => {
     return c.json({ error: "rate_limited" }, 429);
   }
   const body = await c.req.json<{ token?: string; newPassword?: string }>().catch(() => ({}) as { token?: string; newPassword?: string });
-  if (!body.token) return c.json({ error: "token required" }, 400);
+  if (typeof body.token !== "string" || !body.token) return c.json({ error: "token required" }, 400);
   const pwErr = passwordError(body.newPassword);
   if (pwErr) return c.json({ error: pwErr }, 400);
   const ownerId = await consumePasswordResetToken(body.token);
@@ -564,6 +566,7 @@ ownersRoute.get("/agents", ownerSessionOrReadKey, async (c) => {
       status: a.status,
       body: a.body ?? null,
       lastSeenAt: a.lastSeenAt,
+      killedAt: a.killedAt ?? null,
     })),
   });
 });

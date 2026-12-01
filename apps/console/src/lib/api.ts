@@ -83,6 +83,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   // password change/reset, account deletion) or expired. Drop it and tell the
   // app, rather than leaving the UI "logged in" with every call failing.
   if (res.status === 401 && sentToken) {
+    // Change-password and delete-account answer 401 "invalid credentials" for a mistyped password: the session is fine.
+    if ((await res.clone().json().catch(() => null))?.error === "invalid credentials") {
+      throw new ApiError(401, "That password is not correct.");
+    }
     // Only clear if nothing newer (a fresh login) replaced the token meanwhile.
     if (ownerToken === sentToken) {
       setOwnerToken(null);
@@ -112,6 +116,8 @@ export interface Agent {
   /** The owner's default verse body (a bodies.ts id); null = platform default. */
   body?: string | null;
   lastSeenAt?: string;
+  /** Set once the owner (or account deletion) killed the agent; terminal. */
+  killedAt?: string | null;
 }
 
 export interface Wallet {

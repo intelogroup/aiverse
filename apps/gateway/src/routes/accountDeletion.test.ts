@@ -225,3 +225,19 @@ describe("DELETE /owners/me — account deletion kills the agents", () => {
     expect((deletion?.metadata as { agentCount?: number })?.agentCount).toBe(0);
   });
 });
+
+describe("DELETE /owners/me sent twice at once", () => {
+  // Each request writes an audit row for the owner; one landing mid-cascade used to break the FK (500).
+  test("no request is a 500 and the account is gone", async () => {
+    for (let round = 0; round < 5; round++) {
+      const { token, ownerId } = await registerAndVerify();
+      const statuses = await Promise.all(
+        Array.from({ length: 5 }, async () =>
+          (await app.request("/owners/me", { method: "DELETE", headers: json(token), body: JSON.stringify({ password: PASSWORD }) })).status),
+      );
+      expect(statuses.filter((s) => s >= 500)).toEqual([]);
+      expect(statuses).toContain(200);
+      expect(await db.query.owners.findFirst({ where: eq(owners.id, ownerId) })).toBeUndefined();
+    }
+  }, 30_000);
+});

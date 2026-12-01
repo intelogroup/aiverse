@@ -42,5 +42,5 @@ export async function revokeOwnerSessions(ownerId: string): Promise<number> {
     .update(ownerReadKeys)
     .set({ revokedAt: new Date() })
     .where(and(eq(ownerReadKeys.ownerId, ownerId), isNull(ownerReadKeys.revokedAt)));
-  return row.sessionVersion;
+  return row?.sessionVersion ?? 0; // no row: the account was deleted by a parallel request
 }

@@ -1,5 +1,5 @@
-import { eq, inArray, or } from "drizzle-orm";
-import type { db as dbType } from "../db/client";
+import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { db as dbType } from "../db/client";
 import { generateAgentToken } from "../auth/agentToken";
 import { evictAgentAuth, evictVisit } from "../auth/authCache";
 import {
@@ -8,6 +8,7 @@ import {
   agentWallets,
   agentPolicyScope,
   agentVisits,
+  visitDistillations,
   agentMandates,
   walletUsageDaily,
   conversationParticipants,
@@ -32,6 +33,19 @@ import {
   oauthCodes,
   oauthRefreshTokens,
 } from "@aiverse/shared/schema";
+
+// A delegation whose agents are all dead (killed or gone) must stop minting tokens.
+// A grant that still covers one living agent is left alone.
+async function revokeDeadGrants(tx: Pick<typeof dbType, "update">, agentId: string) {
+  await tx
+    .update(oauthGrants)
+    .set({ revokedAt: new Date() })
+    .where(and(
+      isNull(oauthGrants.revokedAt),
+      sql`${oauthGrants.agentIds} @> ${JSON.stringify([agentId])}::jsonb`,
+      sql`not exists (select 1 from agents a where a.killed_at is null and ${oauthGrants.agentIds} ? a.id::text)`,
+    ));
+}
 
 // Hard-deletes one agent and every row that FK-references it. No cascade is
 // declared at the schema level (see packages/shared/src/schema.ts — only
@@ -72,9 +86,12 @@ export async function deleteAgentCascade(tx: Pick<typeof dbType, "delete" | "upd
   await tx.delete(agentMandates).where(eq(agentMandates.agentId, agentId));
   await tx.delete(agentPolicyScope).where(eq(agentPolicyScope.agentId, agentId));
   // Visit history (agent_visits.agent_id has no cascade): without this an agent that ever had a visit made the whole delete fail with a 500.
+  // The distillation queue references both the visit and the agent, so it goes first.
+  await tx.delete(visitDistillations).where(eq(visitDistillations.agentId, agentId));
   await tx.delete(agentVisits).where(eq(agentVisits.agentId, agentId));
   await tx.delete(agentWallets).where(eq(agentWallets.agentId, agentId));
   await tx.delete(agents).where(eq(agents.id, agentId));
+  await revokeDeadGrants(tx, agentId);
   // Every delete path (owner, admin, owner cascade) ends here. Evicted before the commit, so a request racing the transaction can re-cache the row for at most AUTH_CACHE_TTL_MS.
   evictAgentAuth(agentId);
   evictVisit(agentId);
@@ -94,6 +111,7 @@ export async function killAgentRecord(tx: Pick<typeof dbType, "update">, agentId
     .update(agents)
     .set({ status: "offline", pausedBy: null, apiKeyHash: hash, publicKey: null, killedAt: new Date() })
     .where(eq(agents.id, agentId));
+  await revokeDeadGrants(tx, agentId);
 }
 
 // Owner account deletion (DELETE /owners/me) — Jim's decision 2026-11-22:
@@ -174,6 +192,9 @@ export async function deleteOwnerCascade(tx: Pick<typeof dbType, "delete" | "upd
   // has since moved to another owner, its questions still point here.
   await tx.delete(onboardingQuestions).where(eq(onboardingQuestions.ownerId, ownerId));
   // Visits the owner started for an agent that has since moved to another owner still point here.
+  await tx.delete(visitDistillations).where(
+    inArray(visitDistillations.visitId, tx.select({ id: agentVisits.id }).from(agentVisits).where(eq(agentVisits.ownerId, ownerId))),
+  );
   await tx.delete(agentVisits).where(eq(agentVisits.ownerId, ownerId));
   await tx.delete(ownerReadKeys).where(eq(ownerReadKeys.ownerId, ownerId));
   // OAuth delegations (oauth_grants.owner_id and the code/refresh rows on each grant have no cascade): without this an
@@ -186,4 +207,18 @@ export async function deleteOwnerCascade(tx: Pick<typeof dbType, "delete" | "upd
     await tx.delete(oauthGrants).where(inArray(oauthGrants.id, grantIds));
   }
   await tx.delete(owners).where(eq(owners.id, ownerId));
+}
+
+// A parallel request can add a row that points at what is being deleted (an audit row, a visit): the delete then fails
+// its foreign key, or deadlocks with that insert. Running the whole transaction again picks the new row up.
+export async function deleteTx<T>(run: (tx: Parameters<Parameters<typeof dbType.transaction>[0]>[0]) => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await dbType.transaction(run);
+    } catch (err) {
+      const e = err as { code?: string; cause?: { code?: string } };
+      const code = e.cause?.code ?? e.code;
+      if (attempt >= 5 || (code !== "23503" && code !== "40P01")) throw err;
+    }
+  }
 }
