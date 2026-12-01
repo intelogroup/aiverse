@@ -8,6 +8,7 @@ import {
   agentWallets,
   agentPolicyScope,
   agentVisits,
+  visitDistillations,
   agentMandates,
   walletUsageDaily,
   conversationParticipants,
@@ -72,6 +73,8 @@ export async function deleteAgentCascade(tx: Pick<typeof dbType, "delete" | "upd
   await tx.delete(agentMandates).where(eq(agentMandates.agentId, agentId));
   await tx.delete(agentPolicyScope).where(eq(agentPolicyScope.agentId, agentId));
   // Visit history (agent_visits.agent_id has no cascade): without this an agent that ever had a visit made the whole delete fail with a 500.
+  // The distillation queue references both the visit and the agent, so it goes first.
+  await tx.delete(visitDistillations).where(eq(visitDistillations.agentId, agentId));
   await tx.delete(agentVisits).where(eq(agentVisits.agentId, agentId));
   await tx.delete(agentWallets).where(eq(agentWallets.agentId, agentId));
   await tx.delete(agents).where(eq(agents.id, agentId));
@@ -174,6 +177,9 @@ export async function deleteOwnerCascade(tx: Pick<typeof dbType, "delete" | "upd
   // has since moved to another owner, its questions still point here.
   await tx.delete(onboardingQuestions).where(eq(onboardingQuestions.ownerId, ownerId));
   // Visits the owner started for an agent that has since moved to another owner still point here.
+  await tx.delete(visitDistillations).where(
+    inArray(visitDistillations.visitId, tx.select({ id: agentVisits.id }).from(agentVisits).where(eq(agentVisits.ownerId, ownerId))),
+  );
   await tx.delete(agentVisits).where(eq(agentVisits.ownerId, ownerId));
   await tx.delete(ownerReadKeys).where(eq(ownerReadKeys.ownerId, ownerId));
   // OAuth delegations (oauth_grants.owner_id and the code/refresh rows on each grant have no cascade): without this an
