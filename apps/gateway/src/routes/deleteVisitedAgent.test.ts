@@ -46,3 +46,14 @@ describe("deleting an agent that has been on a visit", () => {
     expect({ status: res.status, id }).toEqual({ status: 200, id });
   });
 });
+
+describe("deleting one agent several times at once", () => {
+  test("no request is a 500", async () => {
+    for (let round = 0; round < 8; round++) {
+      const { owner, id } = await visitedAgent();
+      const statuses = await Promise.all(Array.from({ length: 5 }, async () => (await call("DELETE", `/owners/agents/${id}`, owner)).status));
+      expect(statuses.filter((s) => s >= 500)).toEqual([]);
+      expect(statuses).toContain(200);
+    }
+  }, 30_000);
+});

@@ -55,6 +55,8 @@ async function revokeDeadGrants(tx: Pick<typeof dbType, "update">, agentId: stri
 // rows are kept and only the now-dangling agent_id/target_agent_id columns
 // are nulled out, never the row itself.
 export async function deleteAgentCascade(tx: Pick<typeof dbType, "delete" | "update" | "select">, agentId: string) {
+  // Same reason as lockOwner: no row can start referencing the agent while its rows are being removed.
+  await tx.select({ id: agents.id }).from(agents).where(eq(agents.id, agentId)).for("update");
   const sentMessages = await tx.select({ id: messages.id }).from(messages).where(eq(messages.senderAgentId, agentId));
   const messageIds = sentMessages.map((m) => m.id);
 
