@@ -64,4 +64,12 @@ describe("hostile request bodies are client errors, never 500", () => {
     const { token, agentId } = await ownerWithAgent();
     expect((await send("PATCH", `/owners/agents/${agentId}/policy`, "{}", token)).status).toBe(400);
   });
+
+  test("a non-string agentId on challenge/verify is 400", async () => {
+    for (const path of ["/auth/challenge", "/auth/verify"]) {
+      for (const agentId of [true, 7, {}, ["x"]]) {
+        expect({ path, status: (await send("POST", path, JSON.stringify({ agentId, signature: "x" }))).status }).toEqual({ path, status: 400 });
+      }
+    }
+  });
 });
