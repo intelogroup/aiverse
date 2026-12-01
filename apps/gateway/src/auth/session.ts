@@ -1,8 +1,9 @@
 import { sign, verify } from "hono/jwt";
-import { and, eq, isNull, sql } from "drizzle-orm";
-import { owners, ownerReadKeys } from "@aiverse/shared/schema";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { owners, ownerReadKeys, oauthGrants, oauthRefreshTokens } from "@aiverse/shared/schema";
 import { env } from "@aiverse/shared/env";
 import { db } from "../db/client";
+import { evictGrant } from "./authCache";
 
 const ONE_WEEK_SECONDS = 60 * 60 * 24 * 7;
 
@@ -31,7 +32,8 @@ export async function verifyOwnerSession(token: string): Promise<string> {
 // Invalidates every session for this owner and returns the new version, so
 // the caller can mint a fresh token for the device that asked.
 // Read keys go too: "log me out everywhere" after a suspected compromise has
-// to cover the long-lived keys pasted into MCP clients, not just sessions.
+// to cover the long-lived keys pasted into MCP clients, not just sessions,
+// and the OAuth grants that connected clients keep refreshing.
 export async function revokeOwnerSessions(ownerId: string): Promise<number> {
   const [row] = await db
     .update(owners)
@@ -42,5 +44,17 @@ export async function revokeOwnerSessions(ownerId: string): Promise<number> {
     .update(ownerReadKeys)
     .set({ revokedAt: new Date() })
     .where(and(eq(ownerReadKeys.ownerId, ownerId), isNull(ownerReadKeys.revokedAt)));
+  const grants = await db
+    .update(oauthGrants)
+    .set({ revokedAt: new Date() })
+    .where(and(eq(oauthGrants.ownerId, ownerId), isNull(oauthGrants.revokedAt)))
+    .returning({ id: oauthGrants.id });
+  if (grants.length) {
+    await db
+      .update(oauthRefreshTokens)
+      .set({ revokedAt: new Date() })
+      .where(and(inArray(oauthRefreshTokens.grantId, grants.map((g) => g.id)), isNull(oauthRefreshTokens.revokedAt)));
+    for (const g of grants) evictGrant(g.id);
+  }
   return row?.sessionVersion ?? 0; // no row: the account was deleted by a parallel request
 }
