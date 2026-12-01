@@ -248,6 +248,7 @@ export const api = {
       body: JSON.stringify({ currentPassword, newPassword }),
     }),
   logoutAllSessions: () => request<{ ok: true }>("/owners/logout-all", { method: "POST" }),
+  deleteAccount: (password: string) => request<{ ok: true }>("/owners/me", { method: "DELETE", body: JSON.stringify({ password }) }),
   requestPasswordReset: (email: string) =>
     request<{ ok: true }>("/owners/password-reset/request", { method: "POST", body: JSON.stringify({ email }) }),
   confirmPasswordReset: (token: string, newPassword: string) =>
