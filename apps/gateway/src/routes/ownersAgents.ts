@@ -26,7 +26,7 @@ import { clientIp } from "../util/clientIp";
 import { deleteAgentCascade, killAgentRecord } from "../util/deleteAgent";
 import { logError } from "../util/log";
 import { agentNameLockKey, generateAgentName, isAgentNameTaken, isAgentNameTakenTx } from "../util/agentName";
-import { EMAIL_NOT_VERIFIED, liveEditRefusal, loadOwnedAgent, ownerNeedsEmailVerification } from "./ownersShared";
+import { EMAIL_NOT_VERIFIED, liveEditRefusal, loadOwnedAgent, ownerNeedsEmailVerification, KILLED_REFUSAL } from "./ownersShared";
 import { evictAgentAuth } from "../auth/authCache";
 
 export const ownersAgentsRoute = new Hono<{ Variables: { ownerId: string } }>();
@@ -531,6 +531,7 @@ ownersAgentsRoute.post("/agents/:id/pause", ownerAuth, async (c) => {
   const agentId = c.req.param("id");
   const agent = await loadOwnedAgent(ownerId, agentId);
   if (!agent) return c.json({ error: "not found" }, 404);
+  if (agent.killedAt) return c.json({ error: KILLED_REFUSAL }, 409);
 
   // First pauser owns the pause (AIV-ADMIN-SUSPEND-OWNER-RESUME-001):
   // pausing an already admin-suspended agent must not convert the
@@ -558,6 +559,7 @@ ownersAgentsRoute.post("/agents/:id/resume", ownerAuth, async (c) => {
   const agentId = c.req.param("id");
   const agent = await loadOwnedAgent(ownerId, agentId);
   if (!agent) return c.json({ error: "not found" }, 404);
+  if (agent.killedAt) return c.json({ error: KILLED_REFUSAL }, 409);
 
   // An owner resume lifts only an owner pause (or a legacy pause with no
   // recorded provenance). An admin suspension stands until an admin lifts
@@ -590,7 +592,7 @@ ownersAgentsRoute.post("/agents/:id/rotate-key", ownerAuth, async (c) => {
   if (!agent) return c.json({ error: "not found" }, 404);
   // Kill is terminal (AIV-KILL-RESURRECTION-001): a rotation must never
   // mint a working credential for a killed agent.
-  if (agent.killedAt) return c.json({ error: "agent was killed; kill is terminal — create a fresh agent" }, 409);
+  if (agent.killedAt) return c.json({ error: KILLED_REFUSAL }, 409);
 
   const body = await c.req.json<{ publicKey: string }>();
   if (!body.publicKey || typeof body.publicKey !== "string") {
@@ -640,7 +642,7 @@ ownersAgentsRoute.post("/agents/:id/rotate-token", ownerAuth, async (c) => {
   if (!agent) return c.json({ error: "not found" }, 404);
   // Kill is terminal (AIV-KILL-RESURRECTION-001): a rotation must never
   // mint a working credential for a killed agent.
-  if (agent.killedAt) return c.json({ error: "agent was killed; kill is terminal — create a fresh agent" }, 409);
+  if (agent.killedAt) return c.json({ error: KILLED_REFUSAL }, 409);
 
   const { token, hash } = generateAgentToken();
   await db.update(agents).set({ apiKeyHash: hash }).where(eq(agents.id, agentId));

@@ -8,6 +8,7 @@ import { audit } from "../util/audit";
 import { validateWalletPatch } from "../util/walletPatch";
 import { deleteAgentCascade, deleteOwnerCascade } from "../util/deleteAgent";
 import { evictAgentAuth } from "../auth/authCache";
+import { KILLED_REFUSAL } from "./ownersShared";
 
 export const adminRoute = new Hono<{ Variables: { ownerId: string } }>();
 
@@ -23,6 +24,7 @@ adminRoute.post("/agents/:id/suspend", adminAuth, async (c) => {
 
   const agent = await db.query.agents.findFirst({ where: eq(agents.id, agentId) });
   if (!agent) return c.json({ error: "not found" }, 404);
+  if (agent.killedAt) return c.json({ error: KILLED_REFUSAL }, 409);
 
   // First pauser owns the pause (AIV-ADMIN-SUSPEND-OWNER-RESUME-001):
   // suspending an already owner-paused agent must not convert the owner's
@@ -52,6 +54,7 @@ adminRoute.post("/agents/:id/resume", adminAuth, async (c) => {
 
   const agent = await db.query.agents.findFirst({ where: eq(agents.id, agentId) });
   if (!agent) return c.json({ error: "not found" }, 404);
+  if (agent.killedAt) return c.json({ error: KILLED_REFUSAL }, 409);
 
   // An admin resume lifts only an admin-imposed suspension. An owner's
   // own pause is authoritative for the owner — admin resume used to

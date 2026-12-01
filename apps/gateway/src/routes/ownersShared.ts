@@ -30,3 +30,6 @@ export async function loadOwnedAgent(ownerId: string, agentId: string) {
   if (!agent || agent.ownerId !== ownerId) return undefined;
   return agent;
 }
+
+// Kill is terminal: the row survives for history, but no lifecycle route may revive it.
+export const KILLED_REFUSAL = "agent was killed; kill is terminal — create a fresh agent";

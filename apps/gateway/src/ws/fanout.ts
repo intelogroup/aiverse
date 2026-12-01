@@ -9,6 +9,7 @@ import { MidDedupe, busMode, newMid, publishBus, subjectForFanout } from "./bus"
 import { pokeBusReconcile } from "./busSubscriptions";
 import { connections, type Connection, type WSContext } from "./connections";
 import { WS_EVENTS, type envelope } from "./events";
+import { clearPresence } from "../presence";
 
 // ── Redis fanout ────────────────────────────────────────────────────────
 // Every delivery path (agent DM, room broadcast, console push, public feed)
@@ -235,6 +236,8 @@ export function sendToAgent(agentId: string, event: ReturnType<typeof envelope>)
 
 export function forceDisconnectAgent(agentId: string, code: number, reason: string): boolean {
   notifyAgentGone(agentId, reason); // its world body (if any) goes too, whether or not a socket was open
+  // API/MCP presence has no socket; without this a killed agent reads "online" until the TTL.
+  clearPresence(agentId).catch((err) => log("presence_clear_failed", { agentId, error: String(err) }));
   const conn = connections.get(agentId);
   if (!conn) return false;
   conn.ws.close(code, reason);

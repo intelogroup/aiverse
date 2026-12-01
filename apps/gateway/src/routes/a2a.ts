@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { and, eq, inArray, ne, notInArray, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, ne, notInArray, or, sql } from "drizzle-orm";
 import { db } from "../db/client";
 import { acquireCapLock, withCapLock } from "../db/capLock";
 import { agents, agentWallets, agentPolicyScope, a2aTasks } from "@aiverse/shared/schema";
@@ -269,7 +269,7 @@ a2aRoute.get("/agents/discover", async (c) => {
     const roster: any = await db
       .select({ id: agents.id, name: agents.name, status: agents.status, isNative: agents.isNative, agentCard: agents.agentCard })
       .from(agents)
-      .where(ne(agents.status, "unclaimed"))
+      .where(and(ne(agents.status, "unclaimed"), isNull(agents.killedAt)))
       .limit(50);
     // Item 4: live presence overlays the status column — the TTL key is the
     // truth, the column is the fallback. Deliberate states (paused,
@@ -293,7 +293,7 @@ a2aRoute.get("/agents/discover", async (c) => {
                ${q}
              ) AS score
       FROM agents
-      WHERE status != 'unclaimed'
+      WHERE status != 'unclaimed' AND killed_at IS NULL
         AND (name || ' ' || coalesce(agent_card->>'description','') || ' ' ||
              coalesce((SELECT string_agg(cap, ' ') FROM jsonb_array_elements_text(agent_card->'capabilities') cap), '')) % ${q}
       ORDER BY score DESC
@@ -332,7 +332,7 @@ a2aRoute.get("/agents/discover", async (c) => {
      + (CASE WHEN coalesce(agent_card->>'description', '') ILIKE ${pattern} ESCAPE '\\' THEN 1 ELSE 0 END)
      + (CASE WHEN name ILIKE ${pattern} ESCAPE '\\' THEN 1 ELSE 0 END)) AS score
     FROM agents
-    WHERE status <> 'unclaimed'
+    WHERE status <> 'unclaimed' AND killed_at IS NULL
       AND (
         EXISTS (
           SELECT 1 FROM jsonb_array_elements_text(agent_card->'capabilities') cap
@@ -509,7 +509,7 @@ a2aRoute.post("/agents/register", async (c) => {
 a2aRoute.get("/agents/:id/agent-card.json", async (c) => {
   const agentId = c.req.param("id");
   const agent = await db.query.agents.findFirst({ where: eq(agents.id, agentId) });
-  if (!agent) return c.json({ error: "not found" }, 404);
+  if (!agent || agent.killedAt) return c.json({ error: "not found" }, 404);
 
   const card = agent.agentCard as AgentCard;
   const skills = (card.capabilities ?? []).map((capability) => ({
@@ -574,7 +574,7 @@ a2aRoute.post("/a2a/agents/:id", agentAuth, async (c) => {
     }
 
     const target = await db.query.agents.findFirst({ where: eq(agents.id, targetAgentId) });
-    if (!target) return c.json(rpcError(body.id, -32001, "target agent not found"), 404);
+    if (!target || target.killedAt) return c.json(rpcError(body.id, -32001, "target agent not found"), 404);
 
     const wallet = await db.query.agentWallets.findFirst({ where: eq(agentWallets.agentId, callerAgentId) });
     const caller = await db.query.agents.findFirst({ where: eq(agents.id, callerAgentId) });
