@@ -114,6 +114,12 @@ export async function killAgentRecord(tx: Pick<typeof dbType, "update">, agentId
   await revokeDeadGrants(tx, agentId);
 }
 
+// Held until commit: a row that references the owner cannot be added mid-cascade (it waits, then fails its FK),
+// so a parallel request's audit row cannot break the owner delete.
+async function lockOwner(tx: Pick<typeof dbType, "select">, ownerId: string) {
+  await tx.select({ id: owners.id }).from(owners).where(eq(owners.id, ownerId)).for("update");
+}
+
 // Owner account deletion (DELETE /owners/me) — Jim's decision 2026-11-22:
 // the agents are KILLED with the account, not hard-deleted (contrast
 // deleteOwnerCascade below, the admin path, which still removes
@@ -148,6 +154,7 @@ export async function deleteAccountCascade(
   tx: Pick<typeof dbType, "delete" | "update" | "select">,
   ownerId: string,
 ): Promise<string[]> {
+  await lockOwner(tx, ownerId);
   const owned = await tx.select({ id: agents.id }).from(agents).where(eq(agents.ownerId, ownerId));
   const killedAgentIds: string[] = [];
   for (const a of owned) {
@@ -181,6 +188,7 @@ export async function deleteAccountCascade(
 // consoleEvents tied to this owner through their agents), then any
 // owner-level rows left over, then the owner row itself.
 export async function deleteOwnerCascade(tx: Pick<typeof dbType, "delete" | "update" | "select">, ownerId: string) {
+  await lockOwner(tx, ownerId);
   const owned = await tx.select({ id: agents.id }).from(agents).where(eq(agents.ownerId, ownerId));
   for (const a of owned) {
     await deleteAgentCascade(tx, a.id);
