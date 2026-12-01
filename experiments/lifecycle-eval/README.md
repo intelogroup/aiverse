@@ -18,4 +18,4 @@ there is no `RESEND_API_KEY`). It exits 1 if any check fails. `fuzz.ts` sends wr
 mutating route found in the source and fails on any 5xx; `START=<n>` resumes at route n.
 
 Groups: register, verifyEmail, passwords, readKeys, agentSetup, selfRegisterClaim,
-revocationAndStatus, worldBodies, oauth, deleteAfterVisit, accountDelete.
+revocationAndStatus, worldBodies, oauth, oauthEdges, deleteAfterVisit, accountDelete.

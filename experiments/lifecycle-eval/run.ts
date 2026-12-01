@@ -301,6 +301,59 @@ const groups: Record<string, () => Promise<void>> = {
     expect("oauth.deadAfterAccountDelete", await mcp(g3.access), 401);
     expect("oauth.refreshDeadAfterAccountDelete", await g3.form({ grant_type: "refresh_token", refresh_token: g3.refresh, client_id: cid }), 400);
   },
+  async oauthEdges() {
+    const o = await newOwner("oe");
+    const other = await newOwner("oe2");
+    const redirect = "http://localhost:7777/cb";
+    const cid = (await call("POST", "/oauth/register", { body: { client_name: `edge-${run}`, redirect_uris: [redirect] } })).data.client_id;
+    const form = (f: Record<string, string>) => call("POST", "/oauth/token", { raw: new URLSearchParams({ client_id: cid, ...f }).toString(), headers: { "content-type": "application/x-www-form-urlencoded" } });
+    const start = async (agentId: string, token = o.token) => {
+      const verifier = randomBytes(32).toString("base64url");
+      const challenge = createHash("sha256").update(verifier).digest("base64url");
+      const az = await call("GET", `/oauth/authorize?${new URLSearchParams({ client_id: cid, redirect_uri: redirect, response_type: "code", code_challenge: challenge, code_challenge_method: "S256", state: "s1" })}`);
+      const rid = new URL(az.headers.get("location")!).searchParams.get("request_id");
+      const dec = await call("POST", "/oauth/authorize/decision", { token, body: { request_id: rid, approve: true, agent_ids: [agentId] } });
+      const url = dec.data?.redirect_to ?? dec.data?.redirect_url ?? dec.data?.redirect;
+      return { dec, verifier, code: url ? new URL(url).searchParams.get("code")! : "" };
+    };
+    const exchange = (g: { code: string; verifier: string }, extra: Record<string, string> = {}) =>
+      form({ grant_type: "authorization_code", code: g.code, redirect_uri: redirect, code_verifier: g.verifier, ...extra });
+    const tokens = async (agentId: string) => (await exchange(await start(agentId))).data;
+    const refresh = (t: { refresh_token: string }) => form({ grant_type: "refresh_token", refresh_token: t.refresh_token });
+    const toolRefused = async (id: string, access: string) => {
+      const r = await mcp(access, "tools/call", { name: "world_observe", arguments: {} });
+      const text = JSON.stringify(r.data);
+      check(id, r.status >= 400 || /isError|"error"/.test(text), "refused", `${r.status} ${text.slice(0, 160)}`);
+    };
+
+    const a = await newAgent(o.token, "edge-a");
+    expect("edge.foreignAgent", (await start(a.id, other.token)).dec, [400, 403, 404]);
+    expect("edge.wrongVerifier", await exchange(await start(a.id), { code_verifier: randomBytes(32).toString("base64url") }), 400);
+    expect("edge.wrongRedirect", await exchange(await start(a.id), { redirect_uri: "http://localhost:7777/other" }), 400);
+    const t1 = await tokens(a.id);
+    const r1 = await refresh(t1);
+    expect("edge.refresh", r1, 200);
+    expect("edge.oldRefreshReplay", await refresh(t1), 400);
+
+    const paused = await newAgent(o.token, "edge-paused");
+    const tp = await tokens(paused.id);
+    await call("POST", `/owners/agents/${paused.id}/pause`, { token: o.token });
+    await toolRefused("edge.pausedToolRefused", tp.access_token);
+
+    const killed = await newAgent(o.token, "edge-killed");
+    const tk = await tokens(killed.id);
+    const pending = await start(killed.id);
+    await call("POST", `/owners/agents/${killed.id}/kill`, { token: o.token });
+    await toolRefused("edge.killedToolRefused", tk.access_token);
+    check("edge.killedCodeExchange(info)", true, "recorded", (await exchange(pending)).status);
+    check("edge.killedRefresh(info)", true, "recorded", (await refresh(tk)).status);
+    expect("edge.newGrantForKilled", (await start(killed.id)).dec, [400, 403, 404, 409]);
+
+    const gone = await newAgent(o.token, "edge-gone");
+    const tg = await tokens(gone.id);
+    await call("DELETE", `/owners/agents/${gone.id}`, { token: o.token });
+    await toolRefused("edge.deletedToolRefused", tg.access_token);
+  },
   async deleteAfterVisit() {
     const o = await newOwner("dv");
     const a = await newAgent(o.token, "visited");
