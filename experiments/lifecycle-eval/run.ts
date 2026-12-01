@@ -345,8 +345,8 @@ const groups: Record<string, () => Promise<void>> = {
     const pending = await start(killed.id);
     await call("POST", `/owners/agents/${killed.id}/kill`, { token: o.token });
     await toolRefused("edge.killedToolRefused", tk.access_token);
-    check("edge.killedCodeExchange(info)", true, "recorded", (await exchange(pending)).status);
-    check("edge.killedRefresh(info)", true, "recorded", (await refresh(tk)).status);
+    expect("edge.killedCodeExchange", await exchange(pending), 400);
+    expect("edge.killedRefresh", await refresh(tk), 400);
     expect("edge.newGrantForKilled", (await start(killed.id)).dec, [400, 403, 404, 409]);
 
     const gone = await newAgent(o.token, "edge-gone");
