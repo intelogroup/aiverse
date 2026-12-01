@@ -644,7 +644,7 @@ bazaarRoute.post("/bazaar/delegations/:id/cancel", agentAuth, async (c) => {
 });
 
 // Escrow sweep: a delegation only settles when its linked a2a task reaches
-// `completed` (respondToA2ATaskService in a2a.ts). Nothing else moves it —
+// `completed` (respondToA2ATaskService in services/a2aTasks.ts). Nothing else moves it —
 // the payer's own /bazaar/delegations/:id/cancel is the only refund path,
 // and the run scripts' agent grammar never offers that action (checked
 // 2026-09-23: neither live-run.ts nor dry-run.ts's own grammar has a
