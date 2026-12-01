@@ -129,7 +129,9 @@ describe("access tokens", () => {
     await expect(verifyAccessToken(expired)).rejects.toThrow();
 
     const token = await signAccessToken(claims);
-    const tampered = `${token.slice(0, -2)}xx`;
+    // Change the first signature character: the last one carries padding bits, so editing it can decode to the same bytes.
+    const sig = token.lastIndexOf(".") + 1;
+    const tampered = `${token.slice(0, sig)}${token[sig] === "A" ? "B" : "A"}${token.slice(sig + 1)}`;
     await expect(verifyAccessToken(tampered)).rejects.toThrow();
   });
 });
