@@ -52,6 +52,14 @@ describe("hostile request bodies are client errors, never 500", () => {
     }
   });
 
+  test("a NUL byte in a path or field is 400", async () => {
+    const { token, agentId } = await ownerWithAgent();
+    expect((await send("POST", "/owners/agents/%00/pause", "{}", token)).status).toBe(400);
+    expect((await send("PATCH", `/owners/agents/${agentId}/profile`, JSON.stringify({ personalityPrompt: "a\u0000b" }), token)).status).not.toBe(500);
+    expect((await send("POST", "/owners/agents", JSON.stringify({ name: `nul-${uniq()}`, description: "a\u0000b", capabilities: ["c\u0000"] }), token)).status).toBe(400);
+    expect((await send("POST", "/owners/login", JSON.stringify({ email: "a\u0000@example.com", password: "password123" }))).status).toBe(400);
+  });
+
   test("an empty policy patch is 400", async () => {
     const { token, agentId } = await ownerWithAgent();
     expect((await send("PATCH", `/owners/agents/${agentId}/policy`, "{}", token)).status).toBe(400);

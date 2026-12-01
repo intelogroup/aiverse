@@ -335,6 +335,10 @@ export function createApp(opts: CreateAppOpts = {}) {
       if ((cause as { code?: string })?.code === "22P02") {
         return c.json({ error: "invalid parameter format (e.g. malformed uuid)" }, 400);
       }
+      // 22021 / 22P05: a NUL byte in client text, which Postgres cannot store.
+      if (["22021", "22P05"].includes((cause as { code?: string })?.code ?? "")) {
+        return c.json({ error: "text must not contain NUL characters" }, 400);
+      }
       cause = (cause as { cause?: unknown })?.cause;
     }
     // Telemetry Phase 1: only true 500s go back home — the two 400-class
