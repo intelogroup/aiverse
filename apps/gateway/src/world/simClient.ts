@@ -5,8 +5,10 @@ export interface SimClient {
 
 export const SIM_API_VERSION = 2;
 export const SIM_TIMEOUT_MS = 2000;
+// Spawning costs the sim a few ms per body and requests queue: 100 attaches at once took past 2 s and answered 503.
+export const SIM_ATTACH_TIMEOUT_MS = 10_000;
 
-export function httpSimClient(baseUrl: string, secret: string, timeoutMs = SIM_TIMEOUT_MS): SimClient {
+export function httpSimClient(baseUrl: string, secret: string, timeoutMs = SIM_TIMEOUT_MS, attachTimeoutMs = SIM_ATTACH_TIMEOUT_MS): SimClient {
   const base = baseUrl.replace(/\/$/, "");
   return {
     call: (method, path, body) =>
@@ -14,7 +16,7 @@ export function httpSimClient(baseUrl: string, secret: string, timeoutMs = SIM_T
         method,
         headers: { authorization: `Bearer ${secret}`, "x-sim-api": String(SIM_API_VERSION), "content-type": "application/json" },
         body,
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: AbortSignal.timeout(method === "POST" && path === "/bodies" ? attachTimeoutMs : timeoutMs),
       }),
   };
 }
