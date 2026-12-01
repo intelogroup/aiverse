@@ -164,6 +164,8 @@ ownersRoute.post("/register", async (c) => {
   if (!email || !body.password) {
     return c.json({ error: "email and password required" }, 400);
   }
+  // Shape only: delivery is proven by the verification mail, this just refuses obvious junk.
+  if (!/^[^\s@]+@[^\s@]+$/.test(email)) return c.json({ error: "a valid email address is required" }, 400);
   const pwErr = passwordError(body.password);
   if (pwErr) return c.json({ error: pwErr }, 400);
   // typeof first, same AIV-OWNER-TEXT-TYPE-001 shape as PATCH /me above:

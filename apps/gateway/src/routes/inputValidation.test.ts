@@ -45,6 +45,13 @@ describe("hostile request bodies are client errors, never 500", () => {
     }
   });
 
+  test("register rejects a string that is not an email address", async () => {
+    for (const email of [`not-an-email-${uniq()}`, `a b-${uniq()}@x.test`, `@${uniq()}`]) {
+      const res = await send("POST", "/owners/register", JSON.stringify({ email, password: "password123" }));
+      expect(res.status).toBe(400);
+    }
+  });
+
   test("an empty policy patch is 400", async () => {
     const { token, agentId } = await ownerWithAgent();
     expect((await send("PATCH", `/owners/agents/${agentId}/policy`, "{}", token)).status).toBe(400);
