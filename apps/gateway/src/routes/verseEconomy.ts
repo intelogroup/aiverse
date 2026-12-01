@@ -9,7 +9,7 @@ import { agentAuth } from "../middleware/agentAuth";
 import { ownerAuth } from "../middleware/ownerAuth";
 import { progress } from "../world/verseProgress";
 import { buySaleOffer } from "../world/agentSales";
-import { loadOwnedAgent } from "./ownersShared";
+import { loadOwnedAgent } from "../services/ownerAccess";
 
 const uuid = z.string().uuid();
 const name = z.string().trim().min(1).max(120);

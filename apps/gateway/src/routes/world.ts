@@ -16,7 +16,8 @@ import { angleDiffDeg, createSeeQueue, seeView, type SeeQueueOptions } from "../
 import { isStallUse } from "@aiverse/world-sim/stallConsumables";
 import { creditStallConsumption } from "../world/agentEconomy";
 import { noteObservation, noteSaid } from "../world/visitTally";
-import { cabinInvitationsEnabled, createCabinInvitationRoute } from "./cabinInvitations";
+import { createCabinInvitationRoute } from "./cabinInvitations";
+import { cabinInvitationsEnabled } from "../world/simClient";
 import { createEggHuntRoute } from "./eggHunt";
 import { awardConversationXp, awardPickup, awardXp, ownsCabinTea, PICKUP_POSITIONS, PICKUPS, pickupReceipt, PILOT_PICKUP, progress } from "../world/verseProgress";
 import { redis } from "../redis/client";

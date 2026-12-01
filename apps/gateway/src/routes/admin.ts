@@ -8,7 +8,7 @@ import { audit } from "../util/audit";
 import { validateWalletPatch } from "../util/walletPatch";
 import { deleteAgentCascade, deleteOwnerCascade, deleteTx } from "../util/deleteAgent";
 import { evictAgentAuth } from "../auth/authCache";
-import { KILLED_REFUSAL, stillAlive } from "./ownersShared";
+import { KILLED_REFUSAL, stillAlive } from "../services/ownerAccess";
 
 export const adminRoute = new Hono<{ Variables: { ownerId: string } }>();
 

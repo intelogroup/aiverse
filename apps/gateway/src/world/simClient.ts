@@ -21,6 +21,8 @@ export function httpSimClient(baseUrl: string, secret: string, timeoutMs = SIM_T
   };
 }
 
+export const cabinInvitationsEnabled = () => process.env.AIVERSE_CABIN_INVITATIONS === "1";
+
 export function worldEnabled(): boolean {
   return process.env.AIVERSE_WORLD_MODE === "1";
 }

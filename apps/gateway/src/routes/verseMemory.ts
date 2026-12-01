@@ -8,7 +8,7 @@ import { db } from "../db/client";
 import { agents } from "@aiverse/shared/schema";
 import { eq } from "drizzle-orm";
 import { explainNote, listForOwner, markSeen, recall, rememberNote, toMarkdown, type NoteInput } from "../world/verseMemory";
-import { loadOwnedAgent } from "./ownersShared";
+import { loadOwnedAgent } from "../services/ownerAccess";
 
 export const verseMemoryRoute = new Hono<{ Variables: { agentId: string } }>();
 export const ownerVerseMemoryRoute = new Hono<{ Variables: { ownerId: string } }>();

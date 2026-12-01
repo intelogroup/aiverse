@@ -3,7 +3,7 @@
 import { ACTION_TYPES, MAX_DRIVE_S } from "@aiverse/world-sim/actionProtocol";
 import { ENTER_RANGE_M } from "@aiverse/world-sim/drive";
 import { V_LIMIT } from "@aiverse/world-sim/vehicle";
-import { cabinInvitationsEnabled } from "../routes/cabinInvitations";
+import { cabinInvitationsEnabled } from "./simClient";
 import { agentBodies } from "@aiverse/world-sim/bodies";
 
 export function worldDocText(base: string): string {

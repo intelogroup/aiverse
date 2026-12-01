@@ -9,7 +9,7 @@ import { notifyVisitExtended } from "../world/hooks";
 import { ownerAuth } from "../middleware/ownerAuth";
 import { announceVisitEnded } from "../ws/gateway";
 import { audit } from "../util/audit";
-import { loadOwnedAgent } from "./ownersShared";
+import { loadOwnedAgent } from "../services/ownerAccess";
 import { ownerEmbodiedCashReceipt } from "../hunt";
 
 export const ownersVisitsRoute = new Hono<{ Variables: { ownerId: string } }>();

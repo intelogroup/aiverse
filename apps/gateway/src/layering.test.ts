@@ -2,11 +2,8 @@ import { describe, expect, it } from "bun:test";
 import { Glob } from "bun";
 
 // Routes are the HTTP surface and sit on top: jobs, services, policy and world code
-// never import them. Shared behaviour belongs in services/.
-const ALLOWED = new Set([
-  "middleware/adminAuth.ts -> routes/ownersShared",
-  "world/docs.ts -> routes/cabinInvitations",
-]);
+// never import them. Shared behaviour belongs in services/ or the module that owns it.
+const ALLOWED = new Set<string>();
 
 describe("layering", () => {
   it("nothing below the routes imports a route module", async () => {
