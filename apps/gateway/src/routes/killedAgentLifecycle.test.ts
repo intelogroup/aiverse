@@ -1,3 +1,4 @@
+import { createHash, randomBytes } from "node:crypto";
 import { describe, expect, test } from "bun:test";
 import { createApp } from "../app";
 import { forceDisconnectAgent } from "../ws/fanout";
@@ -32,7 +33,43 @@ async function killedAgent() {
   return { owner, id, name, callerToken: caller.data.agentToken as string };
 }
 
+// Approves a grant over `agentIds` and returns the unredeemed code plus a token-endpoint caller.
+async function oauthGrant(owner: string, agentIds: string[]) {
+  const redirect = "http://localhost:7777/cb";
+  const clientId = (await call("POST", "/oauth/register", undefined, { client_name: `k-${uniq()}`, redirect_uris: [redirect] })).data.client_id as string;
+  const verifier = randomBytes(32).toString("base64url");
+  const challenge = createHash("sha256").update(verifier).digest("base64url");
+  const query = new URLSearchParams({ client_id: clientId, redirect_uri: redirect, response_type: "code", code_challenge: challenge, code_challenge_method: "S256" });
+  const az = await app.request(`/oauth/authorize?${query}`);
+  const requestId = new URL(az.headers.get("location")!).searchParams.get("request_id");
+  const decision = await call("POST", "/oauth/authorize/decision", owner, { request_id: requestId, approve: true, agent_ids: agentIds });
+  const code = new URL(decision.data.redirect).searchParams.get("code")!;
+  const form = async (fields: Record<string, string>) =>
+    app.request("/oauth/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ client_id: clientId, ...fields }).toString() });
+  return {
+    exchange: () => form({ grant_type: "authorization_code", code, redirect_uri: redirect, code_verifier: verifier }),
+    refresh: (refresh_token: string) => form({ grant_type: "refresh_token", refresh_token }),
+  };
+}
+
 describe("kill is terminal", () => {
+  test("a grant dies with its last agent (kill or delete), and survives while one lives", async () => {
+    for (const end of ["kill", "delete"] as const) {
+      const owner = await register();
+      const make = async () => (await call("POST", "/owners/agents", owner, { name: `g-${uniq()}` })).data.agent.id as string;
+      const [a, b] = [await make(), await make()];
+      const only = await oauthGrant(owner, [a]);
+      const pending = await oauthGrant(owner, [a]);
+      const both = await oauthGrant(owner, [a, b]);
+      const onlyTokens = (await (await only.exchange()).json()) as { refresh_token: string };
+      const bothTokens = (await (await both.exchange()).json()) as { refresh_token: string };
+      const res = end === "kill" ? await call("POST", `/owners/agents/${a}/kill`, owner) : await call("DELETE", `/owners/agents/${a}`, owner);
+      expect(res.status).toBe(200);
+      expect({ end, refresh: (await only.refresh(onlyTokens.refresh_token)).status, exchange: (await pending.exchange()).status, shared: (await both.refresh(bothTokens.refresh_token)).status })
+        .toEqual({ end, refresh: 400, exchange: 400, shared: 200 });
+    }
+  });
+
   test("a killed agent cannot be granted to an OAuth client", async () => {
     const { owner, id } = await killedAgent();
     const redirect = "http://localhost:7777/cb";

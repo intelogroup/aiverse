@@ -1,4 +1,4 @@
-import { eq, inArray, or } from "drizzle-orm";
+import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import type { db as dbType } from "../db/client";
 import { generateAgentToken } from "../auth/agentToken";
 import { evictAgentAuth, evictVisit } from "../auth/authCache";
@@ -33,6 +33,19 @@ import {
   oauthCodes,
   oauthRefreshTokens,
 } from "@aiverse/shared/schema";
+
+// A delegation whose agents are all dead (killed or gone) must stop minting tokens.
+// A grant that still covers one living agent is left alone.
+async function revokeDeadGrants(tx: Pick<typeof dbType, "update">, agentId: string) {
+  await tx
+    .update(oauthGrants)
+    .set({ revokedAt: new Date() })
+    .where(and(
+      isNull(oauthGrants.revokedAt),
+      sql`${oauthGrants.agentIds} @> ${JSON.stringify([agentId])}::jsonb`,
+      sql`not exists (select 1 from agents a where a.killed_at is null and ${oauthGrants.agentIds} ? a.id::text)`,
+    ));
+}
 
 // Hard-deletes one agent and every row that FK-references it. No cascade is
 // declared at the schema level (see packages/shared/src/schema.ts — only
@@ -78,6 +91,7 @@ export async function deleteAgentCascade(tx: Pick<typeof dbType, "delete" | "upd
   await tx.delete(agentVisits).where(eq(agentVisits.agentId, agentId));
   await tx.delete(agentWallets).where(eq(agentWallets.agentId, agentId));
   await tx.delete(agents).where(eq(agents.id, agentId));
+  await revokeDeadGrants(tx, agentId);
   // Every delete path (owner, admin, owner cascade) ends here. Evicted before the commit, so a request racing the transaction can re-cache the row for at most AUTH_CACHE_TTL_MS.
   evictAgentAuth(agentId);
   evictVisit(agentId);
@@ -97,6 +111,7 @@ export async function killAgentRecord(tx: Pick<typeof dbType, "update">, agentId
     .update(agents)
     .set({ status: "offline", pausedBy: null, apiKeyHash: hash, publicKey: null, killedAt: new Date() })
     .where(eq(agents.id, agentId));
+  await revokeDeadGrants(tx, agentId);
 }
 
 // Owner account deletion (DELETE /owners/me) — Jim's decision 2026-11-22:
