@@ -632,6 +632,32 @@ describe("revocation", () => {
   });
 });
 
+describe("owner credential reset revokes OAuth grants", () => {
+  const reset = [
+    ["logout-all", "/owners/logout-all", undefined],
+    ["password change", "/owners/password", { currentPassword: "password123", newPassword: "password456" }],
+  ] as const;
+  for (const [label, path, body] of reset) {
+    test(`${label}: the connected client can no longer refresh`, async () => {
+      const owner = await ownerWithAgent("ResetGrantAgent");
+      const bystander = await ownerWithAgent("BystanderGrantAgent");
+      const connect = async (o: typeof owner) => {
+        const { clientId, code, verifier } = await approveFlow(o);
+        const res = await tokenRequest({ grant_type: "authorization_code", client_id: clientId, code, redirect_uri: LOOPBACK_REDIRECT, code_verifier: verifier });
+        return { grant_type: "refresh_token", client_id: clientId, refresh_token: res.body.refresh_token as string };
+      };
+      const mine = await connect(owner);
+      const theirs = await connect(bystander);
+      const res = await app.request(path, { method: "POST", headers: jsonHeaders(owner.session), body: body && JSON.stringify(body) });
+      expect(res.status).toBe(200);
+      const after = await tokenRequest(mine);
+      expect(after.status).toBe(400);
+      expect(after.body.error).toBe("invalid_grant");
+      expect((await tokenRequest(theirs)).status).toBe(200);
+    });
+  }
+});
+
 describe("revocation of access tokens (F5)", () => {
   async function exchange(clientId: string, code: string, verifier: string) {
     const exchanged = await tokenRequest({

@@ -248,7 +248,9 @@ Prod verified **suspended** on Render (503 "suspended by its owner") on
 - **Revocable owner sessions**: JWTs carry `sv` = `owners.session_version`
   (migration 0037), checked against the row on every owner request. Bumped
   by `POST /owners/logout-all`, `POST /owners/password` (change, needs
-  current password), and reset. Deleted owners' tokens now 401.
+  current password), and reset. The same three also revoke read keys and
+  OAuth grants, so connected clients must be authorized again. Deleted
+  owners' tokens now 401.
   **Deploying this logs out every existing console session** (old tokens
   have no `sv`); the console now signs out cleanly on 401.
 - **Agent bearer rotation**: `POST /owners/agents/:id/rotate-token` —
