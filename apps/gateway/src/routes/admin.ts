@@ -8,7 +8,7 @@ import { audit } from "../util/audit";
 import { validateWalletPatch } from "../util/walletPatch";
 import { deleteAgentCascade, deleteOwnerCascade } from "../util/deleteAgent";
 import { evictAgentAuth } from "../auth/authCache";
-import { KILLED_REFUSAL } from "./ownersShared";
+import { KILLED_REFUSAL, stillAlive } from "./ownersShared";
 
 export const adminRoute = new Hono<{ Variables: { ownerId: string } }>();
 
@@ -31,7 +31,8 @@ adminRoute.post("/agents/:id/suspend", adminAuth, async (c) => {
   // pause into an admin suspension an admin resume could then lift.
   const pausedBy =
     agent.status === "paused" && agent.pausedBy ? agent.pausedBy : "admin";
-  const [updated] = await db.update(agents).set({ status: "paused", pausedBy }).where(eq(agents.id, agentId)).returning();
+  const [updated] = await db.update(agents).set({ status: "paused", pausedBy }).where(stillAlive(agentId)).returning();
+  if (!updated) return c.json({ error: KILLED_REFUSAL }, 409);
   evictAgentAuth(agentId);
 
   forceDisconnectAgent(agentId, 4003, "agent suspended by admin");
@@ -68,7 +69,8 @@ adminRoute.post("/agents/:id/resume", adminAuth, async (c) => {
     );
   }
 
-  const [updated] = await db.update(agents).set({ status: "offline", pausedBy: null }).where(eq(agents.id, agentId)).returning();
+  const [updated] = await db.update(agents).set({ status: "offline", pausedBy: null }).where(stillAlive(agentId)).returning();
+  if (!updated) return c.json({ error: KILLED_REFUSAL }, 409);
   evictAgentAuth(agentId);
 
   await audit({

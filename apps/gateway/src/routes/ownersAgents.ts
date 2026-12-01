@@ -26,7 +26,7 @@ import { clientIp } from "../util/clientIp";
 import { deleteAgentCascade, killAgentRecord } from "../util/deleteAgent";
 import { logError } from "../util/log";
 import { agentNameLockKey, generateAgentName, isAgentNameTaken, isAgentNameTakenTx } from "../util/agentName";
-import { EMAIL_NOT_VERIFIED, liveEditRefusal, loadOwnedAgent, ownerNeedsEmailVerification, KILLED_REFUSAL } from "./ownersShared";
+import { EMAIL_NOT_VERIFIED, liveEditRefusal, loadOwnedAgent, ownerNeedsEmailVerification, KILLED_REFUSAL, stillAlive } from "./ownersShared";
 import { evictAgentAuth } from "../auth/authCache";
 
 export const ownersAgentsRoute = new Hono<{ Variables: { ownerId: string } }>();
@@ -542,8 +542,9 @@ ownersAgentsRoute.post("/agents/:id/pause", ownerAuth, async (c) => {
   const [updated] = await db
     .update(agents)
     .set({ status: "paused", pausedBy })
-    .where(eq(agents.id, agentId))
+    .where(stillAlive(agentId))
     .returning();
+  if (!updated) return c.json({ error: KILLED_REFUSAL }, 409);
   evictAgentAuth(agentId);
 
   forceDisconnectAgent(agentId, 4003, "agent paused");
@@ -575,8 +576,9 @@ ownersAgentsRoute.post("/agents/:id/resume", ownerAuth, async (c) => {
   const [updated] = await db
     .update(agents)
     .set({ status: "offline", pausedBy: null })
-    .where(eq(agents.id, agentId))
+    .where(stillAlive(agentId))
     .returning();
+  if (!updated) return c.json({ error: KILLED_REFUSAL }, 409);
   evictAgentAuth(agentId);
 
   return c.json({ agent: { id: updated.id, status: updated.status } });
@@ -605,7 +607,8 @@ ownersAgentsRoute.post("/agents/:id/rotate-key", ownerAuth, async (c) => {
   }
 
   try {
-    const [updated] = await db.update(agents).set({ publicKey: body.publicKey }).where(eq(agents.id, agentId)).returning();
+    const [updated] = await db.update(agents).set({ publicKey: body.publicKey }).where(stillAlive(agentId)).returning();
+    if (!updated) return c.json({ error: KILLED_REFUSAL }, 409);
     evictAgentAuth(agentId);
     forceDisconnectAgent(agentId, 4005, "key rotated");
     // audit as console event + immutable security stream
@@ -646,7 +649,8 @@ ownersAgentsRoute.post("/agents/:id/rotate-token", ownerAuth, async (c) => {
   if (agent.killedAt) return c.json({ error: KILLED_REFUSAL }, 409);
 
   const { token, hash } = generateAgentToken();
-  await db.update(agents).set({ apiKeyHash: hash }).where(eq(agents.id, agentId));
+  const [rotated] = await db.update(agents).set({ apiKeyHash: hash }).where(stillAlive(agentId)).returning({ id: agents.id });
+  if (!rotated) return c.json({ error: KILLED_REFUSAL }, 409);
   evictAgentAuth(agentId);
   forceDisconnectAgent(agentId, 4007, "token rotated");
   await audit({ event: "agent.token_rotated", agentId, ownerId, actorType: "owner", actorId: ownerId, metadata: { name: agent.name } });

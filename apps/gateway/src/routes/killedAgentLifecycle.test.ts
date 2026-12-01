@@ -58,6 +58,20 @@ describe("kill is terminal", () => {
     expect(sent.status).toBe(404);
   });
 
+  test("a rotation or pause racing the kill cannot revive the credential", async () => {
+    const owner = await register();
+    for (let round = 0; round < 12; round++) {
+      const id = (await call("POST", "/owners/agents", owner, { name: `race-${uniq()}` })).data.agent.id as string;
+      const [, rotated] = await Promise.all([
+        call("POST", `/owners/agents/${id}/kill`, owner),
+        call("POST", `/owners/agents/${id}/rotate-token`, owner),
+        call("POST", `/owners/agents/${id}/pause`, owner),
+      ]);
+      if (rotated.status !== 200) continue;
+      expect({ round, status: (await call("GET", "/mandate", rotated.data.agentToken)).status }).toEqual({ round, status: 401 });
+    }
+  });
+
   test("force disconnect clears presence even with no socket", async () => {
     const id = crypto.randomUUID();
     await setPresence(id);

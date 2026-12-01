@@ -1,7 +1,7 @@
 // Shared helpers for the /owners route family (owners.ts, ownersAgents.ts,
 // ownersReadKeys.ts, visits.ts): the pieces more than one of those modules
 // needs, kept in one home so the split doesn't duplicate them.
-import { eq } from "drizzle-orm";
+import { eq, and, isNull } from "drizzle-orm";
 import { db } from "../db/client";
 import { owners, agents } from "@aiverse/shared/schema";
 import { env } from "@aiverse/shared/env";
@@ -33,3 +33,6 @@ export async function loadOwnedAgent(ownerId: string, agentId: string) {
 
 // Kill is terminal: the row survives for history, but no lifecycle route may revive it.
 export const KILLED_REFUSAL = "agent was killed; kill is terminal — create a fresh agent";
+
+// The write-side half of "kill is terminal": a pause/resume/rotation that read the row before the kill must not land after it.
+export const stillAlive = (agentId: string) => and(eq(agents.id, agentId), isNull(agents.killedAt));
