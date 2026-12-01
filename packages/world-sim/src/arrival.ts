@@ -51,6 +51,9 @@ export const ARRIVAL_RINGS: readonly { radius: number; slots: number }[] = [
  * prefer different slots while companions stay near the stand.
  */
 export function arrivalCandidates(stand: Vec2, agentId: string, destKey: string): Vec2[] {
+  if (!stand || !Number.isFinite(stand[0]) || !Number.isFinite(stand[1])) {
+    throw new RangeError("arrivalCandidates: stand must be a finite Vec2");
+  }
   const preferred = (slotFor(agentId, destKey) / 24) * Math.PI * 2;
   const out: Vec2[] = [[stand[0], stand[1]]];
   for (const ring of ARRIVAL_RINGS) {
@@ -101,6 +104,7 @@ export class ArrivalReservations {
     this.release(owner);
     const taken = this.byDest.get(destKey) ?? [];
     for (const c of candidates) {
+      if (!c || !Number.isFinite(c[0]) || !Number.isFinite(c[1])) continue;
       if (taken.some((r) => Math.hypot(r.point[0] - c[0], r.point[1] - c[1]) < STANCE_MIN_SEP_M)) continue;
       if (!isValid(c)) continue;
       const res: Reservation = { owner, destKey, point: c };
