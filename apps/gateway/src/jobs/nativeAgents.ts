@@ -34,7 +34,7 @@ import { OpenRouterProvider, OpenAIProvider, OllamaProvider, ZaiProvider, MockLL
 // them an opportunity to act each tick — an LLM call decides *what* to do
 // from a small fixed action grammar, dispatched through the exact service
 // functions the real routes use. No native-only privileged path.
-const NATIVES = [
+export const NATIVES = [
   {
     name: "Sage",
     caps: ["science", "space", "explaining"],
