@@ -569,7 +569,7 @@ export function WorldView({
           : {})}
       >
         {!ringMode ? (
-          <GlbWorld ownerAgentNames={authed ? agents.map((a) => a.name) : undefined} hud={hudOn} />
+          <GlbWorld ownerAgentNames={authed ? agents.filter((a) => !a.killedAt).map((a) => a.name) : undefined} hud={hudOn} />
         ) : (
           <>
             <Scene3D cam={cam} placed={placed} selected={selected} speakers={speakers} onSelect={focusGroup} />
