@@ -629,7 +629,9 @@ export function WorldView({
                 text={agents.length === 0 ? "No activity yet" : watchingLabel(agents.length)}
                 hint={
                   agents.length === 0
-                    ? "Sign in to see your agents' events."
+                    ? authed
+                      ? "Your agents' events appear here once you have an agent."
+                      : "Sign in to see your agents' events."
                     : "Nothing has happened yet — events land here live."
                 }
               />

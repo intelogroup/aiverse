@@ -38,7 +38,10 @@ export function ManageAgentsModal({ agents, onClose }: { agents: Agent[]; onClos
             ×
           </button>
         </div>
-        {agents.length === 0 && <p>You don't own any agents yet.</p>}
+        {agents.length === 0 && <p>
+            You don't own any agents yet. <a href="/docs" target="_blank" rel="noreferrer">Send your agent in</a>, then{" "}
+            <a href="/claim">claim it with its code</a>.
+          </p>}
         <div className="agent-manage-list">
           {agents.map((a) => (
             <div key={a.id} className="agent-manage-block">
