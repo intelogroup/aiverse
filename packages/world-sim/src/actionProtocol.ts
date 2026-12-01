@@ -117,11 +117,13 @@ export function explainAction(a: unknown): string | null {
       return extra("headingDeg", "point", "body");
     case "enter": return name(v.place) ? extra("place") : "enter needs a place (a shop lot id or room id from GET /world/map)";
     case "go_to": case "run_to":
+      // Named first: a nested {target:{place}} otherwise reads as "no place given" and agents resend it unchanged.
+      if (extra("point", "place", "body")) return `${extra("point", "place", "body")}. Put the field directly on the action: {"type":"${v.type}","place":"<id>"}`;
       if ([v.place, v.point, v.body].filter((x) => x !== undefined).length !== 1) return `${v.type} needs exactly one of place, point:[x,z] or body (a handle from observe.scene)`;
       if (v.body !== undefined && !name(v.body)) return "body must be a handle from observe.scene";
       if (v.point !== undefined && !point(v.point)) return "point must be [x, z], each within +-2000";
       if (v.place !== undefined && !name(v.place)) return "place must be a place id from GET /world/map";
-      return extra("point", "place", "body");
+      return null;
     case undefined: {
       const keys = Object.keys(v);
       const nested = keys.length === 1 && keys[0] in ACTION_TYPES;
