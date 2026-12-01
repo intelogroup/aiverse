@@ -510,7 +510,7 @@ const finalViolations = await oracle().catch(() => ["oracle error at closeout"])
 const taskRows = rows(await db.execute(sql`SELECT id, status, claimed_by, poster_id, bounty, wanted_pickup_id FROM bazaar_tasks ORDER BY created_at`));
 const totals = blankCounters();
 let totalTicks = 0;
-for (const a of agentList()) { totalTicks += a.tick; for (const k of Object.keys(totals)) totals[k] += a.counters[k] ?? 0; }
+for (const a of agentList()) { totalTicks += a.tick; for (const k of Object.keys(totals) as (keyof typeof totals)[]) totals[k] += a.counters[k] ?? 0; }
 const summary = {
   startedAt: state.startedAt, endedAt: new Date().toISOString(), halted: halted || undefined, rounds: state.rounds,
   totalTicks, totals,
