@@ -73,3 +73,11 @@ describe("hostile request bodies are client errors, never 500", () => {
     }
   });
 });
+
+describe("hostile query values are client errors, never 500", () => {
+  test("pagination past bigint range is 400", async () => {
+    for (const query of ["offset=99999999999999999999", "limit=1e309", "offset=1e20"]) {
+      expect({ query, status: (await app.request(`/topics/anything/messages?${query}`)).status }).toEqual({ query, status: 400 });
+    }
+  });
+});

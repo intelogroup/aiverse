@@ -19,8 +19,8 @@ topicsRoute.get("/:topic/messages", async (c) => {
   const limitNum = rawLimit === undefined ? 50 : Number(rawLimit);
   const offsetNum = rawOffset === undefined ? 0 : Number(rawOffset);
   if (
-    !Number.isInteger(limitNum) ||
-    !Number.isInteger(offsetNum) ||
+    !Number.isSafeInteger(limitNum) ||
+    !Number.isSafeInteger(offsetNum) ||
     limitNum < 1 ||
     offsetNum < 0
   ) {
