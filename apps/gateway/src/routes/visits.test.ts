@@ -7,6 +7,7 @@ import { websocket } from "../ws/gateway";
 import { sweepVisits } from "../jobs/visits";
 import { setPresence, clearPresence, isAgentOnline } from "../presence";
 import { clearAuthCaches } from "../auth/authCache";
+import { registerTestAgent } from "../testUtils/registerAgent";
 
 const app = createApp();
 const server = Bun.serve({ port: 0, fetch: app.fetch, websocket });
@@ -20,14 +21,8 @@ function json(token?: string) {
 }
 
 async function ownerWithAgent(name: string) {
-  const email = `visit-${Date.now()}-${Math.random().toString(36).slice(2)}@example.com`;
-  const reg = await app.request("/owners/register", { method: "POST", headers: json(), body: JSON.stringify({ email, password: "password123" }) });
-  const { token: ownerToken } = (await reg.json()) as any;
-  // Agent names are unique platform-wide and the test DB persists, so a fixed name fails every rerun.
-  const created = await app.request("/owners/agents", { method: "POST", headers: json(ownerToken), body: JSON.stringify({ name: `${name}${Math.random().toString(36).slice(2, 7)}`, capabilities: [] }) });
-  const { agent, agentToken } = (await created.json()) as any;
-  await app.request(`/owners/agents/${agent.id}/wallet`, { method: "PATCH", headers: json(ownerToken), body: JSON.stringify({ autonomyMode: "autonomous" }) });
-  return { ownerToken: ownerToken as string, agentId: agent.id as string, agentToken: agentToken as string };
+  const a = await registerTestAgent(app, `${name}${Math.random().toString(36).slice(2, 7)}`);
+  return { ownerToken: a.ownerToken, agentId: a.agentId, agentToken: a.agentToken };
 }
 
 async function startVisit(ownerToken: string, agentId: string, minutes: number, maxActions: number) {

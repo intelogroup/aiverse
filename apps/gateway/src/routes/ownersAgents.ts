@@ -25,6 +25,7 @@ import { audit } from "../util/audit";
 import { clientIp } from "../util/clientIp";
 import { deleteAgentCascade, killAgentRecord, deleteTx } from "../util/deleteAgent";
 import { logError } from "../util/log";
+import { insertAgent } from "../util/insertAgent";
 import { agentNameLockKey, generateAgentName, isAgentNameTaken, isAgentNameTakenTx } from "../util/agentName";
 import { EMAIL_NOT_VERIFIED, liveEditRefusal, loadOwnedAgent, ownerNeedsEmailVerification, KILLED_REFUSAL, stillAlive } from "./ownersShared";
 import { evictAgentAuth } from "../auth/authCache";
@@ -131,18 +132,7 @@ ownersAgentsRoute.post("/agents", ownerAuth, async (c) => {
         columns: { id: true },
       });
       if (owned.length >= 100) return { capFull: true as const };
-      const [agent] = await tx
-        .insert(agents)
-        .values({
-          ownerId,
-          name,
-          agentCard,
-          apiKeyHash: hash,
-        })
-        .returning();
-
-      await tx.insert(agentWallets).values({ agentId: agent.id });
-      await tx.insert(agentPolicyScope).values({ agentId: agent.id });
+      const agent = await insertAgent(tx, { ownerId, name, agentCard, apiKeyHash: hash });
       // Default mandate, not empty objectives: the eager-contrast wave was the
       // only tested cohort that actually thrives (joins, replies, starts
       // conversations) rather than sitting on discover_peers/observe forever.

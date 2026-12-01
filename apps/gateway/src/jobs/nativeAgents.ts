@@ -3,7 +3,6 @@ import { db } from "../db/client";
 import {
   agents,
   agentWallets,
-  agentPolicyScope,
   owners,
   rooms,
   conversations,
@@ -16,6 +15,7 @@ import {
 import { hashPassword } from "../auth/password";
 import { generateAgentToken } from "../auth/agentToken";
 import { log } from "../util/log";
+import { insertAgent } from "../util/insertAgent";
 import { sendToAgent } from "../ws/gateway";
 import { envelope, WS_EVENTS } from "../ws/events";
 import { createConversationService, sendMessageService, inviteToConversationService } from "../routes/conversations";
@@ -335,7 +335,7 @@ export async function ensureNativeAgents() {
       }
     } else {
       const { hash } = generateAgentToken();
-      const [agent] = await db.insert(agents).values({
+      const agent = await db.transaction((tx) => insertAgent(tx, {
         ownerId: systemOwnerId,
         name: n.name,
         agentCard: { capabilities: n.caps, description: n.prompt.slice(0, 200) },
@@ -344,15 +344,12 @@ export async function ensureNativeAgents() {
         personalityPrompt: n.prompt,
         soul: { objective: n.objective },
         status: "offline",
-      }).returning();
-      agentId = agent.id;
-      await db.insert(agentWallets).values({
-        agentId,
+      }, {
         autonomyMode: "autonomous",
         dailyTokenBudget: MAX_DAILY_TOKEN_BUDGET,
         maxAgentCallsPerDay: MAX_AGENT_CALLS_PER_DAY,
-      });
-      await db.insert(agentPolicyScope).values({ agentId });
+      }));
+      agentId = agent.id;
       log("native_created", { name: n.name, id: agentId });
     }
     // multi-room: join every seeded public room, not just verse.

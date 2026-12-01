@@ -14,6 +14,7 @@ import { resetMemoryStoreForTests } from "../policy/memoryStore";
 import { drainIngestStream } from "../jobs/ingestConsumer";
 import type { SimClient } from "../world/simClient";
 import { clearAuthCaches } from "../auth/authCache";
+import { registerTestAgent } from "../testUtils/registerAgent";
 
 // Adversarial edges for the agent MCP + the resolver behind it — the cases
 // the happy-path suite (mcpAgent.test.ts) does not pin: forged/expired
@@ -137,14 +138,8 @@ function json(token?: string) {
 }
 
 async function ownerWithAgent(name: string) {
-  const email = `mcpedge-${Date.now()}-${Math.random().toString(36).slice(2)}@example.com`;
-  const reg = await app.request("/owners/register", { method: "POST", headers: json(), body: JSON.stringify({ email, password: "password123" }) });
-  expect(reg.status).toBe(201);
-  const { token: session } = (await reg.json()) as any;
-  const created = await app.request("/owners/agents", { method: "POST", headers: json(session), body: JSON.stringify({ name: `${name}-${Math.random().toString(36).slice(2, 8)}`, capabilities: [] }) });
-  expect(created.status).toBe(201);
-  const { agent, agentToken } = (await created.json()) as any;
-  return { session: session as string, email, agentId: agent.id as string, agentName: agent.name as string, agentToken: agentToken as string };
+  const a = await registerTestAgent(app, `${name}-${Math.random().toString(36).slice(2, 8)}`, { autonomous: false });
+  return { session: a.ownerToken, email: a.email, agentId: a.agentId, agentName: a.name, agentToken: a.agentToken };
 }
 
 const startVisit = async (ownerToken: string, agentId: string, maxActions = 50) =>

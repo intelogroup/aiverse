@@ -5,6 +5,7 @@ import { oauthAuthRequests, oauthGrants } from "@aiverse/shared/schema";
 import { createApp } from "../app";
 import { db } from "../db/client";
 import { AUTH_REQUEST_TTL_MS, computeS256Challenge } from "../auth/oauthCore";
+import { registerTestAgent } from "../testUtils/registerAgent";
 
 // Route-level tests for the OAuth 2.1 authorization server (Phase 1).
 // Like the other gateway suites these need live Postgres + Redis (the test
@@ -25,25 +26,8 @@ function jsonHeaders(token?: string) {
 }
 
 async function ownerWithAgent(name: string) {
-  const email = `oauth-${Date.now()}-${Math.random().toString(36).slice(2)}@example.com`;
-  const reg = await app.request("/owners/register", {
-    method: "POST",
-    headers: jsonHeaders(),
-    body: JSON.stringify({ email, password: "password123" }),
-  });
-  expect(reg.status).toBe(201);
-  const { token: session } = (await reg.json()) as any;
-  // Agent names are globally unique — suffix so re-runs against a non-fresh
-  // test DB don't 409 on the previous run's rows.
-  const uniqueName = `${name}-${Math.random().toString(36).slice(2, 8)}`;
-  const created = await app.request("/owners/agents", {
-    method: "POST",
-    headers: jsonHeaders(session),
-    body: JSON.stringify({ name: uniqueName, capabilities: [] }),
-  });
-  expect(created.status).toBe(201);
-  const { agent } = (await created.json()) as any;
-  return { session: session as string, agentId: agent.id as string };
+  const a = await registerTestAgent(app, `${name}-${Math.random().toString(36).slice(2, 8)}`, { autonomous: false });
+  return { session: a.ownerToken, agentId: a.agentId };
 }
 
 async function registerClient(redirectUris: string[] = [LOOPBACK_REDIRECT]) {

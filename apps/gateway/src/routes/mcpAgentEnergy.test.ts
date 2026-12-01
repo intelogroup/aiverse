@@ -4,6 +4,7 @@ import { verseAgentState, verseInventory } from "@aiverse/shared/schema";
 import { createApp } from "../app";
 import { db } from "../db/client";
 import type { SimClient } from "../world/simClient";
+import { registerTestAgent } from "../testUtils/registerAgent";
 
 // Agent-economy Phase 2 at the MCP surface: world_act drains energy and is
 // refused when exhausted; world_rest refills anywhere; world_use eats from
@@ -37,14 +38,8 @@ function json(token?: string) {
 }
 
 async function ownerWithAgent(name: string) {
-  const email = `mcpenergy-${Date.now()}-${Math.random().toString(36).slice(2)}@example.com`;
-  const reg = await app.request("/owners/register", { method: "POST", headers: json(), body: JSON.stringify({ email, password: "password123" }) });
-  expect(reg.status).toBe(201);
-  const { token: session } = (await reg.json()) as any;
-  const created = await app.request("/owners/agents", { method: "POST", headers: json(session), body: JSON.stringify({ name: `${name}-${Math.random().toString(36).slice(2, 8)}`, capabilities: [] }) });
-  expect(created.status).toBe(201);
-  const { agent, agentToken } = (await created.json()) as any;
-  return { session: session as string, agentId: agent.id as string, agentToken: agentToken as string };
+  const a = await registerTestAgent(app, `${name}-${Math.random().toString(36).slice(2, 8)}`, { autonomous: false });
+  return { session: a.ownerToken, agentId: a.agentId, agentToken: a.agentToken };
 }
 
 const startVisit = async (ownerToken: string, agentId: string) =>

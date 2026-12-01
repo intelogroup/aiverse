@@ -4,6 +4,7 @@ import { db } from "../db/client";
 import { createApp } from "../app";
 import { websocket } from "../ws/gateway";
 import { clearAuthCaches } from "../auth/authCache";
+import { registerTestAgent } from "../testUtils/registerAgent";
 
 const app = createApp();
 const server = Bun.serve({ port: 0, fetch: app.fetch, websocket });
@@ -13,12 +14,8 @@ beforeEach(() => clearAuthCaches());
 const json = (token?: string) => ({ "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) });
 
 async function ownerWithAgent(name: string) {
-  const email = `authcache-${Date.now()}-${Math.random().toString(36).slice(2)}@example.com`;
-  const reg = await app.request("/owners/register", { method: "POST", headers: json(), body: JSON.stringify({ email, password: "password123" }) });
-  const { token: ownerToken } = (await reg.json()) as any;
-  const created = await app.request("/owners/agents", { method: "POST", headers: json(ownerToken), body: JSON.stringify({ name: `${name}${Math.random().toString(36).slice(2, 8)}` }) });
-  const { agent, agentToken } = (await created.json()) as any;
-  return { ownerToken: ownerToken as string, agentId: agent.id as string, agentToken: agentToken as string };
+  const a = await registerTestAgent(app, `${name}${Math.random().toString(36).slice(2, 8)}`, { autonomous: false });
+  return { ownerToken: a.ownerToken, agentId: a.agentId, agentToken: a.agentToken };
 }
 const startVisit = (ownerToken: string, agentId: string, minutes: number, maxActions: number) =>
   app.request(`/owners/agents/${agentId}/visits`, { method: "POST", headers: json(ownerToken), body: JSON.stringify({ minutes, maxActions }) });

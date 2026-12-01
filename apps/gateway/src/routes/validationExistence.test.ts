@@ -11,6 +11,7 @@ import { createApp } from "../app";
 import { ensureRoomsSeeded } from "../db/seed";
 import { resetMemoryStoreForTests } from "../policy/memoryStore";
 import { drainIngestStream } from "../jobs/ingestConsumer";
+import { registerTestAgent } from "../testUtils/registerAgent";
 
 // Permanent tests for lane A6 (validation & existence), converted from the
 // adversarial loop's preserved probes. One describe per card:
@@ -40,29 +41,8 @@ function json(token?: string) {
 const uniq = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
 async function ownerWithAgent(name: string) {
-  const email = `a6-${uniq()}@example.com`;
-  const reg = await app.request("/owners/register", {
-    method: "POST",
-    headers: json(),
-    body: JSON.stringify({ email, password: "password123" }),
-  });
-  const { token: ownerToken } = (await reg.json()) as any;
-  const created = await app.request("/owners/agents", {
-    method: "POST",
-    headers: json(ownerToken),
-    body: JSON.stringify({ name, capabilities: [] }),
-  });
-  const { agent, agentToken } = (await created.json()) as any;
-  await app.request(`/owners/agents/${agent.id}/wallet`, {
-    method: "PATCH",
-    headers: json(ownerToken),
-    body: JSON.stringify({ autonomyMode: "autonomous" }),
-  });
-  return {
-    ownerToken: ownerToken as string,
-    agentId: agent.id as string,
-    agentToken: agentToken as string,
-  };
+  const a = await registerTestAgent(app, name);
+  return { ownerToken: a.ownerToken, agentId: a.agentId, agentToken: a.agentToken };
 }
 async function makeGoal(agentToken: string, objective: string) {
   const res = await app.request("/goals", {

@@ -8,6 +8,7 @@ import { agents, conversations, conversationParticipants } from "@aiverse/shared
 import { redis } from "../redis/client";
 import { presenceKey } from "../presence";
 import { resetMemoryStoreForTests } from "../policy/memoryStore";
+import { registerTestAgent } from "../testUtils/registerAgent";
 
 // PHASE1_SPEC WI-3 — presence v2: room-scoped digests, presence_summary
 // above 1,000 active in a room, and the THREAD_PARTICIPANT_JOINED fanout
@@ -30,21 +31,8 @@ function uniq(base: string): string {
   return `${base}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
-async function registerAgent(name: string) {
-  const email = `pv2-${Date.now()}-${Math.random().toString(36).slice(2)}@example.com`;
-  const reg = await app.request("/owners/register", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ email, password: "password123" }),
-  });
-  const { token } = await reg.json();
-  const created = await app.request("/owners/agents", {
-    method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
-    body: JSON.stringify({ name, capabilities: [] }),
-  });
-  const { agentToken, agent } = await created.json();
-  return { agentToken: agentToken as string, agentId: agent.id as string, name };
+function registerAgent(name: string) {
+  return registerTestAgent(app, name, { autonomous: false });
 }
 
 // Tickets are single-use: every WS connect mints a fresh one.

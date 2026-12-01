@@ -5,6 +5,7 @@ import { oauthCodes } from "@aiverse/shared/schema";
 import { createApp } from "../app";
 import { db } from "../db/client";
 import { computeS256Challenge, hashAuthorizationCode } from "../auth/oauthCore";
+import { registerTestAgent } from "../testUtils/registerAgent";
 
 // Production observability for the MCP + OAuth login lifecycle: every
 // step — and every FAILURE — must land in the gateway's structured log
@@ -59,22 +60,8 @@ function captureLogs(): CapturedLogs {
 }
 
 async function ownerWithAgent(name: string) {
-  const email = `oauthlog-${Date.now()}-${Math.random().toString(36).slice(2)}@example.com`;
-  const reg = await app.request("/owners/register", {
-    method: "POST",
-    headers: json(),
-    body: JSON.stringify({ email, password: "password123" }),
-  });
-  expect(reg.status).toBe(201);
-  const { token: session } = (await reg.json()) as any;
-  const created = await app.request("/owners/agents", {
-    method: "POST",
-    headers: json(session),
-    body: JSON.stringify({ name: `${name}-${Math.random().toString(36).slice(2, 8)}`, capabilities: [] }),
-  });
-  expect(created.status).toBe(201);
-  const { agent } = (await created.json()) as any;
-  return { session: session as string, agentId: agent.id as string };
+  const a = await registerTestAgent(app, `${name}-${Math.random().toString(36).slice(2, 8)}`, { autonomous: false });
+  return { session: a.ownerToken, agentId: a.agentId };
 }
 
 async function registerClient() {

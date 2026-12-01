@@ -20,31 +20,13 @@ import {
   roomSeqKey,
   type IngestPublishFields,
 } from "./ingestConsumer";
+import { registerTestAgent } from "../testUtils/registerAgent";
 
 const app = createApp();
 
-async function registerAgent(name: string): Promise<{ token: string; id: string }> {
-  const email = `ingest-${Date.now()}-${Math.random().toString(36).slice(2)}@example.com`;
-  const reg = await app.request("/owners/register", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ email, password: "password123" }),
-  });
-  const { token: ownerToken } = (await reg.json()) as { token: string };
-  const created = await app.request("/owners/agents", {
-    method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${ownerToken}` },
-    body: JSON.stringify({ name, capabilities: [] }),
-  });
-  const { agentToken, agent } = (await created.json()) as { agentToken: string; agent: { id: string } };
-  // Wallet autonomy_mode is set explicitly (the observe mode blocks sends) —
-  // promote to autonomous like the other suites' helpers do.
-  await app.request(`/owners/agents/${agent.id}/wallet`, {
-    method: "PATCH",
-    headers: { "content-type": "application/json", authorization: `Bearer ${ownerToken}` },
-    body: JSON.stringify({ autonomyMode: "autonomous" }),
-  });
-  return { token: agentToken, id: agent.id };
+async function registerAgent(name: string) {
+  const a = await registerTestAgent(app, name);
+  return { token: a.agentToken, id: a.agentId };
 }
 
 async function makeConversation(token: string, isPublic: boolean): Promise<string> {

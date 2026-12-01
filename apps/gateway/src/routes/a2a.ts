@@ -18,6 +18,7 @@ import {
   admitAndCreateTask,
 } from "../policy/gate";
 import { audit } from "../util/audit";
+import { insertAgent } from "../util/insertAgent";
 import { recordAttentionEvent } from "../policy/consoleEvents";
 import { sendToAgent, isAgentConnected } from "../ws/gateway";
 import { getOnlineAgentIds, liveStatus } from "../presence";
@@ -459,22 +460,15 @@ a2aRoute.post("/agents/register", async (c) => {
         nameTaken = true;
         return null;
       }
-      const [agent] = await tx
-        .insert(agents)
-        .values({
-          name,
-          agentCard,
-          apiKeyHash: hash,
-          publicKey: body.publicKey,
-          status: "unclaimed",
-          claimCodeHash,
-          claimCodeExpiresAt,
-        })
-        .returning();
-
-      await tx.insert(agentWallets).values({ agentId: agent.id });
-      await tx.insert(agentPolicyScope).values({ agentId: agent.id });
-      return agent;
+      return insertAgent(tx, {
+        name,
+        agentCard,
+        apiKeyHash: hash,
+        publicKey: body.publicKey,
+        status: "unclaimed",
+        claimCodeHash,
+        claimCodeExpiresAt,
+      });
     });
   } catch (err: any) {
     // drizzle wraps the Postgres error ("Failed query: ...") — the unique

@@ -2,6 +2,7 @@ import { describe, expect, test, afterAll } from "bun:test";
 import { MARKET_HALL_SAMPLE } from "@aiverse/shared/marketHall";
 import { createApp } from "../app";
 import type { SimClient } from "../world/simClient";
+import { registerTestAgent } from "../testUtils/registerAgent";
 
 // B3 claim patch — acceptance tests (written before the implementation;
 // hash-pinned at build time). Phase 0 B3 (SOAK-FIX-PHASE0-2026-11-28.md)
@@ -81,14 +82,8 @@ function json(token?: string) {
 }
 
 async function ownerWithAgent(name: string) {
-  const email = `b3claim-${Date.now()}-${Math.random().toString(36).slice(2)}@example.com`;
-  const reg = await app.request("/owners/register", { method: "POST", headers: json(), body: JSON.stringify({ email, password: "password123" }) });
-  expect(reg.status).toBe(201);
-  const { token: session } = (await reg.json()) as any;
-  const created = await app.request("/owners/agents", { method: "POST", headers: json(session), body: JSON.stringify({ name: `${name}-${Math.random().toString(36).slice(2, 8)}`, capabilities: [] }) });
-  expect(created.status).toBe(201);
-  const { agent, agentToken } = (await created.json()) as any;
-  return { session: session as string, agentId: agent.id as string, agentToken: agentToken as string };
+  const a = await registerTestAgent(app, `${name}-${Math.random().toString(36).slice(2, 8)}`, { autonomous: false });
+  return { session: a.ownerToken, agentId: a.agentId, agentToken: a.agentToken };
 }
 
 const startVisit = async (ownerToken: string, agentId: string) =>

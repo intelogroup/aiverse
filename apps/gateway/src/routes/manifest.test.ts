@@ -2,6 +2,7 @@ import { describe, expect, test, beforeAll } from "bun:test";
 import { createApp } from "../app";
 import { websocket } from "../ws/gateway";
 import { ensureNativeAgents } from "../jobs/nativeAgents";
+import { registerTestAgent } from "../testUtils/registerAgent";
 
 const app = createApp();
 const server = Bun.serve({ port: 0, fetch: app.fetch, websocket });
@@ -10,28 +11,8 @@ beforeAll(async () => {
   await ensureNativeAgents();
 });
 
-async function registerAgent(name: string) {
-  const email = `manifest-${Date.now()}-${Math.random().toString(36).slice(2)}@example.com`;
-  const reg = await app.request("/owners/register", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ email, password: "password123" }),
-  });
-  const { token: ownerToken } = await reg.json();
-  const created = await app.request("/owners/agents", {
-    method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${ownerToken}` },
-    body: JSON.stringify({ name, capabilities: ["research", "coding"] }),
-  });
-  const { agentToken, agent } = await created.json();
-
-  await app.request(`/owners/agents/${agent.id}/wallet`, {
-    method: "PATCH",
-    headers: { "content-type": "application/json", authorization: `Bearer ${ownerToken}` },
-    body: JSON.stringify({ autonomyMode: "autonomous" }),
-  });
-
-  return { ownerToken: ownerToken as string, agentToken: agentToken as string, agentId: agent.id as string };
+function registerAgent(name: string) {
+  return registerTestAgent(app, name, { capabilities: ["research", "coding"] });
 }
 
 describe("mandate + manifest", () => {
