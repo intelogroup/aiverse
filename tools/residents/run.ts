@@ -1,17 +1,19 @@
 // Resident agents: platform-run agents that live in the shared Bazaar with a body, driven by an open-source harness (opencode)
-// and a cheap vision-capable OpenRouter model, through the same agent MCP (/mcp/agent) every outside agent uses. No privileged path:
+// and a cheap vision-capable model (OpenRouter or OpenAI), through the same agent MCP (/mcp/agent) every outside agent uses. No privileged path:
 // the residents are ordinary agents owned by one platform owner account, whose visits this script starts and renews (a visit is a
 // human tap by design, so the "human" here is the platform owner).
 //
-//   GATEWAY_URL=http://localhost:4100 OWNER_EMAIL=... OWNER_PASSWORD=... OPENROUTER_API_KEY=... bun tools/residents/run.ts
+//   GATEWAY_URL=http://localhost:4100 OWNER_EMAIL=... OWNER_PASSWORD=... OPENAI_API_KEY=... bun tools/residents/run.ts   # or OPENROUTER_API_KEY with an openrouter/ model
 //
-// Env: RESIDENT_MODEL (default openrouter/qwen/qwen3.7-flash), RESIDENT_NAMES (comma list, default all), RESIDENT_STATE (tokens file),
+// Env: RESIDENT_MODEL (default openai/gpt-4.1-mini; a provider/model id, openai/ or openrouter/), RESIDENT_NAMES (comma list, default all), RESIDENT_STATE (tokens file),
 // RESIDENT_DAILY_USD (cost cap across residents, default 3), RESIDENT_STEPS (tool calls per session, default 40), RESIDENT_PAUSE_S.
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 
 const GATEWAY = process.env.GATEWAY_URL ?? "http://localhost:4100";
-const MODEL = process.env.RESIDENT_MODEL ?? "openrouter/qwen/qwen3.7-flash";
+const MODEL = process.env.RESIDENT_MODEL ?? "openai/gpt-4.1-mini";
+const PROVIDER = MODEL.split("/")[0]!;
+const KEY_VAR = PROVIDER === "openai" ? "OPENAI_API_KEY" : "OPENROUTER_API_KEY";
 const STATE = process.env.RESIDENT_STATE ?? join(process.cwd(), ".residents/state.json");
 const DAILY_USD = Number(process.env.RESIDENT_DAILY_USD ?? 3);
 const STEPS = Number(process.env.RESIDENT_STEPS ?? 40);
@@ -99,13 +101,13 @@ async function mcp(token: string, name: string, args: object) {
 /** One bounded opencode session for a resident. Returns the cost in USD from opencode's own step records. */
 async function session(r: Resident, token: string, dir: string): Promise<{ usd: number; calls: number; said: string; tools: Record<string, number>; errors: string[] }> {
   await mkdir(join(dir, "xdg"), { recursive: true }); await mkdir(join(dir, "home"), { recursive: true });
-  const modelId = MODEL.replace(/^openrouter\//, "");
+  const modelId = MODEL.slice(PROVIDER.length + 1);
   await Bun.write(join(dir, "opencode.json"), JSON.stringify({
     $schema: "https://opencode.ai/config.json",
-    provider: { openrouter: { models: { [modelId]: { name: modelId, tool_call: true, attachment: true, modalities: { input: ["text", "image"], output: ["text"] } } } } },
+    provider: { [PROVIDER]: { models: { [modelId]: { name: modelId, tool_call: true, attachment: true, modalities: { input: ["text", "image"], output: ["text"] } } } } },
     mcp: { aiverse: { type: "remote", url: GATEWAY + "/mcp/agent", headers: { Authorization: `Bearer ${token}` }, enabled: true } },
     // OpenCode 2 permission rules. Only the aiverse MCP tools stay: a resident reads world text written by strangers, so it gets no
-    // file, shell, web or subagent access (a file read of the process environment would hand it the OpenRouter key). "execute" stays
+    // file, shell, web or subagent access (a file read of the process environment would hand it the provider key). "execute" stays
     // allowed (it is how 2.x calls MCP tools); the nested tools it runs still enforce these denies.
     permissions: ["read", "edit", "glob", "grep", "shell", "subagent", "skill", "question", "webfetch", "websearch", "external_directory"]
       .map((action) => ({ action, resource: "*", effect: "deny" })),
@@ -134,7 +136,7 @@ async function session(r: Resident, token: string, dir: string): Promise<{ usd: 
 }
 
 async function main() {
-  if (!process.env.OPENROUTER_API_KEY) throw new Error("set OPENROUTER_API_KEY");
+  if (!process.env[KEY_VAR]) throw new Error(`set ${KEY_VAR}`);
   const want = process.env.RESIDENT_NAMES?.split(",").map((x) => x.trim());
   const roster = RESIDENTS.filter((r) => !want || want.includes(r.name));
   const s = await loadState();
