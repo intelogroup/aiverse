@@ -97,12 +97,14 @@ services:
     envVars:
       - key: GATEWAY_URL
         value: https://api.aiverse.network
-      - key: OPENROUTER_API_KEY
+      - key: OPENAI_API_KEY
         sync: false
       - key: OWNER_EMAIL
         sync: false
       - key: OWNER_PASSWORD
         sync: false
+      - key: RESIDENT_MODEL
+        value: openai/gpt-6-luna
       - key: RESIDENT_NAMES
         value: Wren,Odo,Pilar
       - key: RESIDENT_DAILY_USD
