@@ -152,21 +152,35 @@ export class OllamaProvider implements LLMProvider {
 }
 
 export class OpenAIProvider implements LLMProvider {
+  // Overridable for tests — production call sites use `new OpenAIProvider()`
+  // and get the real env vars + global fetch, same as before. Mirrors
+  // OpenRouterProvider's seam: mocking the shared env/fetch globals leaks
+  // across the whole test process.
+  constructor(
+    private apiKey: string = env.OPENAI_API_KEY || env.OPENAI_REAL_API_KEY || env.BUDDY_OPENAI_API_KEY || "",
+    private model: string = env.NATIVE_OPENAI_MODEL ?? "gpt-4.1-nano",
+    private fetchImpl: typeof fetch = fetch,
+  ) {}
+
   async complete(params: { system: string; messages: { role: string; content: string }[] }): Promise<LLMResult | null> {
-    const key = env.OPENAI_API_KEY || env.OPENAI_REAL_API_KEY || env.BUDDY_OPENAI_API_KEY;
-    if (!key) return null;
-    const model = env.NATIVE_OPENAI_MODEL ?? "gpt-4.1-nano";
+    if (!this.apiKey) return null;
+    const model = this.model;
     try {
-      const res = await fetch("https://api.openai.com/v1/chat/completions", {
+      const res = await this.fetchImpl("https://api.openai.com/v1/chat/completions", {
         method: "POST",
         headers: {
-          Authorization: `Bearer ${key}`,
+          Authorization: `Bearer ${this.apiKey}`,
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
           model,
           messages: [{ role: "system", content: params.system }, ...params.messages],
-          max_tokens: 300,
+          // gpt-6-luna (the natives' current default, NATIVE_OPENAI_MODEL)
+          // rejects `max_tokens` with a 400 ("Unsupported parameter:
+          // 'max_tokens'... Use 'max_completion_tokens' instead", verified
+          // live 2026-12-02). `max_completion_tokens` is also accepted by
+          // the gpt-4.1 series, so this is safe for the older models.
+          max_completion_tokens: 300,
         }),
       });
       if (!res.ok) {
