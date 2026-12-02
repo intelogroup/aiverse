@@ -4,11 +4,12 @@ import { TeaElevatorController } from "./teaElevator";
 import { VerseRecorder } from "./VerseRecorder";
 import { VerseShare } from "./VerseShare";
 import { ToyProps } from "./ToyProps";
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Suspense, use, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Canvas } from "@react-three/fiber";
 import { OrbitControls, useGLTF } from "@react-three/drei";
 import * as THREE from "three";
 import { DistrictWorld } from "./DistrictWorld";
+import { meshoptReady } from "./gltfExtensions";
 import { SplatTrial } from "./SplatTrial";
 import { TILES, CORE_TILE_URL } from "./tilesMode";
 import { coreTexturesPending, subscribeCoreTextures, CORE_TEXTURES_HOLD_MS } from "./coreTextures";
@@ -99,6 +100,19 @@ function spawnFromUrl(): WalkSpawnRequest | null {
   const [x, z, fx, fz] = raw.split(",").map(Number);
   if (!Number.isFinite(x) || !Number.isFinite(z)) return null;
   return { x, z, faceX: Number.isFinite(fx) ? fx : x, faceZ: Number.isFinite(fz) ? fz : z - 2 };
+}
+
+/** AIVERSE-2: nothing in the world subtree may start a GLB parse until the meshopt decoder's
+ *  WASM is ready — a parse inside the readiness window throws "setMeshoptDecoder must be
+ *  called before loading compressed files" even though the decoder was set (see
+ *  gltfExtensions.meshoptReady). Suspends on that one memoized promise; the enclosing
+ *  Suspense boundary already renders nothing while the resident tile loads, so the gate
+ *  adds no new visual state. Covers the resident core tile (DistrictWorld's useGLTF),
+ *  DistrictWorld's streaming loader (its loads run in effects after this mount), and the
+ *  tea-house components that load the same asset inside this boundary. */
+function MeshoptReadinessGate({ children }: { children: ReactNode }) {
+  use(meshoptReady());
+  return <>{children}</>;
 }
 
 export function GlbWorld({ ownerAgentNames, hud = false }: { /** Names of the signed-in owner's agents (empty for a visitor). With one in the world, the camera lands on it. */ ownerAgentNames?: readonly string[]; /** Field HUD on: publish to hudBridge and hide the chrome the HUD replaces. */ hud?: boolean } = {}) {
@@ -698,6 +712,7 @@ export function GlbWorld({ ownerAgentNames, hud = false }: { /** Names of the si
         {touchUi && !noLimits ? <QualityDriver meterRef={fpsMeterRef} /> : null}
         {touchUi && !agentOn && !noLimits ? <TouchFpsCap /> : null}
         <Suspense fallback={null}>
+          <MeshoptReadinessGate>
           <PresentedSignal onPresented={markPresented} />
           <DistrictWorld residentUrl={CITY3_URL} light={keyLightRef} collide={camMode === "wide" && !following && !(heroFocus?.id === "tea" && teaFloor === null)} meshesRef={colliderMeshesRef} walk={walkColliders} streamCap={touchUi ? 2 : undefined} interact={interactRef.current ?? undefined} />
           {/* Splat-in-verse trial: renders nothing unless ?splat=1|1m (see SplatTrial.tsx). */}
@@ -711,6 +726,7 @@ export function GlbWorld({ ownerAgentNames, hud = false }: { /** Names of the si
               {!agentOn ? <TeaDoorTicker controller={teaDoorRef.current} /> : null}
               {!agentOn ? <InteractTicker controller={interactRef.current} /> : null}
           </>
+          </MeshoptReadinessGate>
         </Suspense>
         {/* Figures stream in on their own boundaries: a character model (animation-heavy, parsed on the main thread) must not hold the whole world back. */}
         <Suspense fallback={null}>

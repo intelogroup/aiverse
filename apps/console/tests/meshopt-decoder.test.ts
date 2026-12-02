@@ -13,6 +13,7 @@ import { join } from "node:path";
 import * as T from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
+import { configureGltfLoader, meshoptReady } from "../src/features/world/gltfExtensions";
 
 globalThis.ProgressEvent ??= class {} as typeof ProgressEvent;
 // three's meshopt glue expects a worker-ish global in node.
@@ -81,6 +82,46 @@ it.each(REQUIRED)("%s refuses to load without a meshopt decoder (the AIVERSE-2 e
 
 it.each(REQUIRED)("%s loads through the decoder-configured loader", async (file) => {
   const g = await parse(file, true);
+  let meshes = 0;
+  g.scene.traverse((o) => { if ((o as T.Mesh).isMesh) meshes++; });
+  expect(meshes).toBeGreaterThan(0);
+}, 120_000);
+
+// The readiness gate (the AIVERSE-2 fix): setting the decoder was never the missing piece —
+// PR #361 set it everywhere and the error kept firing, because a parse that reaches a
+// meshopt bufferView before the decoder's WASM is ready still throws. The gate is the
+// decoder's own `ready` promise, memoized, exposed from the same module that attaches it.
+it("the readiness gate is the decoder's own ready promise, memoized", async () => {
+  const src = readFileSync(join(consoleRoot, "src", "features", "world", "gltfExtensions.ts"), "utf8");
+  expect(src).toContain("MeshoptDecoder.ready");
+  expect(meshoptReady()).toBe(meshoptReady());
+  await meshoptReady();
+  expect(MeshoptDecoder.supported).toBe(true);
+});
+
+// The gate has to sit on the actual first-parse path: GlbWorld's world subtree (the
+// resident core tile's useGLTF, DistrictWorld's streaming loader behind it) mounts only
+// inside MeshoptReadinessGate, which suspends on the gate promise.
+it("GlbWorld mounts the world subtree inside the meshopt readiness gate", () => {
+  const src = readFileSync(join(consoleRoot, "src", "features", "world", "GlbWorld.tsx"), "utf8");
+  expect(src).toContain("use(meshoptReady())");
+  const open = src.indexOf("<MeshoptReadinessGate>");
+  const world = src.indexOf("<DistrictWorld");
+  const close = src.indexOf("</MeshoptReadinessGate>");
+  expect(open).toBeGreaterThan(-1);
+  expect(world).toBeGreaterThan(open);
+  expect(close).toBeGreaterThan(world);
+});
+
+// Behaviour, end to end through the shipped pieces: await the gate, configure a loader
+// the way the console does, and the meshopt-required world parses.
+it("world-city3.glb parses through the gated, console-configured loader", async () => {
+  await meshoptReady();
+  const b = readFileSync(new URL("../public/assets/world-city3.glb", import.meta.url));
+  const loader = new GLTFLoader();
+  configureGltfLoader(loader);
+  loader.register(() => ({ name: "testMaterials", loadMaterial: () => Promise.resolve(new T.MeshBasicMaterial()) }));
+  const g = await loader.parseAsync(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer, "");
   let meshes = 0;
   g.scene.traverse((o) => { if ((o as T.Mesh).isMesh) meshes++; });
   expect(meshes).toBeGreaterThan(0);
