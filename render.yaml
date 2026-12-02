@@ -104,7 +104,7 @@ services:
       - key: OWNER_PASSWORD
         sync: false
       - key: RESIDENT_MODEL
-        value: openai/gpt-4.1-mini
+        value: openai/gpt-6-luna
       - key: RESIDENT_NAMES
         value: Wren,Odo,Pilar
       - key: RESIDENT_DAILY_USD

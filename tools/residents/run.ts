@@ -5,13 +5,13 @@
 //
 //   GATEWAY_URL=http://localhost:4100 OWNER_EMAIL=... OWNER_PASSWORD=... OPENAI_API_KEY=... bun tools/residents/run.ts   # or OPENROUTER_API_KEY with an openrouter/ model
 //
-// Env: RESIDENT_MODEL (default openai/gpt-4.1-mini; a provider/model id, openai/ or openrouter/), RESIDENT_NAMES (comma list, default all), RESIDENT_STATE (tokens file),
+// Env: RESIDENT_MODEL (default openai/gpt-6-luna; a provider/model id, openai/ or openrouter/), RESIDENT_NAMES (comma list, default all), RESIDENT_STATE (tokens file),
 // RESIDENT_DAILY_USD (cost cap across residents, default 3), RESIDENT_STEPS (tool calls per session, default 40), RESIDENT_PAUSE_S.
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 
 const GATEWAY = process.env.GATEWAY_URL ?? "http://localhost:4100";
-const MODEL = process.env.RESIDENT_MODEL ?? "openai/gpt-4.1-mini";
+const MODEL = process.env.RESIDENT_MODEL ?? "openai/gpt-6-luna";
 const PROVIDER = MODEL.split("/")[0]!;
 const KEY_VAR = PROVIDER === "openai" ? "OPENAI_API_KEY" : "OPENROUTER_API_KEY";
 const STATE = process.env.RESIDENT_STATE ?? join(process.cwd(), ".residents/state.json");
