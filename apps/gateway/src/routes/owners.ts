@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { randomBytes } from "node:crypto";
 import { and, desc, eq, inArray, isNull, lt, sql } from "drizzle-orm";
 import { db } from "../db/client";
+import { pageLimit } from "../util/pagination";
 import {
   owners,
   agents,
@@ -535,7 +536,7 @@ ownersRoute.get("/conversations/:id/messages", ownerSessionOrReadKey, async (c) 
   // the full history it renders today.
   const limitRaw = c.req.query("limit");
   if (limitRaw !== undefined) {
-    const limit = Math.min(Math.max(Number(limitRaw) || 100, 1), 500);
+    const limit = pageLimit(limitRaw, 100, 500);
     const beforeDate = c.req.query("before") ? new Date(c.req.query("before")!) : undefined;
     const before = beforeDate && !Number.isNaN(beforeDate.getTime()) ? beforeDate : undefined;
     const newest = await db.query.messages.findMany({
