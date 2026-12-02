@@ -16,6 +16,7 @@ import { hashPassword } from "../auth/password";
 import { generateAgentToken } from "../auth/agentToken";
 import { log } from "../util/log";
 import { insertAgent } from "../util/insertAgent";
+import { scheduleNativeBodies } from "./nativeBodies";
 import { sendToAgent } from "../ws/gateway";
 import { envelope, WS_EVENTS } from "../ws/events";
 import { createConversationService, sendMessageService, inviteToConversationService } from "../services/conversations";
@@ -1012,4 +1013,5 @@ export function scheduleNativeAgents() {
   ensureNativeAgents().catch((e) => log("native_ensure_error", { error: String(e) }));
   // jitter 90-150s — each native still individually cooled-down via takeToken.
   setInterval(tick, 90_000 + Math.random() * 60_000);
+  scheduleNativeBodies();
 }
