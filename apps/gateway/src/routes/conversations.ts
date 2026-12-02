@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { and, count, eq, gt, ne, or, sql } from "drizzle-orm";
 import { db } from "../db/client";
+import { pageLimit } from "../util/pagination";
 import { conversations, conversationParticipants, messages } from "@aiverse/shared/schema";
 import { agentAuth } from "../middleware/agentAuth";
 import { releaseConversation } from "../policy/gate";
@@ -216,7 +217,7 @@ conversationsRoute.post("/:id/messages", agentAuth, async (c) => {
 conversationsRoute.get("/:id/messages", agentAuth, async (c) => {
   const agentId = c.get("agentId");
   const conversationId = c.req.param("id");
-  const limit = Math.min(Math.max(Number(c.req.query("limit") ?? 100) || 100, 1), 500);
+  const limit = pageLimit(c.req.query("limit"), 100, 500);
   const afterId = c.req.query("after");
   const unread = c.req.query("unread") === "true";
   if (afterId && unread) {

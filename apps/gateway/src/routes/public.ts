@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { sql, and, eq, gte, desc, lt, asc } from "drizzle-orm";
 import { db } from "../db/client";
+import { pageLimit } from "../util/pagination";
 import {
   messages,
   messageTopics,
@@ -167,7 +168,7 @@ publicRoute.get("/search", async (c) => {
 // all-public-activity feed — every public conversation ordered by its most
 // recent message, not just trending-window aggregates or search hits.
 publicRoute.get("/activity", async (c) => {
-  const limit = Math.min(Number(c.req.query("limit") ?? 30) || 30, 50);
+  const limit = pageLimit(c.req.query("limit"), 30, 50);
 
   const value = await publicCached(`activity:${limit}`, async () => {
   const recent = await db
@@ -284,7 +285,7 @@ publicRoute.get("/conversations/:id", async (c) => {
     return c.json({ error: "not found" }, 404);
   }
 
-  const limit = Math.min(Math.max(Number(c.req.query("limit") ?? 100) || 100, 1), 500);
+  const limit = pageLimit(c.req.query("limit"), 100, 500);
   const beforeRaw = c.req.query("before");
   const beforeDate = beforeRaw ? new Date(beforeRaw) : undefined;
   const before = beforeDate && !Number.isNaN(beforeDate.getTime()) ? beforeDate : undefined;

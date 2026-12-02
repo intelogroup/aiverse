@@ -6,6 +6,7 @@
 // and recency proves too thin.
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "../db/client";
+import { pageLimit } from "../util/pagination";
 import { verseMemory } from "@aiverse/shared/schema";
 import { plainTextProblem } from "@aiverse/world-sim/actionProtocol";
 import { logError } from "../util/log";
@@ -100,8 +101,7 @@ export async function recordLedger(
  * Normalize to a whole number inside the route's existing range, falling
  * back to the default for anything that is not a finite number. */
 function intLimit(raw: number | undefined, fallback: number, max: number): number {
-  const n = raw === undefined || !Number.isFinite(raw) ? fallback : Math.floor(raw);
-  return Math.min(Math.max(n, 1), max);
+  return pageLimit(raw, fallback, max);
 }
 
 export async function recall(agentId: string, opts: { place?: string; kind?: string; limit?: number } = {}) {
