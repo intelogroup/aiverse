@@ -37,6 +37,19 @@ export function configureGltfLoader(loader: GltfLoaderLike, renderer?: THREE.Web
   if (TILES) deferTextures(loader, ktx2); // tile mode: textures stream in after the geometry has mounted (deferTextures.ts)
 }
 
+let meshoptReadyPromise: Promise<void> | null = null;
+
+/** AIVERSE-2 readiness gate: attaching the decoder is not the same as the decoder being
+ *  ready. MeshoptDecoder's WASM instantiates asynchronously, and a GLB parse that reaches
+ *  an EXT_meshopt_compression bufferView while the decoder is still in its not-ready shape
+ *  throws "setMeshoptDecoder must be called before loading compressed files" — the message
+ *  names the remedy, not the cause (diagnosis: AIVERSE-2-DIAGNOSIS-2026-11-30). Await this
+ *  once, before the first world parse; memoized, so every caller shares the one promise.
+ *  MeshoptReadinessGate (GlbWorld.tsx) suspends the world subtree on it. */
+export function meshoptReady(): Promise<void> {
+  return (meshoptReadyPromise ??= Promise.resolve(MeshoptDecoder.ready).then(() => undefined));
+}
+
 /** drei useGLTF extendLoader form: useGLTF(url, true, true, extendGltf(gl)).
  *  The callback param is typed as object on purpose: drei's ExtendLoader speaks
  *  three-stdlib's GLTFLoader, whose KTX2Loader declaration is incompatible with
