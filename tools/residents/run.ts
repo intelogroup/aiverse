@@ -359,10 +359,18 @@ async function main() {
   const s = await loadState();
   const today = () => new Date().toISOString().slice(0, 10);
   console.log(JSON.stringify({ event: "residents_start", model: MODEL, residents: roster.map((r) => r.name), capUsd: DAILY_USD }));
+  // Sleeps longer than /health's 30-min stale window, so the last session's outcome is re-sent every 10 min while a resident waits.
+  const rest = async (r: Resident, ms: number, last: ReturnType<typeof sessionHealth> | null) => {
+    for (let left = ms; left > 0; left -= 10 * 60_000) {
+      await Bun.sleep(Math.min(left, 10 * 60_000));
+      if (last) await reportHeartbeat(r, last);
+    }
+  };
   await Promise.all(roster.map(async (r) => {
+    let last: ReturnType<typeof sessionHealth> | null = null;
     for (;;) {
       const spent = Object.entries(s.spentUsd).filter(([k]) => k.startsWith(today())).reduce((a, [, v]) => a + v, 0);
-      if (spent >= DAILY_USD) { console.log(JSON.stringify({ event: "residents_cap_reached", spent })); await Bun.sleep(10 * 60_000); continue; }
+      if (spent >= DAILY_USD) { console.log(JSON.stringify({ event: "residents_cap_reached", spent })); await rest(r, 10 * 60_000, last); continue; }
       try {
         // A refusal (secret mismatch, gateway not deployed yet) is logged and retried after the pause: the worker and the gateway
         // deploy from the same commit, and the worker may start first.
@@ -371,12 +379,14 @@ async function main() {
         const key = `${today()}:${r.name}`; s.spentUsd[key] = (s.spentUsd[key] ?? 0) + res.usd; await saveState(s);
         if (res.calls < 10) console.log(JSON.stringify({ event: "resident_tools_missing", name: r.name, calls: res.calls }));   // the model came back without using its tools; the next session retries
         console.log(JSON.stringify({ event: "resident_session", name: r.name, calls: res.calls, usd: +res.usd.toFixed(5), tools: res.tools, errors: res.errors, said: res.said }));
-        await reportHeartbeat(r, sessionHealth(res));
+        last = sessionHealth(res);
+        await reportHeartbeat(r, last);
       } catch (err) {
         console.log(JSON.stringify({ event: "resident_error", name: r.name, error: String(err).slice(0, 200) }));
-        await reportHeartbeat(r, sessionHealth(null, String(err)));
+        last = sessionHealth(null, String(err));
+        await reportHeartbeat(r, last);
       }
-      await Bun.sleep(PAUSE_S * 1000);
+      await rest(r, PAUSE_S * 1000, last);
     }
   }));
 }
