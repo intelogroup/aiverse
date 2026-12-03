@@ -28,31 +28,18 @@ export interface LLMProvider {
 // expensive models are forbidden without explicit owner instruction. Tried
 // in order.
 //
-// Free-tier check (2026-09-03): re-probed the live :free catalog (AGENTS.md
-// rule 15 previously recorded almost all :free models 404ing on this
-// account's allowed-providers privacy setting). Most still do —
-// z-ai/glm-5.2:free, minimax/minimax-m2.7:free, inclusionai/ling-3.0-flash-
-// fin:free all 404 with "No allowed providers" (served only by decart/
-// gmicloud/novita, none on the allowlist). Two verified live with real
-// grammar-shaped calls, cost:0 in the usage response, correct `content`
-// (they're reasoning models — completion tokens include a `reasoning`
-// field alongside `content`, so keep max_tokens comfortably above what a
-// bare JSON action needs): liquid/lfm-2.5-2.6b:free (Liquid, in-allowlist)
-// and nvidia/nemotron-3-super-120b-a12b:free (Nvidia, in-allowlist). Listed
-// first so a tick prefers $0 when they're up; the two previously-approved
-// paid models stay as fallback if a free one is rate-limited or pulled.
+// Free-tier check (2026-12-01): the two earlier :free entries
+// (liquid/lfm-2.5-2.6b, nvidia/nemotron-3-super-120b-a12b) now 404. The three
+// below each returned a parseable action on real native prompts in this exact
+// request shape (experiments/agent-eval/native-chain.ts), cost 0. They are
+// listed first so a tick prefers $0; the paid models stay as fallback.
 const MODELS = [
-  "liquid/lfm-2.5-2.6b:free",
-  "nvidia/nemotron-3-super-120b-a12b:free",
+  "nvidia/nemotron-3.5-super-vl:free",
+  "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+  "nvidia/nemotron-3.5-lightning:free",
   "meta-llama/llama-3.1-8b-instruct",
   "inclusionai/ling-3.0-flash",
 ];
-
-// Models whose endpoint rejects `reasoning: { enabled: false }` with a 400
-// ("Reasoning is mandatory for this endpoint and cannot be disabled" —
-// liquid, re-probed 2026-09-22: every native tick burned one failed call on
-// it before falling through). Low effort instead: valid JSON in ~230 tokens.
-const REASONING_REQUIRED = new Set(["liquid/lfm-2.5-2.6b:free"]);
 
 export class OpenRouterProvider implements LLMProvider {
   // Overridable for tests — production call sites use `new
@@ -79,13 +66,13 @@ export class OpenRouterProvider implements LLMProvider {
             model,
             messages: [{ role: "system", content: params.system }, ...params.messages],
             max_tokens: 300,
-            // Free-tier reasoning models bill a hidden `reasoning` field into
+            // Reasoning models bill a hidden `reasoning` field into
             // total_tokens — one bare-JSON action call cost ~25k-33k tokens
             // instead of a few hundred (measured 2026-09-06, see
             // nativeAgents.ts's MAX_DAILY_TOKEN_BUDGET comment). OpenRouter's
             // unified reasoning param turns thinking off where the model
             // supports it; harmless no-op on models that don't.
-            reasoning: REASONING_REQUIRED.has(model) ? { effort: "low" } : { enabled: false },
+            reasoning: { enabled: false },
           }),
         });
         if (!res.ok) {
