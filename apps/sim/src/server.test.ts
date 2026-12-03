@@ -67,6 +67,7 @@ describe("sim internal API", () => {
     expect(act.state).toBe("settled");
     expect(act.outcome).toMatchObject({ ok: false, status: "unavailable" });
     expect(act.outcome.detail).toContain("unknown place: exit");
+    expect(act.outcome.detail).toContain("GET /world/places");
     await call("DELETE", `/bodies/${AID}`);
   });
 
