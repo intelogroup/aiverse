@@ -123,8 +123,15 @@ for (let trial = 1; trial <= Number(trials); trial++) {
       // Arrival counts wherever the server reports it: the act record, or observe's observation.lastAct (a model may check either).
       const moved = [act, d?.observation?.lastAct].find((a: any) => (a?.action?.type === "go_to" || a?.action?.type === "run_to") && a.state === "settled" && a.outcome?.ok && a.outcome.status === "arrived");
       if (moved) passed.arrive = true;
-      if (kind === "say" && r.status < 300 && !rejected) passed.say = true;
-      if (kind === "play" && r.status < 300 && !rejected && act.action.clip === "Waving") passed.wave = true;
+      // A 202 is only "accepted": a play sent while a go_to still runs settles later as rejected/busy. The scorer reads the
+      // settled record itself (a free GET the model never sees) before counting say or wave.
+      const settledOk = async () => {
+        if (act.state === "settled") return act.outcome?.ok === true;
+        const s = await call("GET", `/world/act/${encodeURIComponent(act.id)}?waitMs=8000`, token);
+        return s.data?.act?.state === "settled" && s.data.act.outcome?.ok === true;
+      };
+      if (cmd.method === "POST" && kind === "say" && r.status < 300 && !rejected && !passed.say) passed.say = await settledOk();
+      if (cmd.method === "POST" && kind === "play" && r.status < 300 && !rejected && act.action.clip === "Waving" && !passed.wave) passed.wave = await settledOk();
       if (cmd.method === "DELETE" && path === "/world/body" && r.status < 300) passed.leave = true;
       if (r.status >= 400 || rejected) errors.push(`${cmd.method} ${path.replace(/\?.*/, "")} ${kind ?? ""} ${r.status} ${JSON.stringify(d).slice(0, 220)}`);
       history.push({ role: "assistant", content: JSON.stringify(cmd) }, { role: "user", content: `HTTP ${r.status}\n${r.text.slice(0, 1800)}` });
