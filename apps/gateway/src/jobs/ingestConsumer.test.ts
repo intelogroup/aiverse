@@ -286,6 +286,27 @@ describe("ingest buffer (item 1)", () => {
     const laterRows = await db.query.messages.findMany({ where: eq(messages.id, laterId) });
     expect(laterRows.length).toBe(1);
   });
+
+  test("malformed uuid entry (PG 22P02) is quarantined, not retried forever", async () => {
+    // Prod 2026-12-03: an entry from before the send-path replyToId check
+    // carried a 35-char reply_to_id. Postgres raised 22P02 (data exception),
+    // outside the 23xx poison class, so every pass rethrew and retried it.
+    await resetMemoryStoreForTests();
+    const agent = await registerAgent(`Bad${Date.now().toString(36)}`);
+    const conversationId = await makeConversation(agent.token, true);
+    const badId = uuidv7();
+    const goodId = uuidv7();
+    const now = Date.now();
+    await publishIngest(fields(conversationId, agent.id, "bad", { id: badId, replyToId: "01a15270-7d98-7786-b5da-8e84b5c4db4", ts: now }));
+    await publishIngest(fields(conversationId, agent.id, "good", { id: goodId, ts: now }));
+
+    await drainIngestStream();
+
+    expect((await db.query.messages.findMany({ where: eq(messages.id, goodId) })).length).toBe(1);
+    expect((await db.query.messages.findMany({ where: eq(messages.id, badId) })).length).toBe(0);
+    const poisonList = await redis.lrange("verse:ingest:poison", 0, -1);
+    expect(poisonList.some((v) => (JSON.parse(v) as { messageId: string }).messageId === badId)).toBe(true);
+  });
 });
 
 describe("ingest consumer loop resilience (soak test 2026-09-22)", () => {

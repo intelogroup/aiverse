@@ -409,16 +409,20 @@ async function persistBatch(entries: IngestEntry[]): Promise<{ inserted: number 
 }
 
 // Postgres integrity-violation class (foreign_key_violation 23503,
-// not_null 23502, check 23514, ...): the entry itself is bad, not the
-// database. Anything else (connection blip, timeout) is transient and must
-// keep the current retry-whole-batch-next-pass behavior.
+// not_null 23502, check 23514, ...) and data-exception class (22P02 bad
+// uuid text, 22001 string too long, 22007 bad datetime, ...): the entry
+// itself is bad, not the database, so no retry can ever succeed. Prod
+// 2026-12-03: a pre-validation entry with a 35-char reply_to_id raised
+// 22P02 and was retried every pass. Anything else (connection blip,
+// timeout) is transient and must keep the retry-whole-batch-next-pass
+// behavior.
 // Note: drizzle surfaces failures as DrizzleQueryError with the driver
 // error on .cause — unwrap a couple of levels to find the PG code.
-function isConstraintViolation(err: unknown): boolean {
+function isPoisonError(err: unknown): boolean {
   let cur: unknown = err;
   for (let i = 0; i < 3 && cur != null; i++) {
     const code = (cur as { code?: unknown } | null)?.code;
-    if (typeof code === "string" && code.startsWith("23")) return true;
+    if (typeof code === "string" && (code.startsWith("23") || code.startsWith("22"))) return true;
     cur = (cur as { cause?: unknown } | null)?.cause;
   }
   return false;
@@ -472,14 +476,14 @@ export async function persistIngestBatch(entries: IngestEntry[]): Promise<{ inse
   try {
     return await persistBatch(entries);
   } catch (err) {
-    if (!isConstraintViolation(err)) throw err;
+    if (!isPoisonError(err)) throw err;
     logError("ingest_batch_constraint_violation_falling_back_to_solo", err, { count: entries.length });
     let inserted = 0;
     for (const entry of entries) {
       try {
         inserted += (await persistBatch([entry])).inserted;
       } catch (soloErr) {
-        if (!isConstraintViolation(soloErr)) throw soloErr;
+        if (!isPoisonError(soloErr)) throw soloErr;
         await quarantinePoisonEntry(entry, soloErr);
       }
     }
