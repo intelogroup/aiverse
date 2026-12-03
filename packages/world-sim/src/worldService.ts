@@ -817,8 +817,11 @@ export class WorldService {
     rec.state = "settled";
     rec.settledAt = this.sim.t;
     let addressee: string | null = null;
-    if (a.to !== undefined) {
-      addressee = this.sim.visibleBodies(agentId).find((v) => this.handleFor(s, v.id) === a.to)?.id ?? null;
+    // "all"/"everyone" is a plain request to speak to whoever is near, which is what leaving to out does; handles are
+    // always b-xxxxxxxx, so these words can never name a body (two capable models sent to:"all" and lost the line).
+    const to = a.to !== undefined && /^(all|everyone|everybody|\*)$/i.test(a.to.trim()) ? undefined : a.to;
+    if (to !== undefined) {
+      addressee = this.sim.visibleBodies(agentId).find((v) => this.handleFor(s, v.id) === to)?.id ?? null;
       if (addressee === null) {
         rec.outcome = { ok: false, status: "unavailable", detail: "not_visible: no such body in sight to speak to. Handles come from observe.scene (kind body); to is optional, say without it to speak to whoever is near" };
         return;

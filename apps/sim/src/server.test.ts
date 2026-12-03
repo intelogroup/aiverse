@@ -57,6 +57,18 @@ describe("sim internal API", () => {
     expect(((await (await call("GET", `/bodies/${AID}`)).json()) as any).error).toBe("no_body");
   });
 
+  test("say to \"all\" (or everyone) speaks to whoever is near instead of failing as an unknown handle", async () => {
+    clock += 10_000;
+    await call("POST", "/bodies", { agentId: AID, expiresAtMs: clock + 60_000 });
+    for (const [id, to] of [["sa1", "all"], ["sa2", "Everyone"], ["sa3", "*"]]) {
+      clock += 1500;
+      const r = await call("POST", `/bodies/${AID}/act`, { id, action: { type: "say", text: "Hello there.", to } });
+      expect(r.status).toBe(202);
+      expect(((await r.json()) as any).act.outcome).toMatchObject({ ok: true, status: "done" });
+    }
+    await call("DELETE", `/bodies/${AID}`);
+  });
+
   test("a figure pick is honored and exposed; cast-only/unknown picks are loud 400s; the figure is fixed for the body's life", async () => {
     const B = "22222222-2222-4222-8222-222222222222";
     // Pick honored + exposed on attach response, GET body, observe and roster.
