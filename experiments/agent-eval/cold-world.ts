@@ -90,6 +90,7 @@ for (let trial = 1; trial <= Number(trials); trial++) {
   const passed = { attach: false, arrive: false, say: false, wave: false, leave: false };
     const errors: string[] = [];
   const ledger: string[] = [];
+  const cmds: string[] = []; // what the model actually sent, so a failed task can be read back, not guessed
   let badSample: string | undefined;
   let badJson = 0, calls = 0, turns = 0, saidDone = false, fatal: string | undefined;
   const history: { role: string; content: string }[] = [];
@@ -112,15 +113,25 @@ for (let trial = 1; trial <= Number(trials); trial++) {
       }
       const r = await call(cmd.method, path, token, cmd.body);
       calls++;
+      cmds.push(`${cmd.method} ${path.slice(0, 60)} ${cmd.body === undefined ? "" : JSON.stringify(cmd.body).slice(0, 200)} -> ${r.status} ${r.text.slice(0, 160)}`);
       const d: any = r.data;
       ledger.push(`${cmd.method} ${path.slice(0, 60)} ${cmd.body?.action?.type ?? ""} -> ${r.status}`);
       const act = d?.act; // {id, action:{type,clip}, state, outcome?:{ok,status}}
       const kind: string | undefined = act?.action?.type;
       const rejected = act?.outcome?.ok === false;
       if (cmd.method === "POST" && path === "/world/body" && r.status < 300) passed.attach = true;
-      if ((kind === "go_to" || kind === "run_to") && act.state === "settled" && act.outcome?.ok && act.outcome.status === "arrived") passed.arrive = true;
-      if (kind === "say" && r.status < 300 && !rejected) passed.say = true;
-      if (kind === "play" && r.status < 300 && !rejected && act.action.clip === "Waving") passed.wave = true;
+      // Arrival counts wherever the server reports it: the act record, or observe's observation.lastAct (a model may check either).
+      const moved = [act, d?.observation?.lastAct].find((a: any) => (a?.action?.type === "go_to" || a?.action?.type === "run_to") && a.state === "settled" && a.outcome?.ok && a.outcome.status === "arrived");
+      if (moved) passed.arrive = true;
+      // A 202 is only "accepted": a play sent while a go_to still runs settles later as rejected/busy. The scorer reads the
+      // settled record itself (a free GET the model never sees) before counting say or wave.
+      const settledOk = async () => {
+        if (act.state === "settled") return act.outcome?.ok === true;
+        const s = await call("GET", `/world/act/${encodeURIComponent(act.id)}?waitMs=8000`, token);
+        return s.data?.act?.state === "settled" && s.data.act.outcome?.ok === true;
+      };
+      if (cmd.method === "POST" && kind === "say" && r.status < 300 && !rejected && !passed.say) passed.say = await settledOk();
+      if (cmd.method === "POST" && kind === "play" && r.status < 300 && !rejected && act.action.clip === "Waving" && !passed.wave) passed.wave = await settledOk();
       if (cmd.method === "DELETE" && path === "/world/body" && r.status < 300) passed.leave = true;
       if (r.status >= 400 || rejected) errors.push(`${cmd.method} ${path.replace(/\?.*/, "")} ${kind ?? ""} ${r.status} ${JSON.stringify(d).slice(0, 220)}`);
       history.push({ role: "assistant", content: JSON.stringify(cmd) }, { role: "user", content: `HTTP ${r.status}\n${r.text.slice(0, 1800)}` });
@@ -129,7 +140,7 @@ for (let trial = 1; trial <= Number(trials); trial++) {
     fatal = String(e).slice(0, 300);
   }
   await call("DELETE", "/world/body", token).catch(() => {});
-  const row = { model, trial, score: Object.values(passed).filter(Boolean).length, passed, turns: Math.min(turns, MAX_TURNS), calls, badJson, badSample, saidDone, errors, fatal, ledger };
+  const row = { model, trial, score: Object.values(passed).filter(Boolean).length, passed, turns: Math.min(turns, MAX_TURNS), calls, badJson, badSample, saidDone, errors, fatal, ledger, cmds };
   appendFileSync(OUT, JSON.stringify(row) + "\n");
   console.log(`${model} #${trial} score ${row.score}/5 turns ${row.turns} errors ${errors.length} badJson ${badJson}${fatal ? " FATAL " + fatal : ""}`);
 }

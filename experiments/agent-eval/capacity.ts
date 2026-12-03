@@ -48,7 +48,8 @@ async function grow(to: number) {
 const pct = (xs: number[], p: number) => (xs.length ? Math.round(xs.sort((a, b) => a - b)[Math.min(xs.length - 1, Math.floor((p / 100) * xs.length))]!) : 0);
 const procs = () => {
   const pids = (port: number) => new TextDecoder().decode(Bun.spawnSync(["lsof", "-t", `-iTCP:${port}`, "-sTCP:LISTEN"]).stdout).trim().split("\n")[0];
-  return [4310, 3320].map((port) => new TextDecoder().decode(Bun.spawnSync(["ps", "-o", "%cpu=,rss=", "-p", String(pids(port))]).stdout).trim().split(/\s+/).map(Number));
+  // Sample the processes actually under test: the gateway port from GW, the sim port from SIM_PORT (was fixed at 4310/3320).
+  return [Number(new URL(GW).port || 80), Number(process.env.SIM_PORT ?? 3320)].map((port) => new TextDecoder().decode(Bun.spawnSync(["ps", "-o", "%cpu=,rss=", "-p", String(pids(port))]).stdout).trim().split(/\s+/).map(Number));
 };
 
 for (const level of LEVELS) {
