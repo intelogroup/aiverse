@@ -147,6 +147,8 @@ interface Session {
   /** Per-visit secret: other bodies' handles are HMAC(salt, id), so they mean nothing to anyone else or in a later visit. */
   salt: Buffer;
   heard: HeardMsg[];
+  /** True while the cosmetic talk clip that say starts holds the body (no act record of its own). */
+  talking?: object;
 }
 
 /** What a driver senses of its car; null on foot. */
@@ -328,6 +330,12 @@ export class WorldService {
       return rec;
     }
     const type = (action as { type?: string }).type;
+    // The talk clip say plays has no act record, so a busy refusal behind it pointed at an action the agent could not see
+    // or wait on: say then play (or go_to) was refused every time (cold-world eval, 2026-12-02). A real action ends it.
+    if (s.talking && s.body.busy && type !== "gaze" && type !== "stop") {
+      s.talking = undefined;
+      void s.body.act({ type: "stop" });
+    }
     if (this.movementEnergy && s.exhausted && (type === "go_to" || type === "run_to" || type === "enter" || type === "drive")) {
       this.settle(rec, { ok: false, status: "rejected", detail: "exhausted: rest in place or sit until energy recovers" });
       this.remember(s, id, rec);
@@ -841,7 +849,11 @@ export class WorldService {
     this.says.push({ seq, n: s.n, text, t });
     this.says = this.says.filter((e) => this.sim.t - e.t <= SAY_STREAM_TTL_S).slice(-20);
     // Talk with the whole body while nothing else is moving it (a seated speaker uses the seated clip).
-    if (!s.body.busy) void s.body.act({ type: "play", clip: s.body.snapshot().posture === "seated" ? "SittingTalking" : "Talking", seconds: TALK_S });
+    if (!s.body.busy) {
+      const talk = {};
+      s.talking = talk;
+      void s.body.act({ type: "play", clip: s.body.snapshot().posture === "seated" ? "SittingTalking" : "Talking", seconds: TALK_S }).then(() => { if (s.talking === talk) s.talking = undefined; });
+    }
     rec.outcome = { ok: true, status: "done", detail: heardBy === 0 ? "nobody within earshot heard you" : addressee && !addresseeHeard ? `${heardBy} heard you; the one you addressed is out of earshot (${SAY_RANGE_M} m)` : `${heardBy} heard you` };
   }
 
