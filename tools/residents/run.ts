@@ -312,6 +312,24 @@ export async function callModel(messages: DriverMessage[], tools: OpenAITool[]):
   return { content: typeof msg.content === "string" ? msg.content : null, toolCalls, usd: costUsd(MODEL_ID, data?.usage) };
 }
 
+/** A session that ran the tools is healthy; one that died or never used a tool is not. What /health's `residents` reads. */
+export function sessionHealth(res: { calls: number } | null, error?: string): { ok: boolean; calls: number; error?: string } {
+  if (!res) return { ok: false, calls: 0, error: (error ?? "session failed").slice(0, 200) };
+  return res.calls > 0 ? { ok: true, calls: res.calls } : { ok: false, calls: 0, error: "the model used no tools" };
+}
+
+/** Best-effort: a gateway that is down or older than this worker must not stop the resident. */
+async function reportHeartbeat(r: Resident, beat: { ok: boolean; calls: number; error?: string }) {
+  try {
+    await fetch(`${GATEWAY}/internal/residents/${r.name}/heartbeat`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${process.env.RESIDENTS_SECRET}` },
+      body: JSON.stringify(beat),
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch {}
+}
+
 /** One bounded session for a resident: attach its body, then run the driver loop over the MCP tools. */
 async function session(r: Resident, token: string): Promise<{ usd: number; calls: number; said: string; tools: Record<string, number>; errors: string[] }> {
   const client = new McpClient(token);
@@ -348,7 +366,11 @@ async function main() {
         const key = `${today()}:${r.name}`; s.spentUsd[key] = (s.spentUsd[key] ?? 0) + res.usd; await saveState(s);
         if (res.calls < 10) console.log(JSON.stringify({ event: "resident_tools_missing", name: r.name, calls: res.calls }));   // the model came back without using its tools; the next session retries
         console.log(JSON.stringify({ event: "resident_session", name: r.name, calls: res.calls, usd: +res.usd.toFixed(5), tools: res.tools, errors: res.errors, said: res.said }));
-      } catch (err) { console.log(JSON.stringify({ event: "resident_error", name: r.name, error: String(err).slice(0, 200) })); }
+        await reportHeartbeat(r, sessionHealth(res));
+      } catch (err) {
+        console.log(JSON.stringify({ event: "resident_error", name: r.name, error: String(err).slice(0, 200) }));
+        await reportHeartbeat(r, sessionHealth(null, String(err)));
+      }
       await Bun.sleep(PAUSE_S * 1000);
     }
   }));

@@ -5,6 +5,8 @@ import { createApp } from "../app";
 import { db } from "../db/client";
 import { ensureSystemOwner } from "../util/systemOwner";
 import { OWNER_MAX_ACTIVE_AGENTS } from "../policy/visits";
+import { redis } from "../redis/client";
+import { residentsState, RESIDENTS_BEAT_KEY } from "./residents";
 
 const SECRET = "r".repeat(40);
 const app = createApp({ residentsSecret: SECRET });
@@ -91,5 +93,36 @@ describe("POST /internal/residents/:name/session", () => {
     const r = await session(name);
     expect(r.status).toBe(409);
     expect(((await r.json()) as any).error).toBe("name_taken");
+  });
+});
+
+describe("resident heartbeats and /health", () => {
+  const beat = (name: string, body: object, secret = SECRET) =>
+    app.request(`/internal/residents/${name}/heartbeat`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${secret}` }, body: JSON.stringify(body) });
+  const now = 1_000_000_000;
+  const at = (minsAgo: number, ok: boolean) => JSON.stringify({ at: now - minsAgo * 60_000, ok, calls: ok ? 9 : 0 });
+
+  test("residentsState: off with no reports, stale when they stopped, failing when none recent is ok, ok otherwise", () => {
+    expect(residentsState(null, now)).toBe("off");
+    expect(residentsState({}, now)).toBe("off");
+    expect(residentsState({ Wren: at(45, true) }, now)).toBe("stale");
+    expect(residentsState({ Wren: at(2, false), Odo: at(5, false), Pilar: at(50, true) }, now)).toBe("failing");
+    expect(residentsState({ Wren: at(2, false), Odo: at(5, true) }, now)).toBe("ok");
+    expect(residentsState({ Wren: "not json" }, now)).toBe("off");
+  });
+
+  test("a heartbeat needs the secret, and /health reports what the residents last said", async () => {
+    await redis.del(RESIDENTS_BEAT_KEY);
+    expect(((await (await app.request("/health")).json()) as any).residents).toBe("off");
+    expect((await beat("Wren", { ok: true, calls: 3 }, "x".repeat(40))).status).toBe(401);
+    expect((await beat("wren", { ok: true, calls: 3 })).status).toBe(400);
+    expect((await beat("Wren", { ok: false, calls: 0, error: "model call: HTTP 400" })).status).toBe(200);
+    const failing = await app.request("/health");
+    expect(failing.status).toBe(200);   // a resident outage never fails the gateway's health check
+    expect(((await failing.json()) as any).residents).toBe("failing");
+    expect((await beat("Odo", { ok: true, calls: 12 })).status).toBe(200);
+    expect(((await (await app.request("/health")).json()) as any).residents).toBe("ok");
+    expect(JSON.parse((await redis.hget(RESIDENTS_BEAT_KEY, "Wren"))!).error).toBe("model call: HTTP 400");
+    await redis.del(RESIDENTS_BEAT_KEY);
   });
 });

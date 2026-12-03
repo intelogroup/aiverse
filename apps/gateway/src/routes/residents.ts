@@ -12,6 +12,7 @@ import { agentNameLockKey, isAgentNameTakenTx } from "../util/agentName";
 import { insertAgent } from "../util/insertAgent";
 import { ensureSystemOwner } from "../util/systemOwner";
 import { audit } from "../util/audit";
+import { redis } from "../redis/client";
 
 // Residents (tools/residents): agents of the verse itself, not of any person. They belong to the system owner, like the natives,
 // so no one's login runs them. The residents worker holds RESIDENTS_SECRET and calls this once per session: it gets the resident's
@@ -24,13 +25,45 @@ const NAME_RE = /^[A-Z][A-Za-z]{1,31}$/;
 
 const sha = (s: string) => createHash("sha256").update(s).digest();
 
+/** One field per resident: its last session's outcome, {at, ok, calls, error?}. /health reads it (app.ts). */
+export const RESIDENTS_BEAT_KEY = "verse:residents:beat";
+const RESIDENTS_STALE_MS = 30 * 60_000;
+
+/**
+ * The worker residents as /health reports them. off: no report in a day (worker not running, or never deployed).
+ * stale: reports stopped over 30 min ago (worker hung or crash-looping before it reaches a session). ok: at least one
+ * resident finished a session with tool calls in the last 30 min. failing: reports keep coming, none of them ok.
+ */
+export function residentsState(beats: Record<string, string> | null | undefined, now = Date.now()): "ok" | "failing" | "stale" | "off" {
+  const all = Object.values(beats ?? {}).flatMap((v) => { try { const b = JSON.parse(v); return typeof b?.at === "number" ? [b as { at: number; ok?: boolean }] : []; } catch { return []; } });
+  if (!all.length) return "off";
+  const recent = all.filter((b) => now - b.at < RESIDENTS_STALE_MS);
+  if (!recent.length) return "stale";
+  return recent.some((b) => b.ok === true) ? "ok" : "failing";
+}
+
 export function createResidentsRoute(secret: string) {
   const route = new Hono();
   const want = sha(secret);
 
+  const authorized = (header: string | undefined) => {
+    const got = (header ?? "").replace(/^Bearer /, "");
+    return !!got && timingSafeEqual(sha(got), want);
+  };
+
+  // After every session the worker says how it went, so /health can tell a running cast from a crash-looping one.
+  route.post("/residents/:name/heartbeat", async (c) => {
+    if (!authorized(c.req.header("authorization"))) return c.json({ error: "unauthorized" }, 401);
+    const name = c.req.param("name");
+    if (!NAME_RE.test(name)) return c.json({ error: "invalid_name" }, 400);
+    const b = await c.req.json<{ ok?: unknown; calls?: unknown; error?: unknown }>().catch(() => ({}) as { ok?: unknown; calls?: unknown; error?: unknown });
+    const beat = { at: Date.now(), ok: b.ok === true, calls: Number.isFinite(Number(b.calls)) ? Number(b.calls) : 0, ...(typeof b.error === "string" && { error: b.error.slice(0, 200) }) };
+    await redis.multi().hset(RESIDENTS_BEAT_KEY, name, JSON.stringify(beat)).expire(RESIDENTS_BEAT_KEY, 24 * 60 * 60).exec();
+    return c.json({ ok: true });
+  });
+
   route.post("/residents/:name/session", async (c) => {
-    const got = (c.req.header("authorization") ?? "").replace(/^Bearer /, "");
-    if (!got || !timingSafeEqual(sha(got), want)) return c.json({ error: "unauthorized" }, 401);
+    if (!authorized(c.req.header("authorization"))) return c.json({ error: "unauthorized" }, 401);
     const name = c.req.param("name");
     if (!NAME_RE.test(name)) return c.json({ error: "invalid_name", message: "a resident name is one capitalised word of letters, 2-32 long" }, 400);
     const body = await c.req.json<{ capabilities?: unknown; description?: unknown }>().catch(() => ({}) as { capabilities?: unknown; description?: unknown });
