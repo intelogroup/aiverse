@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { promptFor, RESIDENTS, sessionRefusal, mcpToolsToOpenAI, costUsd, driveSession, toResponsesInput, toResponsesTools, fromResponses, sessionHealth, type ModelReply, type ToolOutcome } from "./run";
+import { isAgentBody } from "../../packages/world-sim/src/bodies";
 
 test("residents have unique names and bounded prompts that name the tool namespace", () => {
   expect(new Set(RESIDENTS.map((r) => r.name)).size).toBe(RESIDENTS.length);
@@ -147,4 +148,24 @@ test("a session is healthy only when it ran tools", () => {
   expect(sessionHealth({ calls: 12 })).toEqual({ ok: true, calls: 12 });
   expect(sessionHealth({ calls: 0 })).toEqual({ ok: false, calls: 0, error: "the model used no tools" });
   expect(sessionHealth(null, "Error: model call: HTTP 400")).toEqual({ ok: false, calls: 0, error: "Error: model call: HTTP 400" });
+});
+
+test("every resident wears a body an agent may pick (else body_attach fails and the resident walks bodiless)", () => {
+  for (const r of RESIDENTS) expect([r.name, isAgentBody(r.figure)]).toEqual([r.name, true]);
+});
+
+test("the driver wraps up once the session's spend reaches its budget, before the step cap", async () => {
+  const offeredCounts: number[] = [];
+  let n = 0;
+  const callModel = async (_messages: unknown, tools: unknown[]): Promise<ModelReply> => {
+    offeredCounts.push(tools.length);
+    n++;
+    if (!tools.length) return { content: "Done.", toolCalls: [], usd: 0.01 };
+    return { content: null, toolCalls: [{ id: `c${n}`, name: "world_observe", arguments: "{}" }], usd: 0.25 };
+  };
+  const res = await driveSession({ prompt: "p", tools: TOOLS, steps: 40, budgetUsd: 0.6, callModel: callModel as never, callTool: async () => ok("{}") });
+  // 0.25, 0.50, 0.75 (over budget) then one no-tools wrap-up.
+  expect(offeredCounts).toEqual([1, 1, 1, 0]);
+  expect(res.calls).toBe(3);
+  expect(res.usd).toBeCloseTo(0.76, 10);
 });

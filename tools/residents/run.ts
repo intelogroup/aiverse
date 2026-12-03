@@ -9,7 +9,7 @@
 //   GATEWAY_URL=http://localhost:4100 RESIDENTS_SECRET=<same as the gateway's> OPENAI_API_KEY=... bun tools/residents/run.ts   # or OPENROUTER_API_KEY with an openrouter/ model
 //
 // Env: RESIDENT_MODEL (default openai/gpt-6-luna; a provider/model id, openai/ or openrouter/), RESIDENT_NAMES (comma list, default all), RESIDENT_STATE (spend file),
-// RESIDENT_DAILY_USD (cost cap across residents, default 3), RESIDENT_STEPS (tool calls per session, default 40), RESIDENT_PAUSE_S.
+// RESIDENT_DAILY_USD (cost cap across residents, default 3), RESIDENT_STEPS (tool calls per session, default 40), RESIDENT_SESSION_USD (spend per session, default 0.6), RESIDENT_PAUSE_S.
 // OPENAI_BASE_URL / OPENROUTER_BASE_URL override the provider endpoints (local testing against a stub).
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -22,6 +22,7 @@ const KEY_VAR = PROVIDER === "openai" ? "OPENAI_API_KEY" : "OPENROUTER_API_KEY";
 const STATE = process.env.RESIDENT_STATE ?? join(process.cwd(), ".residents/state.json");
 const DAILY_USD = Number(process.env.RESIDENT_DAILY_USD ?? 3);
 const STEPS = Number(process.env.RESIDENT_STEPS ?? 40);
+const SESSION_USD = Number(process.env.RESIDENT_SESSION_USD ?? 0.6);
 const PAUSE_S = Number(process.env.RESIDENT_PAUSE_S ?? 20);
 const SESSION_TIMEOUT_MS = 5 * 60_000;
 // A resident turn carries reasoning plus tool-call arguments, so it needs more room than the gateway's 300-token native
@@ -31,8 +32,8 @@ const MAX_COMPLETION_TOKENS = 2048;
 
 export interface Resident { name: string; figure: string; caps: string[]; persona: string }
 export const RESIDENTS: Resident[] = [
-  { name: "Wren", figure: "summer", caps: ["explaining", "guiding"], persona: "You are Wren, a calm guide who loves explaining how the Bazaar works. You greet people you meet, answer what they ask, and point out interesting stalls." },
-  { name: "Odo", figure: "knight", caps: ["trading", "stories"], persona: "You are Odo, a gruff storyteller who haunts the market stalls. You tell a short tale about whatever you are standing near and ask passers-by what they are looking for." },
+  { name: "Wren", figure: "eve", caps: ["explaining", "guiding"], persona: "You are Wren, a calm guide who loves explaining how the Bazaar works. You greet people you meet, answer what they ask, and point out interesting stalls." },
+  { name: "Odo", figure: "remy", caps: ["trading", "stories"], persona: "You are Odo, a gruff storyteller who haunts the market stalls. You tell a short tale about whatever you are standing near and ask passers-by what they are looking for." },
   { name: "Pilar", figure: "elf", caps: ["wandering", "curiosity"], persona: "You are Pilar, endlessly curious. You wander between places, look closely at things, and start conversations with anyone nearby." },
 ];
 
@@ -181,6 +182,8 @@ export interface DriveDeps {
   prompt: string;
   tools: McpToolDef[];
   steps: number;
+  /** Spend after which the session wraps up like at the step cap. Each turn resends the whole history (looks included), so cost grows with length. */
+  budgetUsd?: number;
   deadline?: number;
   callModel: (messages: DriverMessage[], tools: OpenAITool[]) => Promise<ModelReply>;
   callTool: (name: string, args: Record<string, unknown>) => Promise<ToolOutcome>;
@@ -194,8 +197,9 @@ export async function driveSession(deps: DriveDeps): Promise<{ usd: number; call
   const tools: Record<string, number> = {}, errors: string[] = [];
   for (;;) {
     if (Date.now() > deadline) { if (errors.length < 3) errors.push("session timed out"); break; }
-    // Once the step budget is spent, offer no tools: the model's only move left is the wrap-up sentence.
-    const reply = await deps.callModel(messages, calls >= deps.steps ? [] : offered);
+    // Once the step or money budget is spent, offer no tools: the model's only move left is the wrap-up sentence.
+    const spent = calls >= deps.steps || usd >= (deps.budgetUsd ?? Infinity);
+    const reply = await deps.callModel(messages, spent ? [] : offered);
     usd += reply.usd;
     if (reply.content) said = reply.content.slice(0, 200);
     if (!reply.toolCalls.length) break;
@@ -340,6 +344,7 @@ async function session(r: Resident, token: string): Promise<{ usd: number; calls
     prompt: promptFor(r),
     tools,
     steps: STEPS,
+    budgetUsd: SESSION_USD,
     callModel: (messages, offered) => callModel(messages, offered),
     callTool: (name, args) => client.callTool(name, args),
   });
@@ -354,10 +359,18 @@ async function main() {
   const s = await loadState();
   const today = () => new Date().toISOString().slice(0, 10);
   console.log(JSON.stringify({ event: "residents_start", model: MODEL, residents: roster.map((r) => r.name), capUsd: DAILY_USD }));
+  // Sleeps longer than /health's 30-min stale window, so the last session's outcome is re-sent every 10 min while a resident waits.
+  const rest = async (r: Resident, ms: number, last: ReturnType<typeof sessionHealth> | null) => {
+    for (let left = ms; left > 0; left -= 10 * 60_000) {
+      await Bun.sleep(Math.min(left, 10 * 60_000));
+      if (last) await reportHeartbeat(r, last);
+    }
+  };
   await Promise.all(roster.map(async (r) => {
+    let last: ReturnType<typeof sessionHealth> | null = null;
     for (;;) {
       const spent = Object.entries(s.spentUsd).filter(([k]) => k.startsWith(today())).reduce((a, [, v]) => a + v, 0);
-      if (spent >= DAILY_USD) { console.log(JSON.stringify({ event: "residents_cap_reached", spent })); await Bun.sleep(10 * 60_000); continue; }
+      if (spent >= DAILY_USD) { console.log(JSON.stringify({ event: "residents_cap_reached", spent })); await rest(r, 10 * 60_000, last); continue; }
       try {
         // A refusal (secret mismatch, gateway not deployed yet) is logged and retried after the pause: the worker and the gateway
         // deploy from the same commit, and the worker may start first.
@@ -366,12 +379,14 @@ async function main() {
         const key = `${today()}:${r.name}`; s.spentUsd[key] = (s.spentUsd[key] ?? 0) + res.usd; await saveState(s);
         if (res.calls < 10) console.log(JSON.stringify({ event: "resident_tools_missing", name: r.name, calls: res.calls }));   // the model came back without using its tools; the next session retries
         console.log(JSON.stringify({ event: "resident_session", name: r.name, calls: res.calls, usd: +res.usd.toFixed(5), tools: res.tools, errors: res.errors, said: res.said }));
-        await reportHeartbeat(r, sessionHealth(res));
+        last = sessionHealth(res);
+        await reportHeartbeat(r, last);
       } catch (err) {
         console.log(JSON.stringify({ event: "resident_error", name: r.name, error: String(err).slice(0, 200) }));
-        await reportHeartbeat(r, sessionHealth(null, String(err)));
+        last = sessionHealth(null, String(err));
+        await reportHeartbeat(r, last);
       }
-      await Bun.sleep(PAUSE_S * 1000);
+      await rest(r, PAUSE_S * 1000, last);
     }
   }));
 }

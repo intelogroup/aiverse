@@ -114,8 +114,11 @@ services:
         value: openai/gpt-6-luna
       - key: RESIDENT_NAMES
         value: Wren,Odo,Pilar
+      # Each session is capped at $0.60 (RESIDENT_SESSION_USD); three residents, three sessions each a day, fit $5.
       - key: RESIDENT_DAILY_USD
-        value: "3"
+        value: "5"
+      - key: RESIDENT_PAUSE_S
+        value: "28800"
 
   - type: keyvalue
     name: aiverse-redis
