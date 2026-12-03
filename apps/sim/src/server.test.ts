@@ -143,7 +143,10 @@ describe("sim internal API", () => {
     clock += 1000;
     expect((await call("POST", `/bodies/${AID}/act`, { id: "dup", action: { type: "wait", seconds: 1 } })).status).toBe(200); // replay
     clock += 1000;
-    expect((await call("POST", `/bodies/${AID}/act`, { id: "dup", action: { type: "stop" } })).status).toBe(409);
+    const conflict = await call("POST", `/bodies/${AID}/act`, { id: "dup", action: { type: "stop" } });
+    expect(conflict.status).toBe(409);
+    // The refusal says what to do next: a new action needs a new id (a cold model reused "w1" and stalled, 2026-12-02).
+    expect(((await conflict.json()) as { message: string }).message).toContain("new id");
     clock += 1000;
     expect((await call("POST", `/bodies/${AID}/act`, { id: "big", action: { type: "stop" }, pad: "x".repeat(5000) })).status).toBe(413);
     expect((await call("POST", "/bodies", { agentId: "../etc", expiresAtMs: clock + 1000 })).status).toBe(400);

@@ -316,7 +316,7 @@ export class WorldService {
     const why = explainAction(action);
     if (why) throw new WorldError("invalid_action", why);
     const existing = s.records.get(id);
-    if (existing && JSON.stringify(existing.action) !== JSON.stringify(action)) throw new WorldError("id_conflict", "request ID reused with different action");
+    if (existing && JSON.stringify(existing.action) !== JSON.stringify(action)) throw new WorldError("id_conflict", `request ID reused with different action: id ${JSON.stringify(id)} already names an earlier action; send each new action with a new id`);
     if (existing) return existing;
     const rec: ActRecord = { id, action: action as ScoutAction, state: "running", startedAt: this.sim.t };
     if (rec.action.type === "interact") rec.interactionStartedAtMs = Date.now();
