@@ -57,20 +57,6 @@ describe("sim internal API", () => {
     expect(((await (await call("GET", `/bodies/${AID}`)).json()) as any).error).toBe("no_body");
   });
 
-  test("sit with a made-up sittable says to leave it out and where seat ids come from", async () => {
-    clock += 10_000;
-    await call("POST", "/bodies", { agentId: AID, expiresAtMs: clock + 60_000 });
-    clock += 1000;
-    expect((await call("POST", `/bodies/${AID}/act`, { id: "st1", action: { type: "sit", sittable: "nearest" } })).status).toBe(202);
-    await tickUntil(() => service.actRecord(AID, "st1")?.state === "settled", 2);
-    const act = service.actRecord(AID, "st1") as any;
-    expect(act.outcome).toMatchObject({ ok: false, status: "unavailable" });
-    expect(act.outcome.detail).toContain("unknown sittable: nearest");
-    expect(act.outcome.detail).toContain("leave sittable out");
-    expect(act.outcome.detail).toContain("observe.scene");
-    await call("DELETE", `/bodies/${AID}`);
-  });
-
   test("a figure pick is honored and exposed; cast-only/unknown picks are loud 400s; the figure is fixed for the body's life", async () => {
     const B = "22222222-2222-4222-8222-222222222222";
     // Pick honored + exposed on attach response, GET body, observe and roster.
@@ -203,6 +189,20 @@ describe("sim internal API", () => {
     expect((await call("POST", `/bodies/${LID}/look`, {})).status).toBe(200);
     expect((await call("POST", `/bodies/33333333-3333-4333-8333-333333333333/look`, {})).status).toBe(404);
     await call("DELETE", `/bodies/${LID}`);
+  });
+
+  test("sit with a made-up sittable says to leave it out and where seat ids come from", async () => {
+    clock += 10_000;
+    await call("POST", "/bodies", { agentId: AID, expiresAtMs: clock + 60_000 });
+    clock += 1000;
+    expect((await call("POST", `/bodies/${AID}/act`, { id: "st1", action: { type: "sit", sittable: "nearest" } })).status).toBe(202);
+    await tickUntil(() => service.actRecord(AID, "st1")?.state === "settled", 2);
+    const act = service.actRecord(AID, "st1") as any;
+    expect(act.outcome).toMatchObject({ ok: false, status: "unavailable" });
+    expect(act.outcome.detail).toContain("unknown sittable: nearest");
+    expect(act.outcome.detail).toContain("leave sittable out");
+    expect(act.outcome.detail).toContain("observe.scene");
+    await call("DELETE", `/bodies/${AID}`);
   });
 
   test("a blocked movement act carries proprioception: blockedBy + blockedAfterMs", async () => {
