@@ -90,6 +90,7 @@ for (let trial = 1; trial <= Number(trials); trial++) {
   const passed = { attach: false, arrive: false, say: false, wave: false, leave: false };
     const errors: string[] = [];
   const ledger: string[] = [];
+  const cmds: string[] = []; // what the model actually sent, so a failed task can be read back, not guessed
   let badSample: string | undefined;
   let badJson = 0, calls = 0, turns = 0, saidDone = false, fatal: string | undefined;
   const history: { role: string; content: string }[] = [];
@@ -112,6 +113,7 @@ for (let trial = 1; trial <= Number(trials); trial++) {
       }
       const r = await call(cmd.method, path, token, cmd.body);
       calls++;
+      cmds.push(`${cmd.method} ${path.slice(0, 60)} ${cmd.body === undefined ? "" : JSON.stringify(cmd.body).slice(0, 200)} -> ${r.status} ${r.text.slice(0, 160)}`);
       const d: any = r.data;
       ledger.push(`${cmd.method} ${path.slice(0, 60)} ${cmd.body?.action?.type ?? ""} -> ${r.status}`);
       const act = d?.act; // {id, action:{type,clip}, state, outcome?:{ok,status}}
@@ -129,7 +131,7 @@ for (let trial = 1; trial <= Number(trials); trial++) {
     fatal = String(e).slice(0, 300);
   }
   await call("DELETE", "/world/body", token).catch(() => {});
-  const row = { model, trial, score: Object.values(passed).filter(Boolean).length, passed, turns: Math.min(turns, MAX_TURNS), calls, badJson, badSample, saidDone, errors, fatal, ledger };
+  const row = { model, trial, score: Object.values(passed).filter(Boolean).length, passed, turns: Math.min(turns, MAX_TURNS), calls, badJson, badSample, saidDone, errors, fatal, ledger, cmds };
   appendFileSync(OUT, JSON.stringify(row) + "\n");
   console.log(`${model} #${trial} score ${row.score}/5 turns ${row.turns} errors ${errors.length} badJson ${badJson}${fatal ? " FATAL " + fatal : ""}`);
 }
