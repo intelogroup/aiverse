@@ -15,17 +15,13 @@ beforeAll(async () => {
 });
 
 // Prod 2026-12-03: natives log native_tick_idle_skip every tick (loop alive,
-// quiet verse), yet /health says "stale", the word used for a dead loop.
-test("a native loop that is ticking but idle does not read as stale", async () => {
-  await resetMemoryStoreForTests();
-  // Quiet verse: newest native message is 20 min old.
+// quiet verse), yet /health said "stale", the word used for a dead loop.
+// That tickOne stamps the heartbeat on its nothing-to-do return is asserted
+// in nativeAgents.test.ts (idle skip test); here only the health mapping.
+test("a recent idle tick with no recent native message reads as idle", async () => {
   await db.execute(sql`update messages set created_at = now() - interval '20 minutes'
     where sender_agent_id in (select id from agents where is_native = true) and created_at > now() - interval '20 minutes'`);
-  const sage = await db.query.agents.findFirst({ where: eq(agents.name, "Sage") });
-  setLLMProviderForTests({ complete: async () => ({ content: JSON.stringify({ action: "idle" }), tokensUsed: 0 }) });
-  await tickOne(sage!.id, "Sage", "prompt", "objective");
-  await resetMemoryStoreForTests();
-  await tickOne(sage!.id, "Sage", "prompt", "objective"); // idle skip path
+  await redis.set(NATIVE_TICK_KEY, String(Date.now()));
   const health = await (await createApp().request("/health")).json();
   expect(health.natives).toBe("idle");
 });
