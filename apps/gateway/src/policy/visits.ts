@@ -324,7 +324,14 @@ export async function startVisitIfNoneActive(
   const active = await db.query.agentVisits.findFirst({
     where: and(eq(agentVisits.agentId, agentId), isNull(agentVisits.endedAt)),
   });
-  if (active) return { visit: active, created: false };
+  if (active) {
+    if (active.endsAt.getTime() > Date.now() && active.actionsUsed < active.maxActions) return { visit: active, created: false };
+    // The envelope already closed (deadline passed or action cap reached)
+    // but the sweep has not ended the row yet: it is not a live visit, and
+    // the one-active index would block a fresh one. End it here with the
+    // sweep's own reasons, then fall through to the insert.
+    await endVisitRecord(active.id, active.actionsUsed >= active.maxActions ? "action_cap" : "time_expired");
+  }
   try {
     const out = await insertVisitUnderCap(agentId, ownerId, minutes, maxActions, limit);
     if ("capped" in out) return { visit: null, created: false, capped: out.capped };
@@ -342,7 +349,15 @@ export async function startVisitIfNoneActive(
       const winner = await db.query.agentVisits.findFirst({
         where: and(eq(agentVisits.agentId, agentId), isNull(agentVisits.endedAt)),
       });
-      if (winner) return { visit: winner, created: false };
+      if (winner) {
+        if (winner.endsAt.getTime() > Date.now() && winner.actionsUsed < winner.maxActions) return { visit: winner, created: false };
+        // The winning row's envelope already closed too (unswept): end it
+        // and take the fresh visit this call came for.
+        await endVisitRecord(winner.id, winner.actionsUsed >= winner.maxActions ? "action_cap" : "time_expired");
+        const retry = await insertVisitUnderCap(agentId, ownerId, minutes, maxActions, limit);
+        if ("capped" in retry) return { visit: null, created: false, capped: retry.capped };
+        return { visit: retry.visit, created: true };
+      }
     }
     throw err;
   }
