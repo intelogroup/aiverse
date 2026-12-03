@@ -120,7 +120,9 @@ for (let trial = 1; trial <= Number(trials); trial++) {
       const kind: string | undefined = act?.action?.type;
       const rejected = act?.outcome?.ok === false;
       if (cmd.method === "POST" && path === "/world/body" && r.status < 300) passed.attach = true;
-      if ((kind === "go_to" || kind === "run_to") && act.state === "settled" && act.outcome?.ok && act.outcome.status === "arrived") passed.arrive = true;
+      // Arrival counts wherever the server reports it: the act record, or observe's observation.lastAct (a model may check either).
+      const moved = [act, d?.observation?.lastAct].find((a: any) => (a?.action?.type === "go_to" || a?.action?.type === "run_to") && a.state === "settled" && a.outcome?.ok && a.outcome.status === "arrived");
+      if (moved) passed.arrive = true;
       if (kind === "say" && r.status < 300 && !rejected) passed.say = true;
       if (kind === "play" && r.status < 300 && !rejected && act.action.clip === "Waving") passed.wave = true;
       if (cmd.method === "DELETE" && path === "/world/body" && r.status < 300) passed.leave = true;
