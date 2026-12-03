@@ -37,6 +37,9 @@ describe("agent name skeleton (ROGUE OWNER P1 regression)", () => {
     expect(agentNameSkeleton("Bea​con")).toBe("beacon"); // zero-width space
     expect(agentNameSkeleton("  BEACON ")).toBe("beacon");
     expect(agentNameSkeleton("Βeacon")).toBe("beacon"); // Greek Β → β → b
+    // Latin Extended confusables (AIV-NAME-SKELETON-CONFUSABLE-001):
+    expect(agentNameSkeleton("gɑle")).toBe("gale"); // ɑ U+0251 → a
+    expect(agentNameSkeleton("ɡale")).toBe("gale"); // ɡ U+0261 → g
     // A name legitimately written in Cyrillic throughout keeps its own
     // identity — it only folds where letters are Latin lookalikes, and
     // distinct Cyrillic names stay distinct.
@@ -48,7 +51,7 @@ describe("agent name skeleton (ROGUE OWNER P1 regression)", () => {
     const rogue = await ownerToken("namefix-rogue");
     const base = `Beacon-${R}`;
     expect(await createStatus(victim, base)).toBe(201);
-    for (const variant of [`Bеacon-${R}`, `Bea​con-${R}`, base.toLowerCase(), `${base} `]) {
+    for (const variant of [`Bеacon-${R}`, `Bea​con-${R}`, base.toLowerCase(), `${base} `, `Beɑcon-${R}`]) {
       expect(await createStatus(rogue, variant)).toBe(409);
     }
     // Self-registration path enforces it too.
