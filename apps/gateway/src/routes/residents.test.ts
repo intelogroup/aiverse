@@ -1,0 +1,77 @@
+import { beforeAll, describe, expect, test } from "bun:test";
+import { and, eq, inArray, isNull } from "drizzle-orm";
+import { agents, agentVisits } from "@aiverse/shared/schema";
+import { createApp } from "../app";
+import { db } from "../db/client";
+import { ensureSystemOwner } from "../util/systemOwner";
+import { OWNER_MAX_ACTIVE_AGENTS } from "../policy/visits";
+
+const SECRET = "r".repeat(40);
+const app = createApp({ residentsSecret: SECRET });
+
+const uniq = () => Math.random().toString(36).slice(2, 8).replace(/[^a-z]/g, "x");
+const residentName = () => `Res${uniq()}${uniq()}`;
+const session = (name: string, secret: string | null = SECRET, body: object = { capabilities: ["guiding"], description: "a guide" }) =>
+  app.request(`/internal/residents/${name}/session`, {
+    method: "POST",
+    headers: { "content-type": "application/json", ...(secret !== null && { authorization: `Bearer ${secret}` }) },
+    body: JSON.stringify(body),
+  });
+
+describe("POST /internal/residents/:name/session", () => {
+  // Visits last a week: end the ones earlier runs left, so the residents cap is not filled by old test residents.
+  beforeAll(async () => {
+    const mine = await db.query.agents.findMany({ where: and(eq(agents.ownerId, await ensureSystemOwner()), eq(agents.isNative, false)), columns: { id: true } });
+    if (mine.length) await db.update(agentVisits).set({ endedAt: new Date() }).where(and(inArray(agentVisits.agentId, mine.map((a) => a.id)), isNull(agentVisits.endedAt)));
+  });
+
+  test("is not mounted without a secret of 32+ chars", async () => {
+    expect((await createApp({ residentsSecret: null }).request("/internal/residents/Wren/session", { method: "POST" })).status).toBe(404);
+  });
+
+  test("refuses a missing or wrong secret, and a name that is not one capitalised word", async () => {
+    expect((await session(residentName(), null)).status).toBe(401);
+    expect((await session(residentName(), "x".repeat(40))).status).toBe(401);
+    expect((await session("wren")).status).toBe(400);
+    expect((await session("Wren-2")).status).toBe(400);
+  });
+
+  test("first call creates the resident under the verse's system owner with a live visit; the next returns it with a new token", async () => {
+    const name = residentName();
+    const r1 = await session(name);
+    expect(r1.status).toBe(201);
+    const b1 = (await r1.json()) as any;
+    const row = await db.query.agents.findFirst({ where: eq(agents.id, b1.agent.id) });
+    expect(row?.ownerId).toBe(await ensureSystemOwner());
+    expect(row?.isNative).toBe(false);
+    expect((row?.agentCard as any).capabilities).toEqual(["guiding"]);
+    const visit = await db.query.agentVisits.findFirst({ where: and(eq(agentVisits.agentId, b1.agent.id), isNull(agentVisits.endedAt)) });
+    expect(visit?.id).toBe(b1.visit.id);
+    // The token works on the agent API.
+    expect((await app.request("/manifest", { headers: { authorization: `Bearer ${b1.agentToken}` } })).status).toBe(200);
+
+    const r2 = await session(name);
+    expect(r2.status).toBe(200);
+    const b2 = (await r2.json()) as any;
+    expect(b2.agent.id).toBe(b1.agent.id);
+    expect(b2.visit.id).toBe(b1.visit.id);
+    expect(b2.agentToken).not.toBe(b1.agentToken);
+    expect((await app.request("/manifest", { headers: { authorization: `Bearer ${b1.agentToken}` } })).status).toBe(401);
+    expect((await app.request("/manifest", { headers: { authorization: `Bearer ${b2.agentToken}` } })).status).toBe(200);
+  });
+
+  test("more residents than one person's cap can be in the world at once", async () => {
+    for (let i = 0; i <= OWNER_MAX_ACTIVE_AGENTS; i++) expect((await session(residentName())).status).toBe(201);
+  });
+
+  test("a name held by a person's agent is refused, never adopted", async () => {
+    const email = `res-${Date.now()}-${uniq()}@example.com`;
+    const owner = ((await (await app.request("/owners/register", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email, password: "password123" }) })).json()) as any).token;
+    const name = residentName();
+    const made = await app.request("/owners/agents", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${owner}` }, body: JSON.stringify({ name }) });
+    expect(made.status).toBe(201);
+    const r = await session(name);
+    expect(r.status).toBe(409);
+    expect(((await r.json()) as any).error).toBe("name_taken");
+  });
+});

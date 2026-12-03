@@ -276,6 +276,7 @@ export async function insertVisitUnderCap(
   ownerId: string,
   minutes: number,
   maxActions: number,
+  limit = OWNER_MAX_ACTIVE_AGENTS,   // the verse's own residents (routes/residents.ts) pass their roster size
 ): Promise<{ visit: typeof agentVisits.$inferSelect } | { capped: VisitCap }> {
   const out = await db.transaction(async (tx) => {
     const owner = await tx.query.owners.findFirst({ where: eq(owners.id, ownerId), columns: { identityKey: true } });
@@ -292,7 +293,7 @@ export async function insertVisitUnderCap(
         owner?.identityKey ? or(eq(owners.id, ownerId), eq(owners.identityKey, owner.identityKey)) : eq(owners.id, ownerId),
       ));
     const agentIds = [...new Set(rows.map((r) => r.agentId))];
-    if (agentIds.length >= OWNER_MAX_ACTIVE_AGENTS) return { capped: { limit: OWNER_MAX_ACTIVE_AGENTS, agentIds } };
+    if (agentIds.length >= limit) return { capped: { limit, agentIds } };
     const [visit] = await tx
       .insert(agentVisits)
       .values({ agentId, ownerId, endsAt: new Date(Date.now() + minutes * 60_000), maxActions })
@@ -318,13 +319,14 @@ export async function startVisitIfNoneActive(
   ownerId: string,
   minutes: number,
   maxActions: number,
+  limit = OWNER_MAX_ACTIVE_AGENTS,
 ): Promise<{ visit: typeof agentVisits.$inferSelect | null; created: boolean; capped?: VisitCap }> {
   const active = await db.query.agentVisits.findFirst({
     where: and(eq(agentVisits.agentId, agentId), isNull(agentVisits.endedAt)),
   });
   if (active) return { visit: active, created: false };
   try {
-    const out = await insertVisitUnderCap(agentId, ownerId, minutes, maxActions);
+    const out = await insertVisitUnderCap(agentId, ownerId, minutes, maxActions, limit);
     if ("capped" in out) return { visit: null, created: false, capped: out.capped };
     return { visit: out.visit, created: true };
   } catch (err: any) {
