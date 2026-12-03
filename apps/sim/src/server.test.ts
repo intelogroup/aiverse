@@ -212,6 +212,14 @@ describe("sim internal API", () => {
     await call("DELETE", `/bodies/${D}`);
   });
 
+  test("the clips list puts clips a standing body can play first; seated-only ones come last", async () => {
+    const clips = service.clips();
+    const firstSeatedOnly = clips.findIndex((c) => c.seatedOnly);
+    expect(firstSeatedOnly).toBeGreaterThan(0);
+    expect(clips.slice(firstSeatedOnly).every((c) => c.seatedOnly)).toBe(true);
+    expect(clips.map((c) => c.name).sort()).toEqual([...service.clips().map((c) => c.name)].sort());
+  });
+
   test("caps the number of bodies", async () => {
     clock += 10_000;
     const ids = ["aaaaaaa1", "aaaaaaa2", "aaaaaaa3", "aaaaaaa4"];

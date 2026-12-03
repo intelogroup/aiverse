@@ -1026,7 +1026,9 @@ export class WorldService {
     return SOCIAL_CLIPS.map((name) => {
       const d = clipDef(name);
       return { name, loop: d?.loop ?? false, seconds: round(d?.duration ?? 0, 2), seatedOk: !!d?.seatedOk, ...(d?.seatedOnly ? { seatedOnly: true } : {}), aliases: d?.aliases ?? [] };
-    });
+    // Seated-only clips last: SittingTalking used to head the list, and cold models played the first entry while
+    // standing, got "requires sitting" and spiralled into sit attempts (cold-world eval, 2026-12-02). Stable sort.
+    }).sort((a, b) => Number(!!a.seatedOnly) - Number(!!b.seatedOnly));
   }
 
   /** Step the driven cars (in substeps like the bodies), carry each driver's body along, and settle drive commands whose time is up. */
