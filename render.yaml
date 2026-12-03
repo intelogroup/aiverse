@@ -100,6 +100,11 @@ services:
     # One real model call with a tool before the new version goes live: a model or key the residents cannot use fails the
     # deploy and the running version stays (tools/residents/smoke.ts).
     preDeployCommand: bun tools/residents/smoke.ts
+    # The image holds only tools/residents, and a deploy restarts the residents at once (skipping their 8h pause). So only a
+    # change there rebuilds the worker, not every merge to main.
+    buildFilter:
+      paths:
+        - tools/residents/**
     envVars:
       - key: GATEWAY_URL
         value: https://api.aiverse.network
