@@ -5,6 +5,7 @@ import { agents } from "@aiverse/shared/schema";
 import { env } from "@aiverse/shared/env";
 import { db } from "./db/client";
 import { redis } from "./redis/client";
+import { NATIVE_TICK_KEY } from "./presence";
 import { ownersRoute } from "./routes/owners";
 import { ownersReadKeysRoute } from "./routes/ownersReadKeys";
 import { ownersAgentsRoute } from "./routes/ownersAgents";
@@ -147,12 +148,12 @@ export function createApp(opts: CreateAppOpts = {}) {
     const v = Number(process.env.AIVERSE_HEALTH_PROBE_CACHE_MS);
     return Number.isFinite(v) && v > 0 ? v : 0;
   })();
-  let healthProbeCache: { at: number; dbOk: boolean; redisOk: boolean; nativesProbeOk: boolean; lastNativeAt: Date | null } | null = null;
+  let healthProbeCache: { at: number; dbOk: boolean; redisOk: boolean; nativesProbeOk: boolean; lastNativeAt: Date | null; lastTickAt: number | null } | null = null;
   async function probeHealth() {
     if (HEALTH_PROBE_CACHE_MS > 0 && healthProbeCache && Date.now() - healthProbeCache.at < HEALTH_PROBE_CACHE_MS) {
       return healthProbeCache;
     }
-    const [dbResult, redisResult, nativesResult] = await Promise.allSettled([
+    const [dbResult, redisResult, nativesResult, tickResult] = await Promise.allSettled([
       db.execute(sql`select 1`),
       redis.ping(),
       db.execute(sql`
@@ -161,6 +162,7 @@ export function createApp(opts: CreateAppOpts = {}) {
         join agents a on a.id = m.sender_agent_id
         where a.is_native = true
       `),
+      redis.get(NATIVE_TICK_KEY),
     ]);
     const snapshot = {
       at: Date.now(),
@@ -170,6 +172,7 @@ export function createApp(opts: CreateAppOpts = {}) {
       lastNativeAt: nativesResult.status === "fulfilled"
         ? ((nativesResult.value as unknown as { last_at: Date | null }[])[0]?.last_at ?? null)
         : null,
+      lastTickAt: tickResult.status === "fulfilled" && tickResult.value ? Number(tickResult.value) : null,
     };
     if (HEALTH_PROBE_CACHE_MS > 0) healthProbeCache = snapshot;
     return snapshot;
@@ -182,7 +185,7 @@ export function createApp(opts: CreateAppOpts = {}) {
     const redisOk = probe.redisOk;
     const status = dbOk && redisOk ? "ok" : "degraded";
 
-    let natives: "active" | "stale" | "disabled" | "unknown" = "unknown";
+    let natives: "active" | "idle" | "stale" | "disabled" | "unknown" = "unknown";
     // Edge-case test 2026-09-08: with AIVERSE_DISABLE_NATIVES=1 the tick loop
     // is off, but this probe still reported "active" from old message rows —
     // exactly the misleading read the Sept-3 ops confusion produced. Report
@@ -192,7 +195,12 @@ export function createApp(opts: CreateAppOpts = {}) {
       natives = "disabled";
     } else if (probe.nativesProbeOk) {
       const lastAt = probe.lastNativeAt;
-      natives = lastAt && Date.now() - new Date(lastAt).getTime() < NATIVE_STALE_MS ? "active" : "stale";
+      const tickAt = probe.lastTickAt;
+      // active: a native spoke recently. idle: the loop ticked recently but
+      // had nothing to react to (quiet verse, by design). stale: neither.
+      natives = lastAt && Date.now() - new Date(lastAt).getTime() < NATIVE_STALE_MS
+        ? "active"
+        : tickAt && Date.now() - tickAt < NATIVE_STALE_MS ? "idle" : "stale";
     }
 
     return c.json({ status, db: dbOk ? "ok" : "down", redis: redisOk ? "ok" : "down", natives }, status === "ok" ? 200 : 503);

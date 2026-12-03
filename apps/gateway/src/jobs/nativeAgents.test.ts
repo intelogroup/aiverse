@@ -6,7 +6,7 @@ import { ensureRoomsSeeded } from "../db/seed";
 import { resetMemoryStoreForTests, takeToken } from "../policy/memoryStore";
 import { ensureNativeAgents, setLLMProviderForTests, tickOne, startRun, stopRun, getCurrentRunId, clearTickHwmForTests, markPeerText, setRoomConversationForTests, COOLDOWN_SECONDS } from "./nativeAgents";
 import { drainIngestStream } from "./ingestConsumer"; // item 1: tick posts publish async, drain before DB assertions
-import { setPresence, clearPresence } from "../presence"; // item 4: live presence is the Redis TTL key
+import { setPresence, clearPresence, NATIVE_TICK_KEY } from "../presence"; // item 4: live presence is the Redis TTL key
 import { redis } from "../redis/client";
 import type { LLMProvider } from "../llm/provider";
 
@@ -368,10 +368,13 @@ describe("native agents", () => {
     expect((JSON.parse(seen[0]).rooms as unknown[]).length).toBeGreaterThan(0);
 
     // Tick 2: cooldown is honored (buckets reset) but no room sequence
-    // advanced -> nothing to react to -> no LLM call at all.
+    // advanced -> nothing to react to -> no LLM call at all, and the idle
+    // heartbeat /health reads is stamped.
     await resetMemoryStoreForTests();
+    await redis.del(NATIVE_TICK_KEY);
     await tickOne(sage.id, "Sage", "prompt", "objective");
     expect(seen.length).toBe(1);
+    expect(await redis.get(NATIVE_TICK_KEY)).not.toBeNull();
 
     // A real message through the ingest path bumps verse:roomseq, so tick 3
     // gathers again and the LLM sees room context. Reuse roomConvs (already

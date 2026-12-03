@@ -14,7 +14,7 @@ describe("health", () => {
     expect(body.db).toBe("ok");
     expect(body.redis).toBe("ok");
     // native liveness never gates the HTTP status/overall status — see app.ts.
-    expect(["active", "stale", "unknown"]).toContain(body.natives);
+    expect(["active", "idle", "stale", "unknown"]).toContain(body.natives);
   });
 
   test("GET /health reuses cached probes within AIVERSE_HEALTH_PROBE_CACHE_MS, re-probes after", async () => {

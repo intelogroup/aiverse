@@ -24,7 +24,7 @@ import { respondToA2ATaskService } from "../services/a2aTasks";
 import { checkTrust, checkAutonomy, checkAndConsumeBudget, checkAgentSendRate, refundBudget } from "../policy/gate";
 import { takeToken } from "../policy/memoryStore";
 import { redis } from "../redis/client";
-import { presenceKey, getOnlineAgentIdSample, NATIVE_PRESENCE_TTL_SECONDS } from "../presence";
+import { presenceKey, getOnlineAgentIdSample, NATIVE_PRESENCE_TTL_SECONDS, NATIVE_TICK_KEY } from "../presence";
 import { roomSeqKey } from "./ingestConsumer";
 import { env } from "@aiverse/shared/env";
 import { OpenRouterProvider, OpenAIProvider, OllamaProvider, ZaiProvider, MockLLMProvider, GlobalBudgetProvider, type LLMProvider } from "../llm/provider";
@@ -772,7 +772,13 @@ export async function tickOne(nativeAgentId: string, nativeName: string, prompt:
   const pendingTasks = await gatherPendingA2ATasks(nativeAgentId);
   // Truly nothing to react to — skip the LLM call too. Rooms skipped as
   // quiet above don't count: a DM or task alone still wakes the native.
-  if (!rooms_.length && !directMessages.length && !pendingTasks.length) return;
+  // Only this path stamps the idle heartbeat: a tick that had work but whose
+  // LLM call failed must not read as idle (the 5-day silent outage /health
+  // exists to catch, app.ts).
+  if (!rooms_.length && !directMessages.length && !pendingTasks.length) {
+    await redis.set(NATIVE_TICK_KEY, String(Date.now()), "EX", 1800);
+    return;
+  }
 
   const recentMemory = await db.query.agentMemory.findMany({
     where: eq(agentMemory.agentId, nativeAgentId),
