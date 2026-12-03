@@ -240,6 +240,18 @@ describe("sim internal API", () => {
     expect(service.has(AID)).toBe(false);
   });
 
+  test("say to \"all\" (or everyone) speaks to whoever is near instead of failing as an unknown handle", async () => {
+    clock += 10_000;
+    await call("POST", "/bodies", { agentId: AID, expiresAtMs: clock + 60_000 });
+    for (const [id, to] of [["sa1", "all"], ["sa2", "Everyone"], ["sa3", "*"]]) {
+      clock += 1500;
+      const r = await call("POST", `/bodies/${AID}/act`, { id, action: { type: "say", text: "Hello there.", to } });
+      expect(r.status).toBe(202);
+      expect(((await r.json()) as any).act.outcome).toMatchObject({ ok: true, status: "done" });
+    }
+    await call("DELETE", `/bodies/${AID}`);
+  });
+
   test("look returns the images and scene, and is limited to one per second per body", async () => {
     const LID = "22222222-2222-4222-8222-222222222222";
     expect((await call("POST", "/bodies", { agentId: LID, expiresAtMs: clock + 60_000 })).status).toBe(201);
