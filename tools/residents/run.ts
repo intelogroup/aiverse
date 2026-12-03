@@ -172,7 +172,9 @@ const DEFAULT_PRICE = { in: 1.00, out: 4.00 };
 export function costUsd(model: string, usage: any): number {
   if (typeof usage?.cost === "number") return usage.cost;
   const p = PRICES_PER_1M[model] ?? DEFAULT_PRICE;
-  return ((Number(usage?.prompt_tokens) || 0) * p.in + (Number(usage?.completion_tokens) || 0) * p.out) / 1_000_000;
+  // Chat completions report prompt/completion tokens; the Responses API reports input/output tokens.
+  const inTok = Number(usage?.prompt_tokens ?? usage?.input_tokens) || 0, outTok = Number(usage?.completion_tokens ?? usage?.output_tokens) || 0;
+  return (inTok * p.in + outTok * p.out) / 1_000_000;
 }
 
 export interface DriveDeps {
@@ -235,9 +237,10 @@ export async function driveSession(deps: DriveDeps): Promise<{ usd: number; call
 }
 
 // ---------------------------------------------------------------------------
-// The real model caller: one HTTPS call to the provider's chat endpoint per
-// turn. The request shape follows the gateway's own provider
-// (apps/gateway/src/llm/provider.ts).
+// The real model caller: one HTTPS call per turn. OpenAI goes through the
+// Responses API: gpt-6-luna refuses function tools on /v1/chat/completions
+// ("Function tools with reasoning_effort are not supported", prod 2026-12-03,
+// every resident turn failed). OpenRouter stays on chat completions.
 // ---------------------------------------------------------------------------
 
 function providerBase(): string {
@@ -246,20 +249,61 @@ function providerBase(): string {
     : (process.env.OPENROUTER_BASE_URL ?? "https://openrouter.ai/api/v1");
 }
 
-async function callChatModel(messages: DriverMessage[], tools: OpenAITool[]): Promise<ModelReply> {
+/** The driver's chat-shaped history as Responses API input items. Stateless (store: false): the whole history is sent each turn. */
+export function toResponsesInput(messages: DriverMessage[]): unknown[] {
+  const out: unknown[] = [];
+  for (const m of messages) {
+    if (m.role === "tool") { out.push({ type: "function_call_output", call_id: m.tool_call_id, output: String(m.content ?? "") }); continue; }
+    if (m.role === "assistant") {
+      if (typeof m.content === "string" && m.content) out.push({ role: "assistant", content: m.content });
+      for (const tc of (m.tool_calls ?? []) as any[]) out.push({ type: "function_call", call_id: tc.id, name: tc.function.name, arguments: tc.function.arguments });
+      continue;
+    }
+    const content = Array.isArray(m.content)
+      ? (m.content as any[]).map((p) => p.type === "image_url" ? { type: "input_image", image_url: p.image_url.url } : { type: "input_text", text: p.text })
+      : m.content;
+    out.push({ role: m.role, content });
+  }
+  return out;
+}
+
+/** Chat-style tool definitions as the Responses API takes them (flat, no `function` wrapper). */
+export function toResponsesTools(tools: OpenAITool[]): unknown[] {
+  return tools.map((t) => ({ type: "function", name: t.function.name, ...(t.function.description ? { description: t.function.description } : {}), parameters: t.function.parameters }));
+}
+
+/** A Responses API answer as the driver's reply. */
+export function fromResponses(data: any, model: string): ModelReply {
+  const items: any[] = Array.isArray(data?.output) ? data.output : [];
+  const toolCalls: ChatToolCall[] = items.filter((o) => o?.type === "function_call" && o.name)
+    .map((o) => ({ id: String(o.call_id ?? ""), name: String(o.name), arguments: String(o.arguments ?? "{}") }));
+  const text = items.filter((o) => o?.type === "message").flatMap((o) => o.content ?? []).filter((c: any) => c?.type === "output_text").map((c: any) => c.text).join("");
+  return { content: text || null, toolCalls, usd: costUsd(model, data?.usage) };
+}
+
+export async function callModel(messages: DriverMessage[], tools: OpenAITool[]): Promise<ModelReply> {
+  const auth = { authorization: `Bearer ${process.env[KEY_VAR]}`, "content-type": "application/json" };
+  if (PROVIDER === "openai") {
+    const res = await fetch(`${providerBase()}/responses`, {
+      method: "POST", headers: auth,
+      body: JSON.stringify({ model: MODEL_ID, input: toResponsesInput(messages), ...(tools.length ? { tools: toResponsesTools(tools), tool_choice: "auto" } : {}), max_output_tokens: MAX_COMPLETION_TOKENS, store: false }),
+    });
+    if (!res.ok) throw new Error(`model call: HTTP ${res.status} ${(await res.text()).slice(0, 300)}`);
+    return fromResponses(await res.json(), MODEL_ID);
+  }
   const res = await fetch(`${providerBase()}/chat/completions`, {
     method: "POST",
-    headers: { authorization: `Bearer ${process.env[KEY_VAR]}`, "content-type": "application/json" },
+    headers: auth,
     body: JSON.stringify({
       model: MODEL_ID,
       messages,
       ...(tools.length ? { tools, tool_choice: "auto" } : {}),
       max_completion_tokens: MAX_COMPLETION_TOKENS,
       // OpenRouter reports the call's real cost in usage when asked; the daily cap then runs on truth, not estimates.
-      ...(PROVIDER === "openrouter" ? { usage: { include: true } } : {}),
+      usage: { include: true },
     }),
   });
-  if (!res.ok) throw new Error(`model call: HTTP ${res.status} ${(await res.text()).slice(0, 160)}`);
+  if (!res.ok) throw new Error(`model call: HTTP ${res.status} ${(await res.text()).slice(0, 300)}`);
   const data: any = await res.json();
   const msg = data?.choices?.[0]?.message ?? {};
   const toolCalls: ChatToolCall[] = (Array.isArray(msg.tool_calls) ? msg.tool_calls : [])
@@ -278,7 +322,7 @@ async function session(r: Resident, token: string): Promise<{ usd: number; calls
     prompt: promptFor(r),
     tools,
     steps: STEPS,
-    callModel: (messages, offered) => callChatModel(messages, offered),
+    callModel: (messages, offered) => callModel(messages, offered),
     callTool: (name, args) => client.callTool(name, args),
   });
 }

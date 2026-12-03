@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { promptFor, RESIDENTS, sessionRefusal, mcpToolsToOpenAI, costUsd, driveSession, type ModelReply, type ToolOutcome } from "./run";
+import { promptFor, RESIDENTS, sessionRefusal, mcpToolsToOpenAI, costUsd, driveSession, toResponsesInput, toResponsesTools, fromResponses, type ModelReply, type ToolOutcome } from "./run";
 
 test("residents have unique names and bounded prompts that name the tool namespace", () => {
   expect(new Set(RESIDENTS.map((r) => r.name)).size).toBe(RESIDENTS.length);
@@ -110,3 +110,36 @@ test("a look's picture rides back to the model as an image message", async () =>
   expect(JSON.stringify(userMessages)).toContain("image_url");
   expect(JSON.stringify(userMessages)).toContain("data:image/png;base64,AAAA");
 });
+
+test("the driver history maps to Responses API input: tool calls, tool results and look pictures", () => {
+  const input = toResponsesInput([
+    { role: "user", content: "go" },
+    { role: "assistant", content: "", tool_calls: [{ id: "c1", type: "function", function: { name: "world_look", arguments: "{}" } }] },
+    { role: "tool", tool_call_id: "c1", content: "you see a stall" },
+    { role: "user", content: [{ type: "text", text: "What your look showed you:" }, { type: "image_url", image_url: { url: "data:image/png;base64,AA" } }] },
+  ]);
+  expect(input).toEqual([
+    { role: "user", content: "go" },
+    { type: "function_call", call_id: "c1", name: "world_look", arguments: "{}" },
+    { type: "function_call_output", call_id: "c1", output: "you see a stall" },
+    { role: "user", content: [{ type: "input_text", text: "What your look showed you:" }, { type: "input_image", image_url: "data:image/png;base64,AA" }] },
+  ]);
+  expect(toResponsesTools(mcpToolsToOpenAI([{ name: "world_observe", description: "see", inputSchema: { type: "object", properties: {} } }])))
+    .toEqual([{ type: "function", name: "world_observe", description: "see", parameters: { type: "object", properties: {} } }]);
+});
+
+test("a Responses API answer becomes the driver's reply, cost from input/output tokens", () => {
+  const r = fromResponses({
+    output: [
+      { type: "reasoning", summary: [] },
+      { type: "function_call", call_id: "c9", name: "world_act", arguments: '{"type":"wave"}' },
+      { type: "message", content: [{ type: "output_text", text: "Hello" }] },
+    ],
+    usage: { input_tokens: 1_000_000, output_tokens: 0 },
+  }, "unknown-model");
+  expect(r.toolCalls).toEqual([{ id: "c9", name: "world_act", arguments: '{"type":"wave"}' }]);
+  expect(r.content).toBe("Hello");
+  expect(r.usd).toBeCloseTo(1.0);
+  expect(fromResponses({ output: [] }, "m").content).toBeNull();
+});
+
