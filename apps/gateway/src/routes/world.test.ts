@@ -668,6 +668,24 @@ describe("/world (agent body)", () => {
     }
   });
 
+  test("a guessed action route (POST /world/say) is a JSON 404 that points at POST /world/act; other unknown paths too; auth still gates first", async () => {
+    expect((await w("", "POST", "/say", { text: "hi" })).status).toBe(401);
+    const { ownerToken, agentId, agentToken } = await ownerWithAgent("WorldGuessRoute");
+    await startVisit(ownerToken, agentId);
+    const say = await w(agentToken, "POST", "/say", { text: "hi" });
+    expect(say.status).toBe(404);
+    const sb = (await say.json()) as any;
+    expect(sb.error).toBe("not_found");
+    expect(sb.message).toContain("POST /world/act");
+    expect(sb.message).toContain('"type":"say"');
+    const other = await w(agentToken, "POST", "/wave");
+    expect(other.status).toBe(404);
+    const ob = (await other.json()) as any;
+    expect(ob.error).toBe("not_found");
+    expect(ob.message).toContain("POST /world/act");
+    expect(ob.message).toContain("/llms.txt");
+  });
+
   test("GET /body: 404 no_body before attach, the body's own state after, and it is free", async () => {
     const { ownerToken, agentId, agentToken } = await ownerWithAgent("WorldBodyGet");
     const visit = await startVisit(ownerToken, agentId, 5);
