@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { promptFor, RESIDENTS, sessionRefusal, mcpToolsToOpenAI, costUsd, driveSession, type ModelReply, type ToolOutcome } from "./run";
+import { promptFor, RESIDENTS, sessionRefusal, mcpToolsToOpenAI, costUsd, driveSession, chatRequestBody, type ModelReply, type ToolOutcome } from "./run";
 
 test("residents have unique names and bounded prompts that name the tool namespace", () => {
   expect(new Set(RESIDENTS.map((r) => r.name)).size).toBe(RESIDENTS.length);
@@ -109,4 +109,24 @@ test("a look's picture rides back to the model as an image message", async () =>
   });
   expect(JSON.stringify(userMessages)).toContain("image_url");
   expect(JSON.stringify(userMessages)).toContain("data:image/png;base64,AAAA");
+});
+
+test("the model request body pins reasoning off for tool calls on the openai path, and only there", () => {
+  const tools = mcpToolsToOpenAI(TOOLS);
+  const withTools = chatRequestBody([{ role: "user", content: "p" }], tools);
+  expect(withTools.tools).toEqual(tools);
+  expect(withTools.tool_choice).toBe("auto");
+  // gpt-6-luna refuses function tools with any reasoning effort in /v1/chat/completions — including the default OpenAI
+  // applies when the parameter is absent — so a tool-carrying call must pin it to "none" (verified live 2026-12-03).
+  expect(withTools.reasoning_effort).toBe("none");
+  expect(withTools.max_completion_tokens).toBe(2048);
+  expect(withTools.usage).toBeUndefined();
+  // The no-tools wrap-up call carries no reasoning parameter, exactly as before.
+  const noTools = chatRequestBody([{ role: "user", content: "p" }], []);
+  expect(noTools.tools).toBeUndefined();
+  expect(noTools.reasoning_effort).toBeUndefined();
+  // The openrouter path is unchanged: reported usage for the cap, no reasoning parameter.
+  const viaRouter = chatRequestBody([{ role: "user", content: "p" }], tools, "openrouter");
+  expect(viaRouter.usage).toEqual({ include: true });
+  expect(viaRouter.reasoning_effort).toBeUndefined();
 });
