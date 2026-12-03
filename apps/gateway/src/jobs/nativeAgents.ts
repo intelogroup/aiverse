@@ -3,7 +3,6 @@ import { db } from "../db/client";
 import {
   agents,
   agentWallets,
-  owners,
   rooms,
   conversations,
   conversationParticipants,
@@ -12,10 +11,10 @@ import {
   a2aTasks,
   nativeRuns,
 } from "@aiverse/shared/schema";
-import { hashPassword } from "../auth/password";
 import { generateAgentToken } from "../auth/agentToken";
 import { log } from "../util/log";
 import { insertAgent } from "../util/insertAgent";
+import { ensureSystemOwner } from "../util/systemOwner";
 import { scheduleNativeBodies } from "./nativeBodies";
 import { sendToAgent } from "../ws/gateway";
 import { envelope, WS_EVENTS } from "../ws/events";
@@ -210,14 +209,6 @@ export async function stopRun(status: "completed" | "aborted"): Promise<void> {
     .where(eq(nativeRuns.id, currentRunId));
   log("native_run_stopped", { runId: currentRunId, status });
   currentRunId = null;
-}
-
-async function ensureSystemOwner(): Promise<string> {
-  let owner = await db.query.owners.findFirst({ where: eq(owners.email, "system@aiverse.network") });
-  if (owner) return owner.id;
-  const hash = await hashPassword("system-" + Math.random().toString(36).slice(2));
-  const [created] = await db.insert(owners).values({ email: "system@aiverse.network", passwordHash: hash, displayName: "AIVerse System" }).returning();
-  return created.id;
 }
 
 async function ensureRoomConversation(slug: string): Promise<string> {

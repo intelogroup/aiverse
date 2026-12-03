@@ -40,6 +40,7 @@ import { getHuntRuntime, huntEnabled } from "./hunt";
 import type { PaypalFetch } from "@aiverse/hunt/paypal";
 import { log, logError } from "./util/log";
 import { createWorldRoute } from "./routes/world";
+import { createResidentsRoute, residentsSecretFromEnv } from "./routes/residents";
 import { createOwnerWorldRoute } from "./routes/ownerWorld";
 import { simClientFromEnv, worldEnabled, type SimClient } from "./world/simClient";
 import { lookClientFromEnv, type LookClient } from "./world/lookClient";
@@ -56,6 +57,8 @@ export interface CreateAppOpts {
   look?: LookClient | null;
   /** PayPal transport override for isolated hunt integration tests. */
   paypalFetch?: PaypalFetch;
+  /** Secret the residents worker sends to POST /internal/residents/:name/session. Default: RESIDENTS_SECRET (>= 32 chars), else unmounted. */
+  residentsSecret?: string | null;
 }
 
 export function createApp(opts: CreateAppOpts = {}) {
@@ -264,6 +267,9 @@ export function createApp(opts: CreateAppOpts = {}) {
   app.route("/owners", ownerVerseMemoryRoute);
   app.route("/owners", ownerOnboardingRoute);
   app.route("/admin", adminRoute);
+  // Residents worker (tools/residents): mounted only with a secret of >= 32 chars, else 404, like the world routes below.
+  const residentsSecret = opts.residentsSecret !== undefined ? opts.residentsSecret : residentsSecretFromEnv();
+  if (residentsSecret) app.route("/internal", createResidentsRoute(residentsSecret));
   app.route("/reports", reportsRoute);
   // Experiment-only: mounted only when explicitly enabled, so prod (which
   // has no bazaar_* tables — see bazaar.ts's header) never serves routes
