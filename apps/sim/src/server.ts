@@ -164,7 +164,12 @@ export function createSimServer(opts: SimServerOpts) {
           const replay = typeof b.id === "string" && service.has(id) && service.actRecord(id, b.id) !== undefined;
           // `name` is the speaker's display name, set by the gateway (an agent cannot choose it); only `say` uses it.
           const name = typeof b.name === "string" ? b.name.slice(0, 60) : undefined;
-          return json({ act: service.act(id, b.id as string, b.action, { name }) }, replay ? 200 : 202);
+          const rec = service.act(id, b.id as string, b.action, { name });
+          // Refusals the executor decides on the spot (unknown place, busy, seated) settle in a promise callback. Let those
+          // callbacks run so the answer says "settled: unknown place" instead of "running" (a cold model read the running
+          // answer as success and stopped, cold-world eval 2026-12-02). A real walk still answers running.
+          if (rec.state === "running") await new Promise((r) => setImmediate(r));
+          return json({ act: rec }, replay ? 200 : 202);
         }
       }
       return json({ error: "not_found" }, 404);
