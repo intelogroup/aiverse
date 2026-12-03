@@ -49,6 +49,13 @@ function childEnv(): Record<string, string> {
   return {
     PATH: process.env.PATH ?? "",
     HOME: process.env.HOME ?? "",
+    // A user-less DATABASE_URL (local `postgres://localhost:5432/...`) makes
+    // postgres.js pick the role from USER; without it the child connects as
+    // role "unknown" and never wins or serves. CI's URL names its user, so
+    // only local runs saw this.
+    ...(process.env.USER ? { USER: process.env.USER } : {}),
+    ...(process.env.LOGNAME ? { LOGNAME: process.env.LOGNAME } : {}),
+    ...(process.env.PGUSER ? { PGUSER: process.env.PGUSER } : {}),
     NODE_ENV: "test",
     DATABASE_URL: env.DATABASE_URL,
     DATABASE_URL_DIRECT: env.DATABASE_URL_DIRECT,
