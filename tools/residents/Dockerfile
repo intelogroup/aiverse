@@ -6,5 +6,4 @@ FROM oven/bun:1
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY tools/residents tools/residents
-ENV RESIDENT_STATE=/tmp/residents/state.json
 CMD ["bun", "tools/residents/run.ts"]

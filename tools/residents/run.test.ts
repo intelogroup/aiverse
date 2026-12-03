@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { promptFor, RESIDENTS, sessionRefusal, mcpToolsToOpenAI, costUsd, driveSession, toResponsesInput, toResponsesTools, fromResponses, sessionHealth, type ModelReply, type ToolOutcome } from "./run";
+import { promptFor, RESIDENTS, sessionRefusal, mcpToolsToOpenAI, costUsd, driveSession, toResponsesInput, toResponsesTools, fromResponses, sessionHealth, type ModelReply, type ToolOutcome, capDecision } from "./run";
 import { isAgentBody } from "../../packages/world-sim/src/bodies";
 
 test("residents have unique names and bounded prompts that name the tool namespace", () => {
@@ -168,4 +168,13 @@ test("the driver wraps up once the session's spend reaches its budget, before th
   expect(offeredCounts).toEqual([1, 1, 1, 0]);
   expect(res.calls).toBe(3);
   expect(res.usd).toBeCloseTo(0.76, 10);
+});
+
+test("capDecision: an unknown spend waits, never counts as $0; at or over the cap stops; under it runs", () => {
+  expect(capDecision(null, 5)).toBe("unknown");
+  expect(capDecision(NaN, 5)).toBe("unknown");
+  expect(capDecision(0, 5)).toBe("run");
+  expect(capDecision(4.99, 5)).toBe("run");
+  expect(capDecision(5, 5)).toBe("cap");
+  expect(capDecision(5.3, 5)).toBe("cap");
 });
