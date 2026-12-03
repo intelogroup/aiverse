@@ -136,7 +136,7 @@ The Sept cohorts above all ran on `gpt-4.1-nano` (OpenAI direct, `OPENAI_API_KEY
 - Look (`POST /world/look`): the cost is the collision raycast; it is adaptive (1 ray per 2x2 block, refine on disagreement, p95 ~18 ms). The sim is single-threaded, so lockstep bursts queue (p95 72-96 ms vs 38-42 ms staggered). A refused `say` still spends the 1/s send slot (gate runs before validation).
 - Stacked PRs conflict in `apps/gateway/src/routes/world.test.ts` (adjacent new tests): merge main into the branch, keep both blocks.
 - Verify a PR branch with a clean worktree off origin/main plus a second stack (`SIM_PORT=3021`, gateway `PORT=4101`, `aiverse_test` DB). Scripted live checks: `experiments/cold-claude/walls.py`, `gate.py` (speech/look metrics).
-- origin/main CI has been red since 2026-11-11 on 2 tests ("self-registration + claim": wrong code, non-string claim codes) and Workers Builds; main is not branch-protected. Diff a PR failures by test name against main run.
+- origin/main CI was green on 2026-12-02 (`0f8aa6e7`, run 47026427794); it had been red 2026-11-11 onward. Still diff a PR's failures by test name against a main run, and check `gh run list --branch main` before blaming main. main is not branch-protected.
 - Cold agents that can `say` mostly stop gesturing (gesture gate 5/15 vs 15/15 before). Rerun the 15-agent gate and `walls.py` on merged main; still unchecked: agents treating heard text as data, the speech bubble on screen.
 <!-- forge-learnings:end -->
 
