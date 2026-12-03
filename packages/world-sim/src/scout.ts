@@ -570,7 +570,7 @@ export class ScoutExecutor {
           return Promise.resolve({
             ok: false,
             status: "unavailable",
-            detail: action.type === "enter" ? `no room to enter: ${action.place}${action.place && /^(hall|stall)-/.test(action.place) ? ` (${action.place} has no interior: use go_to to stand at it)` : " (rooms are the shop lots and tea; GET /world/map)"}` : action.place ? `unknown place: ${action.place}` : "go_to needs a place or a point",
+            detail: action.type === "enter" ? `no room to enter: ${action.place}${action.place && /^(hall|stall)-/.test(action.place) ? ` (${action.place} has no interior: use go_to to stand at it)` : " (rooms are the shop lots and tea; GET /world/map)"}` : action.place ? `unknown place: ${action.place} (place ids come from GET /world/places)` : "go_to needs a place or a point",
           });
         }
         // A travel act carrying a ring slot (landAt) still heads for the stand itself; the slot is

@@ -217,6 +217,20 @@ describe("sim internal API", () => {
     await call("DELETE", `/bodies/${AID}`);
   });
 
+  test("an action refused on the spot (unknown place) comes back settled in the POST answer, not as running", async () => {
+    clock += 10_000;
+    await call("POST", "/bodies", { agentId: AID, expiresAtMs: clock + 60_000 });
+    clock += 1000;
+    const r = await call("POST", `/bodies/${AID}/act`, { id: "ex1", action: { type: "go_to", place: "exit" } });
+    expect(r.status).toBe(202);
+    const act = ((await r.json()) as any).act;
+    expect(act.state).toBe("settled");
+    expect(act.outcome).toMatchObject({ ok: false, status: "unavailable" });
+    expect(act.outcome.detail).toContain("unknown place: exit");
+    expect(act.outcome.detail).toContain("GET /world/places");
+    await call("DELETE", `/bodies/${AID}`);
+  });
+
   test("a body past its visit deadline is removed even if the gateway never says so", async () => {
     clock += 10_000;
     await call("POST", "/bodies", { agentId: AID, expiresAtMs: clock + 5_000 });
