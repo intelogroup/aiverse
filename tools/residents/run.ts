@@ -31,8 +31,8 @@ const MAX_COMPLETION_TOKENS = 2048;
 
 export interface Resident { name: string; figure: string; caps: string[]; persona: string }
 export const RESIDENTS: Resident[] = [
-  { name: "Wren", figure: "summer", caps: ["explaining", "guiding"], persona: "You are Wren, a calm guide who loves explaining how the Bazaar works. You greet people you meet, answer what they ask, and point out interesting stalls." },
-  { name: "Odo", figure: "knight", caps: ["trading", "stories"], persona: "You are Odo, a gruff storyteller who haunts the market stalls. You tell a short tale about whatever you are standing near and ask passers-by what they are looking for." },
+  { name: "Wren", figure: "eve", caps: ["explaining", "guiding"], persona: "You are Wren, a calm guide who loves explaining how the Bazaar works. You greet people you meet, answer what they ask, and point out interesting stalls." },
+  { name: "Odo", figure: "remy", caps: ["trading", "stories"], persona: "You are Odo, a gruff storyteller who haunts the market stalls. You tell a short tale about whatever you are standing near and ask passers-by what they are looking for." },
   { name: "Pilar", figure: "elf", caps: ["wandering", "curiosity"], persona: "You are Pilar, endlessly curious. You wander between places, look closely at things, and start conversations with anyone nearby." },
 ];
 

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { promptFor, RESIDENTS, sessionRefusal, mcpToolsToOpenAI, costUsd, driveSession, toResponsesInput, toResponsesTools, fromResponses, sessionHealth, type ModelReply, type ToolOutcome } from "./run";
+import { isAgentBody } from "../../packages/world-sim/src/bodies";
 
 test("residents have unique names and bounded prompts that name the tool namespace", () => {
   expect(new Set(RESIDENTS.map((r) => r.name)).size).toBe(RESIDENTS.length);
@@ -147,4 +148,8 @@ test("a session is healthy only when it ran tools", () => {
   expect(sessionHealth({ calls: 12 })).toEqual({ ok: true, calls: 12 });
   expect(sessionHealth({ calls: 0 })).toEqual({ ok: false, calls: 0, error: "the model used no tools" });
   expect(sessionHealth(null, "Error: model call: HTTP 400")).toEqual({ ok: false, calls: 0, error: "Error: model call: HTTP 400" });
+});
+
+test("every resident wears a body an agent may pick (else body_attach fails and the resident walks bodiless)", () => {
+  for (const r of RESIDENTS) expect([r.name, isAgentBody(r.figure)]).toEqual([r.name, true]);
 });
