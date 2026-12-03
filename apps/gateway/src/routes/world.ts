@@ -434,7 +434,8 @@ export function createWorldRoute(sim: SimClient, look?: LookClient | null, seeOp
   // loop (about two thirds of cold agents' calls were polls). Still a free GET; it re-reads the sim every POLL_MS within its read bucket.
   route.get("/act/:id", async (c) => {
     const id = c.req.param("id");
-    if (!ID_RE.test(id)) return c.json({ error: "invalid_action" }, 400);
+    const idProblem = requestIdProblem(id);
+    if (idProblem) return c.json({ error: "invalid_action", message: `${idProblem}; use the id you sent with POST /world/act` }, 400);
     const waitMs = Math.min(MAX_WAIT_MS, Math.max(0, Number(c.req.query("waitMs")) || 0));
     const deadline = Date.now() + waitMs;
     for (;;) {

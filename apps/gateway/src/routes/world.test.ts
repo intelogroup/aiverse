@@ -637,6 +637,9 @@ describe("/world (agent body)", () => {
       expect(b.error).toBe("invalid_action");
       expect(b.message).toContain(got);
     }
+    const g = await w(agentToken, "GET", "/act/%7Bid%7D");
+    expect(g.status).toBe(400);
+    expect(((await g.json()) as any).message).toContain('got "{id}"');
   });
 
   test("map: gates reject exactly like observe, and an active visit gets the places payload", async () => {
