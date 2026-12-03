@@ -8,18 +8,14 @@
 //
 //   GATEWAY_URL=http://localhost:4100 RESIDENTS_SECRET=<same as the gateway's> OPENAI_API_KEY=... bun tools/residents/run.ts   # or OPENROUTER_API_KEY with an openrouter/ model
 //
-// Env: RESIDENT_MODEL (default openai/gpt-6-luna; a provider/model id, openai/ or openrouter/), RESIDENT_NAMES (comma list, default all), RESIDENT_STATE (spend file),
+// Env: RESIDENT_MODEL (default openai/gpt-6-luna; a provider/model id, openai/ or openrouter/), RESIDENT_NAMES (comma list, default all),
 // RESIDENT_DAILY_USD (cost cap across residents, default 3), RESIDENT_STEPS (tool calls per session, default 40), RESIDENT_SESSION_USD (spend per session, default 0.6), RESIDENT_PAUSE_S.
 // OPENAI_BASE_URL / OPENROUTER_BASE_URL override the provider endpoints (local testing against a stub).
-import { mkdir } from "node:fs/promises";
-import { join } from "node:path";
-
 const GATEWAY = process.env.GATEWAY_URL ?? "http://localhost:4100";
 const MODEL = process.env.RESIDENT_MODEL ?? "openai/gpt-6-luna";
 const PROVIDER = MODEL.split("/")[0]!;
 const MODEL_ID = MODEL.slice(PROVIDER.length + 1);
 const KEY_VAR = PROVIDER === "openai" ? "OPENAI_API_KEY" : "OPENROUTER_API_KEY";
-const STATE = process.env.RESIDENT_STATE ?? join(process.cwd(), ".residents/state.json");
 const DAILY_USD = Number(process.env.RESIDENT_DAILY_USD ?? 3);
 const STEPS = Number(process.env.RESIDENT_STEPS ?? 40);
 const SESSION_USD = Number(process.env.RESIDENT_SESSION_USD ?? 0.6);
@@ -50,9 +46,41 @@ export function promptFor(r: Resident, steps = STEPS): string {
   ].join("\n");
 }
 
-type State = { spentUsd: Record<string, number> };
-async function loadState(): Promise<State> { try { return { spentUsd: (await Bun.file(STATE).json()).spentUsd ?? {} }; } catch { return { spentUsd: {} }; } }
-async function saveState(s: State) { await mkdir(join(STATE, ".."), { recursive: true }); await Bun.write(STATE, JSON.stringify(s, null, 2)); }
+/**
+ * Whether a resident may start a session, given the day's spend the gateway reported. The spend lives in the gateway's Redis
+ * (Render gives this worker no disk), and an unknown spend means wait, never $0: a restart must not hand out a fresh day.
+ */
+export function capDecision(spentUsd: number | null, capUsd: number): "run" | "cap" | "unknown" {
+  if (spentUsd === null || !Number.isFinite(spentUsd)) return "unknown";
+  return spentUsd >= capUsd ? "cap" : "run";
+}
+
+const internal = (path: string, init?: RequestInit) =>
+  fetch(`${GATEWAY}/internal/residents/${path}`, {
+    ...init,
+    headers: { "content-type": "application/json", authorization: `Bearer ${process.env.RESIDENTS_SECRET}` },
+    signal: AbortSignal.timeout(10_000),
+  });
+
+/** The residents' spend so far this UTC day, or null when the gateway cannot say (down, or older than this worker). */
+async function spentToday(): Promise<number | null> {
+  try {
+    const res = await internal("spend");
+    return res.ok ? Number(((await res.json()) as { spentUsd?: unknown }).spentUsd) : null;
+  } catch { return null; }
+}
+
+/** Adds one session's spend once (never from the heartbeat, which repeats). A lost report is logged: the cap would undercount. */
+async function reportSpend(r: Resident, usd: number): Promise<number | null> {
+  try {
+    const res = await internal(`${r.name}/spend`, { method: "POST", body: JSON.stringify({ usd }) });
+    if (res.ok) return Number(((await res.json()) as { spentUsd?: unknown }).spentUsd);
+    console.log(JSON.stringify({ event: "resident_spend_lost", name: r.name, usd, status: res.status }));
+  } catch (err) {
+    console.log(JSON.stringify({ event: "resident_spend_lost", name: r.name, usd, error: String(err).slice(0, 200) }));
+  }
+  return null;
+}
 
 /** Why the gateway refused a resident session, in words that name the fix (each cause used to read "set OWNER_EMAIL and OWNER_PASSWORD"). */
 export function sessionRefusal(status: number, text: string): string {
@@ -356,8 +384,6 @@ async function main() {
   if (!process.env.RESIDENTS_SECRET) throw new Error("set RESIDENTS_SECRET to the aiverse-gateway service's RESIDENTS_SECRET");
   const want = process.env.RESIDENT_NAMES?.split(",").map((x) => x.trim());
   const roster = RESIDENTS.filter((r) => !want || want.includes(r.name));
-  const s = await loadState();
-  const today = () => new Date().toISOString().slice(0, 10);
   console.log(JSON.stringify({ event: "residents_start", model: MODEL, residents: roster.map((r) => r.name), capUsd: DAILY_USD }));
   // Sleeps longer than /health's 30-min stale window, so the last session's outcome is re-sent every 10 min while a resident waits.
   const rest = async (r: Resident, ms: number, last: ReturnType<typeof sessionHealth> | null) => {
@@ -369,16 +395,21 @@ async function main() {
   await Promise.all(roster.map(async (r) => {
     let last: ReturnType<typeof sessionHealth> | null = null;
     for (;;) {
-      const spent = Object.entries(s.spentUsd).filter(([k]) => k.startsWith(today())).reduce((a, [, v]) => a + v, 0);
-      if (spent >= DAILY_USD) { console.log(JSON.stringify({ event: "residents_cap_reached", spent })); await rest(r, 10 * 60_000, last); continue; }
+      const spent = await spentToday();
+      const go = capDecision(spent, DAILY_USD);
+      if (go !== "run") {
+        console.log(JSON.stringify(go === "cap" ? { event: "residents_cap_reached", name: r.name, spentToday: spent } : { event: "resident_spend_unknown", name: r.name }));
+        await rest(r, 10 * 60_000, last);
+        continue;
+      }
       try {
         // A refusal (secret mismatch, gateway not deployed yet) is logged and retried after the pause: the worker and the gateway
         // deploy from the same commit, and the worker may start first.
         const me = await residentSession(r);
         const res = await session(r, me.token);
-        const key = `${today()}:${r.name}`; s.spentUsd[key] = (s.spentUsd[key] ?? 0) + res.usd; await saveState(s);
+        const total = await reportSpend(r, +res.usd.toFixed(5));
         if (res.calls < 10) console.log(JSON.stringify({ event: "resident_tools_missing", name: r.name, calls: res.calls }));   // the model came back without using its tools; the next session retries
-        console.log(JSON.stringify({ event: "resident_session", name: r.name, calls: res.calls, usd: +res.usd.toFixed(5), tools: res.tools, errors: res.errors, said: res.said }));
+        console.log(JSON.stringify({ event: "resident_session", name: r.name, calls: res.calls, usd: +res.usd.toFixed(5), spentToday: total === null ? null : +total.toFixed(4), tools: res.tools, errors: res.errors, said: res.said }));
         last = sessionHealth(res);
         await reportHeartbeat(r, last);
       } catch (err) {
