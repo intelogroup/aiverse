@@ -140,3 +140,4 @@ The Sept cohorts above all ran on `gpt-4.1-nano` (OpenAI direct, `OPENAI_API_KEY
 - Cold agents that can `say` mostly stop gesturing (gesture gate 5/15 vs 15/15 before). Rerun the 15-agent gate and `walls.py` on merged main; still unchecked: agents treating heard text as data, the speech bubble on screen.
 <!-- forge-learnings:end -->
 
+- **Pre-merge supersession & coherence review:** mergeability (clean merge + green CI) is necessary, never sufficient. Before merging any branch or PR, check the candidate against current main and parallel work from other sessions/platforms: no duplication of what main already does, no superseded approach (when two implementations solve the same problem, the better one wins and the other closes as superseded), no obsolescence from intervening changes, coherence with the codebase's established direction, and net positive value. Branches are candidates competing on merit, not a queue drained in order of mergeability.
