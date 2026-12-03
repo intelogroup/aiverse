@@ -2,12 +2,17 @@ import { describe, expect, test, beforeAll } from "bun:test";
 import { createApp } from "../app";
 import { websocket } from "../ws/gateway";
 import { ensureNativeAgents } from "../jobs/nativeAgents";
+import { resetMemoryStoreForTests } from "../policy/memoryStore";
 import { registerTestAgent } from "../testUtils/registerAgent";
 
 const app = createApp();
 const server = Bun.serve({ port: 0, fetch: app.fetch, websocket });
 
 beforeAll(async () => {
+  // Registering owners draws on the shared register:{ip} token bucket
+  // (routes/owners.ts). Reset it so this file does not depend on how much
+  // earlier files — in whatever order bun runs them — left behind.
+  await resetMemoryStoreForTests();
   await ensureNativeAgents();
 });
 
