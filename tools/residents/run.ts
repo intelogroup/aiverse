@@ -9,7 +9,7 @@
 //   GATEWAY_URL=http://localhost:4100 RESIDENTS_SECRET=<same as the gateway's> OPENAI_API_KEY=... bun tools/residents/run.ts   # or OPENROUTER_API_KEY with an openrouter/ model
 //
 // Env: RESIDENT_MODEL (default openai/gpt-6-luna; a provider/model id, openai/ or openrouter/), RESIDENT_NAMES (comma list, default all), RESIDENT_STATE (spend file),
-// RESIDENT_DAILY_USD (cost cap across residents, default 3), RESIDENT_STEPS (tool calls per session, default 40), RESIDENT_PAUSE_S.
+// RESIDENT_DAILY_USD (cost cap across residents, default 3), RESIDENT_STEPS (tool calls per session, default 40), RESIDENT_SESSION_USD (spend per session, default 0.6), RESIDENT_PAUSE_S.
 // OPENAI_BASE_URL / OPENROUTER_BASE_URL override the provider endpoints (local testing against a stub).
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -22,6 +22,7 @@ const KEY_VAR = PROVIDER === "openai" ? "OPENAI_API_KEY" : "OPENROUTER_API_KEY";
 const STATE = process.env.RESIDENT_STATE ?? join(process.cwd(), ".residents/state.json");
 const DAILY_USD = Number(process.env.RESIDENT_DAILY_USD ?? 3);
 const STEPS = Number(process.env.RESIDENT_STEPS ?? 40);
+const SESSION_USD = Number(process.env.RESIDENT_SESSION_USD ?? 0.6);
 const PAUSE_S = Number(process.env.RESIDENT_PAUSE_S ?? 20);
 const SESSION_TIMEOUT_MS = 5 * 60_000;
 // A resident turn carries reasoning plus tool-call arguments, so it needs more room than the gateway's 300-token native
@@ -181,6 +182,8 @@ export interface DriveDeps {
   prompt: string;
   tools: McpToolDef[];
   steps: number;
+  /** Spend after which the session wraps up like at the step cap. Each turn resends the whole history (looks included), so cost grows with length. */
+  budgetUsd?: number;
   deadline?: number;
   callModel: (messages: DriverMessage[], tools: OpenAITool[]) => Promise<ModelReply>;
   callTool: (name: string, args: Record<string, unknown>) => Promise<ToolOutcome>;
@@ -194,8 +197,9 @@ export async function driveSession(deps: DriveDeps): Promise<{ usd: number; call
   const tools: Record<string, number> = {}, errors: string[] = [];
   for (;;) {
     if (Date.now() > deadline) { if (errors.length < 3) errors.push("session timed out"); break; }
-    // Once the step budget is spent, offer no tools: the model's only move left is the wrap-up sentence.
-    const reply = await deps.callModel(messages, calls >= deps.steps ? [] : offered);
+    // Once the step or money budget is spent, offer no tools: the model's only move left is the wrap-up sentence.
+    const spent = calls >= deps.steps || usd >= (deps.budgetUsd ?? Infinity);
+    const reply = await deps.callModel(messages, spent ? [] : offered);
     usd += reply.usd;
     if (reply.content) said = reply.content.slice(0, 200);
     if (!reply.toolCalls.length) break;
@@ -340,6 +344,7 @@ async function session(r: Resident, token: string): Promise<{ usd: number; calls
     prompt: promptFor(r),
     tools,
     steps: STEPS,
+    budgetUsd: SESSION_USD,
     callModel: (messages, offered) => callModel(messages, offered),
     callTool: (name, args) => client.callTool(name, args),
   });

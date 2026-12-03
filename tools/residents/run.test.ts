@@ -153,3 +153,19 @@ test("a session is healthy only when it ran tools", () => {
 test("every resident wears a body an agent may pick (else body_attach fails and the resident walks bodiless)", () => {
   for (const r of RESIDENTS) expect([r.name, isAgentBody(r.figure)]).toEqual([r.name, true]);
 });
+
+test("the driver wraps up once the session's spend reaches its budget, before the step cap", async () => {
+  const offeredCounts: number[] = [];
+  let n = 0;
+  const callModel = async (_messages: unknown, tools: unknown[]): Promise<ModelReply> => {
+    offeredCounts.push(tools.length);
+    n++;
+    if (!tools.length) return { content: "Done.", toolCalls: [], usd: 0.01 };
+    return { content: null, toolCalls: [{ id: `c${n}`, name: "world_observe", arguments: "{}" }], usd: 0.25 };
+  };
+  const res = await driveSession({ prompt: "p", tools: TOOLS, steps: 40, budgetUsd: 0.6, callModel: callModel as never, callTool: async () => ok("{}") });
+  // 0.25, 0.50, 0.75 (over budget) then one no-tools wrap-up.
+  expect(offeredCounts).toEqual([1, 1, 1, 0]);
+  expect(res.calls).toBe(3);
+  expect(res.usd).toBeCloseTo(0.76, 10);
+});
