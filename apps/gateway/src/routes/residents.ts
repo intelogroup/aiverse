@@ -29,6 +29,11 @@ const sha = (s: string) => createHash("sha256").update(s).digest();
 export const RESIDENTS_BEAT_KEY = "verse:residents:beat";
 const RESIDENTS_STALE_MS = 30 * 60_000;
 
+/** One hash per UTC day, one field per resident: the model spend the worker reported, in USD. */
+export const residentsSpendKey = (day: string) => `verse:residents:spend:${day}`;
+const utcDay = () => new Date().toISOString().slice(0, 10);
+const sumSpend = (h: Record<string, string> | null | undefined) => Object.values(h ?? {}).reduce((a, v) => a + (Number(v) || 0), 0);
+
 /**
  * The worker residents as /health reports them. off: no report in a day (worker not running, or never deployed).
  * stale: reports stopped over 30 min ago (worker hung or crash-looping before it reaches a session). ok: at least one
@@ -60,6 +65,26 @@ export function createResidentsRoute(secret: string) {
     const beat = { at: Date.now(), ok: b.ok === true, calls: Number.isFinite(Number(b.calls)) ? Number(b.calls) : 0, ...(typeof b.error === "string" && { error: b.error.slice(0, 200) }) };
     await redis.multi().hset(RESIDENTS_BEAT_KEY, name, JSON.stringify(beat)).expire(RESIDENTS_BEAT_KEY, 24 * 60 * 60).exec();
     return c.json({ ok: true });
+  });
+
+  // The residents' model spend for the UTC day lives here, not on the worker: Render gives the worker no disk, so a spend file
+  // there went back to $0 on every deploy or restart and the daily cap never held. The gateway owns the date for reads and writes.
+  route.get("/residents/spend", async (c) => {
+    if (!authorized(c.req.header("authorization"))) return c.json({ error: "unauthorized" }, 401);
+    const day = utcDay();
+    return c.json({ day, spentUsd: sumSpend(await redis.hgetall(residentsSpendKey(day))) });
+  });
+  route.post("/residents/:name/spend", async (c) => {
+    if (!authorized(c.req.header("authorization"))) return c.json({ error: "unauthorized" }, 401);
+    const name = c.req.param("name");
+    if (!NAME_RE.test(name)) return c.json({ error: "invalid_name" }, 400);
+    const b = await c.req.json<{ usd?: unknown }>().catch(() => ({}) as { usd?: unknown });
+    const usd = Number(b.usd);
+    if (typeof b.usd !== "number" || !Number.isFinite(usd) || usd < 0 || usd > 100) return c.json({ error: "invalid_usd", message: "usd is a number from 0 to 100" }, 400);
+    const day = utcDay(), key = residentsSpendKey(day);
+    // 48h, so a session that ends just after midnight still lands on a live key.
+    await redis.multi().hincrbyfloat(key, name, usd).expire(key, 48 * 60 * 60).exec();
+    return c.json({ day, spentUsd: sumSpend(await redis.hgetall(key)) });
   });
 
   route.post("/residents/:name/session", async (c) => {

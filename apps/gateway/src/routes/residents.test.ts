@@ -6,7 +6,7 @@ import { db } from "../db/client";
 import { ensureSystemOwner } from "../util/systemOwner";
 import { OWNER_MAX_ACTIVE_AGENTS } from "../policy/visits";
 import { redis } from "../redis/client";
-import { residentsState, RESIDENTS_BEAT_KEY } from "./residents";
+import { residentsState, residentsSpendKey, RESIDENTS_BEAT_KEY } from "./residents";
 
 const SECRET = "r".repeat(40);
 const app = createApp({ residentsSecret: SECRET });
@@ -124,5 +124,31 @@ describe("resident heartbeats and /health", () => {
     expect(((await (await app.request("/health")).json()) as any).residents).toBe("ok");
     expect(JSON.parse((await redis.hget(RESIDENTS_BEAT_KEY, "Wren"))!).error).toBe("model call: HTTP 400");
     await redis.del(RESIDENTS_BEAT_KEY);
+  });
+});
+
+describe("resident spend for the UTC day", () => {
+  const auth = (secret = SECRET) => ({ "content-type": "application/json", authorization: `Bearer ${secret}` });
+  const add = (name: string, usd: unknown, secret = SECRET) =>
+    app.request(`/internal/residents/${name}/spend`, { method: "POST", headers: auth(secret), body: JSON.stringify({ usd }) });
+  const read = (secret = SECRET) => app.request("/internal/residents/spend", { headers: auth(secret) });
+
+  test("needs the secret, refuses a bad name or amount, and adds up across residents and sessions with a 48h key", async () => {
+    const key = residentsSpendKey(new Date().toISOString().slice(0, 10));
+    await redis.del(key);
+    expect((await read("x".repeat(40))).status).toBe(401);
+    expect((await add("Wren", 0.5, "x".repeat(40))).status).toBe(401);
+    expect((await add("wren", 0.5)).status).toBe(400);
+    for (const bad of [-1, "0.5", null, 1e9]) expect((await add("Wren", bad)).status).toBe(400);
+    expect(((await (await read()).json()) as any).spentUsd).toBe(0);
+    expect((await add("Wren", 0.65)).status).toBe(200);
+    expect((await add("Wren", 0.6)).status).toBe(200);
+    const last = (await (await add("Odo", 0.64)).json()) as any;
+    expect(last.spentUsd).toBeCloseTo(1.89, 6);
+    expect(((await (await read()).json()) as any).spentUsd).toBeCloseTo(1.89, 6);
+    expect(Number(await redis.hget(key, "Wren"))).toBeCloseTo(1.25, 6);
+    const ttl = await redis.ttl(key);
+    expect(ttl).toBeGreaterThan(47 * 3600);
+    await redis.del(key);
   });
 });
