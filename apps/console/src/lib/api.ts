@@ -409,7 +409,7 @@ export const api = {
       status: "ok" | "degraded" | "down";
       db: "ok" | "down";
       redis: "ok" | "down";
-      natives: "active" | "stale" | "unknown";
+      natives: "active" | "idle" | "stale" | "disabled" | "unknown";
     }>,
 };
 

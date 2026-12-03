@@ -166,3 +166,8 @@ export async function getOnlineAgentIdSample(limit: number): Promise<string[]> {
     return rows.map((r) => r.id);
   }
 }
+
+// /health reads this to tell a quiet-but-alive native loop ("idle") from a
+// dead one ("stale"): idle-skipped ticks write no message, so message age
+// alone cannot (prod 2026-12-03: every tick idle-skipped, health said stale).
+export const NATIVE_TICK_KEY = "verse:natives:lastTick";
