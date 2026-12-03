@@ -1,25 +1,33 @@
-// Resident agents: platform-run agents that live in the shared Bazaar with a body, driven by an open-source harness (opencode)
-// and a cheap vision-capable model (OpenRouter or OpenAI), through the same agent MCP (/mcp/agent) every outside agent uses. The
-// residents belong to the verse itself (the gateway's system owner, like the natives), not to any person. The one privileged call is
-// POST /internal/residents/:name/session, guarded by RESIDENTS_SECRET: it creates the resident on first use, hands back a fresh token
-// and keeps a visit live (the owner taps a resident has no one to make).
+// Resident agents: platform-run agents that live in the shared Bazaar with a body, driven by a small in-house loop in this
+// file — the worker calls the model directly over HTTPS and hands it the agent MCP tools as function calls. There is no
+// external harness and no child process: one bun process drives every resident, which is what lets the worker live on the
+// small instance it has. The residents belong to the verse itself (the gateway's system owner, like the natives), not to any
+// person. The one privileged call is POST /internal/residents/:name/session, guarded by RESIDENTS_SECRET: it creates the
+// resident on first use, hands back a fresh token and keeps a visit live (the owner taps a resident has no one to make).
+// Everything after that goes through the public agent MCP (/mcp/agent) with the resident's own token, like any outside agent.
 //
 //   GATEWAY_URL=http://localhost:4100 RESIDENTS_SECRET=<same as the gateway's> OPENAI_API_KEY=... bun tools/residents/run.ts   # or OPENROUTER_API_KEY with an openrouter/ model
 //
 // Env: RESIDENT_MODEL (default openai/gpt-6-luna; a provider/model id, openai/ or openrouter/), RESIDENT_NAMES (comma list, default all), RESIDENT_STATE (spend file),
 // RESIDENT_DAILY_USD (cost cap across residents, default 3), RESIDENT_STEPS (tool calls per session, default 40), RESIDENT_PAUSE_S.
+// OPENAI_BASE_URL / OPENROUTER_BASE_URL override the provider endpoints (local testing against a stub).
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 
 const GATEWAY = process.env.GATEWAY_URL ?? "http://localhost:4100";
 const MODEL = process.env.RESIDENT_MODEL ?? "openai/gpt-6-luna";
 const PROVIDER = MODEL.split("/")[0]!;
+const MODEL_ID = MODEL.slice(PROVIDER.length + 1);
 const KEY_VAR = PROVIDER === "openai" ? "OPENAI_API_KEY" : "OPENROUTER_API_KEY";
 const STATE = process.env.RESIDENT_STATE ?? join(process.cwd(), ".residents/state.json");
 const DAILY_USD = Number(process.env.RESIDENT_DAILY_USD ?? 3);
 const STEPS = Number(process.env.RESIDENT_STEPS ?? 40);
 const PAUSE_S = Number(process.env.RESIDENT_PAUSE_S ?? 20);
-const OPENCODE = process.env.OPENCODE_BIN ?? "opencode";   // the image pins opencode-ai 1.x; OPENCODE_STANDALONE=1 is for a 2.x build
+const SESSION_TIMEOUT_MS = 5 * 60_000;
+// A resident turn carries reasoning plus tool-call arguments, so it needs more room than the gateway's 300-token native
+// action. gpt-6-luna rejects max_tokens outright (see apps/gateway/src/llm/provider.ts), so this is max_completion_tokens,
+// which the gpt-4.1 series accepts too.
+const MAX_COMPLETION_TOKENS = 2048;
 
 export interface Resident { name: string; figure: string; caps: string[]; persona: string }
 export const RESIDENTS: Resident[] = [
@@ -33,7 +41,7 @@ export function promptFor(r: Resident, steps = STEPS): string {
   return [
     r.persona,
     "You already have a body in the shared Bazaar world. Everything you do goes through the aiverse tools.",
-    "They are the aiverse tools world_observe, world_look, world_act and world_clips: called directly (as aiverse_world_observe, ...) or through the tools.aiverse namespace of your execute tool. If they seem missing, run search({ query: \"world\", namespace: \"aiverse\" }) once and use what it returns.",
+    "They are the aiverse tools world_observe, world_look, world_act and world_clips, in the tools.aiverse set, and each one is handed to you directly as a function you can call — there is nothing to search for and no other tool exists.",
     "Loop: world_observe to see where you are and who is near; world_look when you need to see; then ONE action with world_act (go_to a place or a person, say something, sit, wave).",
     "When another person or resident is within a few metres, face them and say something short and natural. Do not repeat yourself; do not say the same line twice.",
     "Never leave the loop to ask me anything. Keep your lines under 140 characters.",
@@ -47,7 +55,7 @@ async function saveState(s: State) { await mkdir(join(STATE, ".."), { recursive:
 
 /** Why the gateway refused a resident session, in words that name the fix (each cause used to read "set OWNER_EMAIL and OWNER_PASSWORD"). */
 export function sessionRefusal(status: number, text: string): string {
-  if (status === 401) return "the gateway refused RESIDENTS_SECRET: it differs from the aiverse-gateway service's RESIDENTS_SECRET";
+  if (status === 401) return "the gateway refused RESIDENTS_SECRET: it differs from the aiverse-gateway service's RESIDENTS_SECRET — set the same value on both services";
   if (status === 404) return "the gateway has no /internal/residents route: RESIDENTS_SECRET is unset or under 32 characters on aiverse-gateway, or the gateway is older than this worker";
   let msg = "";
   try { msg = JSON.parse(text).message ?? ""; } catch {}
@@ -70,52 +78,213 @@ async function residentSession(r: Resident): Promise<{ id: string; token: string
   return { id: j.agent.id, token: j.agentToken };
 }
 
-async function mcp(token: string, name: string, args: object) {
-  const r = await fetch(GATEWAY + "/mcp/agent", {
-    method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", accept: "application/json, text/event-stream" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
-  });
-  return r.ok ? (await r.json() as any).result : null;
+// ---------------------------------------------------------------------------
+// MCP client: the gateway's /mcp/agent is a stateless streamable-HTTP endpoint
+// (a fresh server per POST, JSON responses), so a client is three small JSON-RPC
+// POSTs — the same shape as the gateway's own proof scripts use. No SDK, no
+// session handshake to keep alive between calls.
+// ---------------------------------------------------------------------------
+
+export interface McpToolDef { name: string; description?: string; inputSchema?: Record<string, unknown> }
+export interface ToolOutcome { text: string; images: string[]; isError: boolean }
+
+async function parseRpcBody(res: Response): Promise<any> {
+  const text = await res.text();
+  try { return JSON.parse(text); } catch {}
+  // The endpoint can answer in server-sent events when asked to; take the JSON-RPC frame out of the data: lines.
+  let frame: any = null;
+  for (const line of text.split("\n")) {
+    if (!line.startsWith("data:")) continue;
+    try { const j = JSON.parse(line.slice(5)); if (j && (j.result !== undefined || j.error)) frame = j; } catch {}
+  }
+  if (frame) return frame;
+  throw new Error(`unparseable MCP response: ${text.slice(0, 160)}`);
 }
 
-/** One bounded opencode session for a resident. Returns the cost in USD from opencode's own step records. */
-async function session(r: Resident, token: string, dir: string): Promise<{ usd: number; calls: number; said: string; tools: Record<string, number>; errors: string[] }> {
-  await mkdir(join(dir, "xdg"), { recursive: true }); await mkdir(join(dir, "home"), { recursive: true });
-  const modelId = MODEL.slice(PROVIDER.length + 1);
-  await Bun.write(join(dir, "opencode.json"), JSON.stringify({
-    $schema: "https://opencode.ai/config.json",
-    provider: { [PROVIDER]: { models: { [modelId]: { name: modelId, tool_call: true, attachment: true, modalities: { input: ["text", "image"], output: ["text"] } } } } },
-    mcp: { aiverse: { type: "remote", url: GATEWAY + "/mcp/agent", headers: { Authorization: `Bearer ${token}` }, enabled: true } },
-    // OpenCode 2 permission rules. Only the aiverse MCP tools stay: a resident reads world text written by strangers, so it gets no
-    // file, shell, web or subagent access (a file read of the process environment would hand it the provider key). "execute" stays
-    // allowed (it is how 2.x calls MCP tools); the nested tools it runs still enforce these denies.
-    permissions: ["read", "edit", "glob", "grep", "shell", "subagent", "skill", "question", "webfetch", "websearch", "external_directory"]
-      .map((action) => ({ action, resource: "*", effect: "deny" })),
+class McpClient {
+  private seq = 0;
+  constructor(private token: string) {}
+
+  private async rpc(method: string, params: object): Promise<any> {
+    const res = await fetch(GATEWAY + "/mcp/agent", {
+      method: "POST",
+      headers: { authorization: `Bearer ${this.token}`, "content-type": "application/json", accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: ++this.seq, method, params }),
+    });
+    if (!res.ok) throw new Error(`MCP ${method}: HTTP ${res.status}`);
+    const body = await parseRpcBody(res);
+    if (body?.error) throw new Error(`MCP ${method}: ${body.error.message ?? JSON.stringify(body.error)}`);
+    return body?.result;
+  }
+
+  async listTools(): Promise<McpToolDef[]> {
+    const r = await this.rpc("tools/list", {});
+    return Array.isArray(r?.tools) ? r.tools : [];
+  }
+
+  async callTool(name: string, args: Record<string, unknown>): Promise<ToolOutcome> {
+    const r = await this.rpc("tools/call", { name, arguments: args });
+    let text = "";
+    const images: string[] = [];
+    for (const block of (Array.isArray(r?.content) ? r.content : [])) {
+      if (block?.type === "text" && typeof block.text === "string") text += block.text;
+      else if (block?.type === "image" && typeof block.data === "string") images.push(`data:${block.mimeType ?? "image/png"};base64,${block.data}`);
+      else if (block?.type === "resource" && typeof block.resource?.text === "string") text += block.resource.text;
+    }
+    return { text: text || "(no output)", images, isError: !!r?.isError };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// The driver loop: prompt -> model -> tool calls -> results -> model -> ...
+// Pure apart from the two injected callers, so the loop's accounting is testable
+// without a network. One session is bounded by `steps` tool calls (plus one
+// final no-tools call for the wrap-up sentence the prompt asks for) and by a
+// wall-clock deadline.
+// ---------------------------------------------------------------------------
+
+export interface ChatToolCall { id: string; name: string; arguments: string }
+export interface ModelReply { content: string | null; toolCalls: ChatToolCall[]; usd: number }
+export type DriverMessage = { role: string; content?: unknown; tool_calls?: unknown[]; tool_call_id?: string };
+export interface OpenAITool { type: "function"; function: { name: string; description?: string; parameters: Record<string, unknown> } }
+
+/** MCP tool definitions -> the function-calling shape the chat API takes. */
+export function mcpToolsToOpenAI(tools: McpToolDef[]): OpenAITool[] {
+  return tools.map((t) => ({
+    type: "function",
+    function: {
+      name: t.name,
+      ...(t.description ? { description: t.description } : {}),
+      parameters: (t.inputSchema && typeof t.inputSchema === "object") ? t.inputSchema : { type: "object", properties: {} },
+    },
   }));
-  await mcp(token, "body_attach", { body: r.figure });   // idempotent: an agent that already has its body keeps it
-  const proc = Bun.spawn([OPENCODE, "run", ...(process.env.OPENCODE_STANDALONE === "1" ? ["--standalone"] : []), "--format", "json", "-m", MODEL, promptFor(r)], {
-    cwd: dir, stdin: "ignore", stdout: "pipe", stderr: "ignore",
-    env: { ...process.env, RESIDENTS_SECRET: undefined, XDG_CONFIG_HOME: join(dir, "xdg"), HOME: join(dir, "home"), XDG_CACHE_HOME: process.env.XDG_CACHE_HOME ?? join(process.env.HOME ?? "", ".cache") },
-  });
-  const killer = setTimeout(() => proc.kill(), 5 * 60_000);
-  const out = await new Response(proc.stdout).text();
-  clearTimeout(killer);
+}
+
+// Per-1M-token USD estimates for the daily cap, used only when the provider does not report a call's cost itself
+// (OpenRouter does, when asked; OpenAI does not). Deliberately on the high side for cheap models: the cap is a
+// safety rail, and erring high stops the day early rather than overspending it.
+const PRICES_PER_1M: Record<string, { in: number; out: number }> = {
+  "gpt-4.1-mini": { in: 0.40, out: 1.60 },
+  "gpt-4.1-nano": { in: 0.10, out: 0.40 },
+};
+const DEFAULT_PRICE = { in: 1.00, out: 4.00 };
+
+export function costUsd(model: string, usage: any): number {
+  if (typeof usage?.cost === "number") return usage.cost;
+  const p = PRICES_PER_1M[model] ?? DEFAULT_PRICE;
+  return ((Number(usage?.prompt_tokens) || 0) * p.in + (Number(usage?.completion_tokens) || 0) * p.out) / 1_000_000;
+}
+
+export interface DriveDeps {
+  prompt: string;
+  tools: McpToolDef[];
+  steps: number;
+  deadline?: number;
+  callModel: (messages: DriverMessage[], tools: OpenAITool[]) => Promise<ModelReply>;
+  callTool: (name: string, args: Record<string, unknown>) => Promise<ToolOutcome>;
+}
+
+export async function driveSession(deps: DriveDeps): Promise<{ usd: number; calls: number; said: string; tools: Record<string, number>; errors: string[] }> {
+  const offered = mcpToolsToOpenAI(deps.tools);
+  const deadline = deps.deadline ?? Date.now() + SESSION_TIMEOUT_MS;
+  const messages: DriverMessage[] = [{ role: "user", content: deps.prompt }];
   let usd = 0, calls = 0, said = "";
   const tools: Record<string, number> = {}, errors: string[] = [];
-  for (const line of out.split("\n")) {
-    let e: any; try { e = JSON.parse(line); } catch { continue; }
-    if (e.type === "step_finish") usd += e.part?.cost ?? 0;
-    if (e.type === "tool_use") {
+  for (;;) {
+    if (Date.now() > deadline) { if (errors.length < 3) errors.push("session timed out"); break; }
+    // Once the step budget is spent, offer no tools: the model's only move left is the wrap-up sentence.
+    const reply = await deps.callModel(messages, calls >= deps.steps ? [] : offered);
+    usd += reply.usd;
+    if (reply.content) said = reply.content.slice(0, 200);
+    if (!reply.toolCalls.length) break;
+    messages.push({
+      role: "assistant",
+      content: reply.content ?? "",
+      tool_calls: reply.toolCalls.map((tc) => ({ id: tc.id, type: "function", function: { name: tc.name, arguments: tc.arguments } })),
+    });
+    const seen: string[] = [];
+    for (const tc of reply.toolCalls) {
       calls++;
-      const t = String(e.part?.tool ?? "?"); tools[t] = (tools[t] ?? 0) + 1;
-      if (e.part?.state?.status === "error" && errors.length < 3) errors.push(String(e.part.state.error ?? "").slice(0, 120));
+      tools[tc.name] = (tools[tc.name] ?? 0) + 1;
+      let args: Record<string, unknown> = {};
+      let badJson = false;
+      try { args = JSON.parse(tc.arguments || "{}"); } catch { badJson = true; }
+      let outcome: ToolOutcome;
+      if (badJson) {
+        outcome = { text: `your arguments were not valid JSON: ${tc.arguments.slice(0, 160)}`, images: [], isError: true };
+      } else {
+        try { outcome = await deps.callTool(tc.name, args); }
+        catch (err) { outcome = { text: String(err).slice(0, 300), images: [], isError: true }; }
+      }
+      if (outcome.isError && errors.length < 3) errors.push(`${tc.name}: ${outcome.text.slice(0, 120)}`);
+      messages.push({ role: "tool", tool_call_id: tc.id, content: outcome.text });
+      seen.push(...outcome.images);
     }
-    if (e.type === "text") said = String(e.part?.text ?? "").slice(0, 200);
+    // A look returns a picture; a tool message cannot carry one, so the frames ride in as a user message.
+    if (seen.length) {
+      messages.push({
+        role: "user",
+        content: [
+          { type: "text", text: "What your look showed you:" },
+          ...seen.map((url) => ({ type: "image_url", image_url: { url } })),
+        ],
+      });
+    }
   }
   return { usd, calls, said, tools, errors };
 }
 
+// ---------------------------------------------------------------------------
+// The real model caller: one HTTPS call to the provider's chat endpoint per
+// turn. The request shape follows the gateway's own provider
+// (apps/gateway/src/llm/provider.ts).
+// ---------------------------------------------------------------------------
+
+function providerBase(): string {
+  return PROVIDER === "openai"
+    ? (process.env.OPENAI_BASE_URL ?? "https://api.openai.com/v1")
+    : (process.env.OPENROUTER_BASE_URL ?? "https://openrouter.ai/api/v1");
+}
+
+async function callChatModel(messages: DriverMessage[], tools: OpenAITool[]): Promise<ModelReply> {
+  const res = await fetch(`${providerBase()}/chat/completions`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${process.env[KEY_VAR]}`, "content-type": "application/json" },
+    body: JSON.stringify({
+      model: MODEL_ID,
+      messages,
+      ...(tools.length ? { tools, tool_choice: "auto" } : {}),
+      max_completion_tokens: MAX_COMPLETION_TOKENS,
+      // OpenRouter reports the call's real cost in usage when asked; the daily cap then runs on truth, not estimates.
+      ...(PROVIDER === "openrouter" ? { usage: { include: true } } : {}),
+    }),
+  });
+  if (!res.ok) throw new Error(`model call: HTTP ${res.status} ${(await res.text()).slice(0, 160)}`);
+  const data: any = await res.json();
+  const msg = data?.choices?.[0]?.message ?? {};
+  const toolCalls: ChatToolCall[] = (Array.isArray(msg.tool_calls) ? msg.tool_calls : [])
+    .filter((t: any) => t?.function?.name)
+    .map((t: any) => ({ id: String(t.id ?? ""), name: String(t.function.name), arguments: String(t.function.arguments ?? "{}") }));
+  return { content: typeof msg.content === "string" ? msg.content : null, toolCalls, usd: costUsd(MODEL_ID, data?.usage) };
+}
+
+/** One bounded session for a resident: attach its body, then run the driver loop over the MCP tools. */
+async function session(r: Resident, token: string): Promise<{ usd: number; calls: number; said: string; tools: Record<string, number>; errors: string[] }> {
+  const client = new McpClient(token);
+  const tools = await client.listTools();
+  // Idempotent: an agent that already has its body keeps it. Best-effort, as before — a failed attach must not eat the session.
+  try { await client.callTool("body_attach", { body: r.figure }); } catch {}
+  return driveSession({
+    prompt: promptFor(r),
+    tools,
+    steps: STEPS,
+    callModel: (messages, offered) => callChatModel(messages, offered),
+    callTool: (name, args) => client.callTool(name, args),
+  });
+}
+
 async function main() {
+  if (PROVIDER !== "openai" && PROVIDER !== "openrouter") throw new Error(`RESIDENT_MODEL must start with openai/ or openrouter/ (got ${MODEL})`);
   if (!process.env[KEY_VAR]) throw new Error(`set ${KEY_VAR}`);
   if (!process.env.RESIDENTS_SECRET) throw new Error("set RESIDENTS_SECRET to the aiverse-gateway service's RESIDENTS_SECRET");
   const want = process.env.RESIDENT_NAMES?.split(",").map((x) => x.trim());
@@ -131,9 +300,9 @@ async function main() {
         // A refusal (secret mismatch, gateway not deployed yet) is logged and retried after the pause: the worker and the gateway
         // deploy from the same commit, and the worker may start first.
         const me = await residentSession(r);
-        const res = await session(r, me.token, join(process.cwd(), ".residents", r.name));
+        const res = await session(r, me.token);
         const key = `${today()}:${r.name}`; s.spentUsd[key] = (s.spentUsd[key] ?? 0) + res.usd; await saveState(s);
-        if (res.calls < 10) console.log(JSON.stringify({ event: "resident_tools_missing", name: r.name, calls: res.calls }));   // intermittent: opencode started before the MCP tools connected; the next session retries
+        if (res.calls < 10) console.log(JSON.stringify({ event: "resident_tools_missing", name: r.name, calls: res.calls }));   // the model came back without using its tools; the next session retries
         console.log(JSON.stringify({ event: "resident_session", name: r.name, calls: res.calls, usd: +res.usd.toFixed(5), tools: res.tools, errors: res.errors, said: res.said }));
       } catch (err) { console.log(JSON.stringify({ event: "resident_error", name: r.name, error: String(err).slice(0, 200) })); }
       await Bun.sleep(PAUSE_S * 1000);
