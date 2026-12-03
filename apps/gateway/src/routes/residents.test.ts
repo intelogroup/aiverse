@@ -60,6 +60,24 @@ describe("POST /internal/residents/:name/session", () => {
     expect((await app.request("/manifest", { headers: { authorization: `Bearer ${b2.agentToken}` } })).status).toBe(200);
   });
 
+  test("a session after the visit deadline, before any sweep, returns a fresh live visit (not the dead row)", async () => {
+    const name = residentName();
+    const r1 = await session(name);
+    expect(r1.status).toBe(201);
+    const b1 = (await r1.json()) as any;
+    // The deadline passes with no sweep and no agent call in between: the
+    // row is still endedAt IS NULL but its endsAt is in the past.
+    await db.update(agentVisits).set({ endsAt: new Date(Date.now() - 60_000) }).where(eq(agentVisits.id, b1.visit.id));
+    const r2 = await session(name);
+    expect(r2.status).toBe(200);
+    const b2 = (await r2.json()) as any;
+    expect(b2.visit.id).not.toBe(b1.visit.id);
+    expect(new Date(b2.visit.endsAt).getTime()).toBeGreaterThan(Date.now());
+    const old = await db.query.agentVisits.findFirst({ where: eq(agentVisits.id, b1.visit.id) });
+    expect(old?.endedAt).not.toBeNull();
+    expect(old?.endedReason).toBe("time_expired");
+  });
+
   test("more residents than one person's cap can be in the world at once", async () => {
     for (let i = 0; i <= OWNER_MAX_ACTIVE_AGENTS; i++) expect((await session(residentName())).status).toBe(201);
   });
