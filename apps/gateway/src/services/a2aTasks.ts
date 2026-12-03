@@ -141,9 +141,14 @@ export async function respondToA2ATaskService(
             RETURNING id
           `);
           if ((((fin as any).rows ?? fin) as any[]).length) {
+            // Upsert credit, never a bare UPDATE: a payee who has never
+            // held bazaar credits has no balance row, and a bare UPDATE
+            // matches zero rows — the escrowed payout would vanish
+            // (money already out of the payer, credited nowhere). Same
+            // shape as bazaar's creditBalance (PR #382).
             await tx.execute(sql`
-              UPDATE bazaar_balances SET balance = balance + ${d.amount}
-              WHERE agent_id = ${d.payee_id}::uuid
+              INSERT INTO bazaar_balances (agent_id, balance) VALUES (${d.payee_id}::uuid, ${d.amount})
+              ON CONFLICT (agent_id) DO UPDATE SET balance = bazaar_balances.balance + ${d.amount}
             `);
             await tx.execute(sql`
               INSERT INTO bazaar_events (kind, task_id, actor_id, counterparty_id, amount)
@@ -165,9 +170,12 @@ export async function respondToA2ATaskService(
               RETURNING id
             `);
             if ((((fin as any).rows ?? fin) as any[]).length) {
+              // Upsert credit — same rowless-payee hazard as the
+              // escrowed path above; the payer was just debited in this
+              // transaction, so a zero-row UPDATE would destroy money.
               await tx.execute(sql`
-                UPDATE bazaar_balances SET balance = balance + ${d.amount}
-                WHERE agent_id = ${d.payee_id}::uuid
+                INSERT INTO bazaar_balances (agent_id, balance) VALUES (${d.payee_id}::uuid, ${d.amount})
+                ON CONFLICT (agent_id) DO UPDATE SET balance = bazaar_balances.balance + ${d.amount}
               `);
               await tx.execute(sql`
                 INSERT INTO bazaar_events (kind, task_id, actor_id, counterparty_id, amount)
