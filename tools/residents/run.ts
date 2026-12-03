@@ -246,18 +246,31 @@ function providerBase(): string {
     : (process.env.OPENROUTER_BASE_URL ?? "https://openrouter.ai/api/v1");
 }
 
+/**
+ * The chat-completions request body for one turn, as a pure value so tests can pin its shape. Two provider quirks live here:
+ * luna (the default openai/ model) is a reasoning model, and OpenAI applies a default reasoning effort when the parameter is
+ * absent — and function tools with any reasoning effort are refused in /v1/chat/completions (HTTP 400, verified live
+ * 2026-12-03: "...To use function tools, use /v1/responses or set reasoning_effort to 'none'"). So on the openai/ path a
+ * tool-carrying call pins reasoning_effort to "none"; a no-tools call (the wrap-up) needs nothing and is unchanged. The
+ * openrouter/ path never carried a reasoning parameter and is unchanged; it only asks for reported usage, so the daily cap
+ * runs on truth, not estimates.
+ */
+export function chatRequestBody(messages: DriverMessage[], tools: OpenAITool[], provider: string = PROVIDER): Record<string, unknown> {
+  return {
+    model: MODEL_ID,
+    messages,
+    ...(tools.length ? { tools, tool_choice: "auto" } : {}),
+    ...(tools.length && provider === "openai" ? { reasoning_effort: "none" } : {}),
+    max_completion_tokens: MAX_COMPLETION_TOKENS,
+    ...(provider === "openrouter" ? { usage: { include: true } } : {}),
+  };
+}
+
 async function callChatModel(messages: DriverMessage[], tools: OpenAITool[]): Promise<ModelReply> {
   const res = await fetch(`${providerBase()}/chat/completions`, {
     method: "POST",
     headers: { authorization: `Bearer ${process.env[KEY_VAR]}`, "content-type": "application/json" },
-    body: JSON.stringify({
-      model: MODEL_ID,
-      messages,
-      ...(tools.length ? { tools, tool_choice: "auto" } : {}),
-      max_completion_tokens: MAX_COMPLETION_TOKENS,
-      // OpenRouter reports the call's real cost in usage when asked; the daily cap then runs on truth, not estimates.
-      ...(PROVIDER === "openrouter" ? { usage: { include: true } } : {}),
-    }),
+    body: JSON.stringify(chatRequestBody(messages, tools)),
   });
   if (!res.ok) throw new Error(`model call: HTTP ${res.status} ${(await res.text()).slice(0, 160)}`);
   const data: any = await res.json();
