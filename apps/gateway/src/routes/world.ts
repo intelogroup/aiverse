@@ -14,6 +14,7 @@ import type { SimClient } from "../world/simClient";
 import type { LookClient } from "../world/lookClient";
 import { angleDiffDeg, createSeeQueue, seeView, type SeeQueueOptions } from "../world/seeJobs";
 import { isStallUse } from "@aiverse/world-sim/stallConsumables";
+import { ACTION_TYPES } from "@aiverse/world-sim/actionProtocol";
 import { creditStallConsumption } from "../world/agentEconomy";
 import { noteObservation, noteSaid } from "../world/visitTally";
 import { createCabinInvitationRoute } from "./cabinInvitations";
@@ -451,6 +452,18 @@ export function createWorldRoute(sim: SimClient, look?: LookClient | null, seeOp
       }
       await Bun.sleep(Math.min(POLL_MS, Math.max(0, deadline - Date.now())));
     }
+  });
+
+  // A model that guesses an action as its own route (POST /world/say) used to get the framework's bare-text
+  // "404 Not Found", which says nothing it can act on; a cold 7B model then gave up on speaking (cold-world eval,
+  // 2026-12-02). Answer in JSON and name where actions go. Registered last, after the auth/visit gates.
+  route.all("*", (c) => {
+    const verb = c.req.path.split("/").filter(Boolean).pop() ?? "";
+    const shape = Object.hasOwn(ACTION_TYPES, verb) ? ACTION_TYPES[verb as keyof typeof ACTION_TYPES] : undefined;
+    const message = shape
+      ? `${verb} is an action, not a route: POST /world/act {"id":"<new id>","action":{"type":"${verb}", ...}} where ${verb} takes ${shape}`
+      : `no such /world route; actions go through POST /world/act {"id":"<new id>","action":{"type":...}}; GET /llms.txt lists every route`;
+    return c.json({ error: "not_found", message }, 404);
   });
 
   return route;
