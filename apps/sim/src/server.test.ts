@@ -57,20 +57,6 @@ describe("sim internal API", () => {
     expect(((await (await call("GET", `/bodies/${AID}`)).json()) as any).error).toBe("no_body");
   });
 
-  test("an action refused on the spot (unknown place) comes back settled in the POST answer, not as running", async () => {
-    clock += 10_000;
-    await call("POST", "/bodies", { agentId: AID, expiresAtMs: clock + 60_000 });
-    clock += 1000;
-    const r = await call("POST", `/bodies/${AID}/act`, { id: "ex1", action: { type: "go_to", place: "exit" } });
-    expect(r.status).toBe(202);
-    const act = ((await r.json()) as any).act;
-    expect(act.state).toBe("settled");
-    expect(act.outcome).toMatchObject({ ok: false, status: "unavailable" });
-    expect(act.outcome.detail).toContain("unknown place: exit");
-    expect(act.outcome.detail).toContain("GET /world/places");
-    await call("DELETE", `/bodies/${AID}`);
-  });
-
   test("a figure pick is honored and exposed; cast-only/unknown picks are loud 400s; the figure is fixed for the body's life", async () => {
     const B = "22222222-2222-4222-8222-222222222222";
     // Pick honored + exposed on attach response, GET body, observe and roster.
@@ -174,6 +160,20 @@ describe("sim internal API", () => {
     expect(codes.slice(4)).toContain(429);
     clock += 1000;
     expect((await call("POST", `/bodies/${AID}/act`, { id: "r-later", action: { type: "stop" } })).status).toBe(202);
+    await call("DELETE", `/bodies/${AID}`);
+  });
+
+  test("an action refused on the spot (unknown place) comes back settled in the POST answer, not as running", async () => {
+    clock += 10_000;
+    await call("POST", "/bodies", { agentId: AID, expiresAtMs: clock + 60_000 });
+    clock += 1000;
+    const r = await call("POST", `/bodies/${AID}/act`, { id: "ex1", action: { type: "go_to", place: "exit" } });
+    expect(r.status).toBe(202);
+    const act = ((await r.json()) as any).act;
+    expect(act.state).toBe("settled");
+    expect(act.outcome).toMatchObject({ ok: false, status: "unavailable" });
+    expect(act.outcome.detail).toContain("unknown place: exit");
+    expect(act.outcome.detail).toContain("GET /world/places");
     await call("DELETE", `/bodies/${AID}`);
   });
 
