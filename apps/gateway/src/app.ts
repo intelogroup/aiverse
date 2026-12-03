@@ -40,7 +40,7 @@ import { getHuntRuntime, huntEnabled } from "./hunt";
 import type { PaypalFetch } from "@aiverse/hunt/paypal";
 import { log, logError } from "./util/log";
 import { createWorldRoute } from "./routes/world";
-import { createResidentsRoute, residentsSecretFromEnv } from "./routes/residents";
+import { createResidentsRoute, residentsSecretFromEnv, residentsState, RESIDENTS_BEAT_KEY } from "./routes/residents";
 import { createOwnerWorldRoute } from "./routes/ownerWorld";
 import { simClientFromEnv, worldEnabled, type SimClient } from "./world/simClient";
 import { lookClientFromEnv, type LookClient } from "./world/lookClient";
@@ -151,12 +151,12 @@ export function createApp(opts: CreateAppOpts = {}) {
     const v = Number(process.env.AIVERSE_HEALTH_PROBE_CACHE_MS);
     return Number.isFinite(v) && v > 0 ? v : 0;
   })();
-  let healthProbeCache: { at: number; dbOk: boolean; redisOk: boolean; nativesProbeOk: boolean; lastNativeAt: Date | null; lastTickAt: number | null } | null = null;
+  let healthProbeCache: { at: number; dbOk: boolean; redisOk: boolean; nativesProbeOk: boolean; lastNativeAt: Date | null; lastTickAt: number | null; residentBeats: Record<string, string> | null } | null = null;
   async function probeHealth() {
     if (HEALTH_PROBE_CACHE_MS > 0 && healthProbeCache && Date.now() - healthProbeCache.at < HEALTH_PROBE_CACHE_MS) {
       return healthProbeCache;
     }
-    const [dbResult, redisResult, nativesResult, tickResult] = await Promise.allSettled([
+    const [dbResult, redisResult, nativesResult, tickResult, beatsResult] = await Promise.allSettled([
       db.execute(sql`select 1`),
       redis.ping(),
       db.execute(sql`
@@ -166,6 +166,7 @@ export function createApp(opts: CreateAppOpts = {}) {
         where a.is_native = true
       `),
       redis.get(NATIVE_TICK_KEY),
+      redis.hgetall(RESIDENTS_BEAT_KEY),
     ]);
     const snapshot = {
       at: Date.now(),
@@ -176,6 +177,7 @@ export function createApp(opts: CreateAppOpts = {}) {
         ? ((nativesResult.value as unknown as { last_at: Date | null }[])[0]?.last_at ?? null)
         : null,
       lastTickAt: tickResult.status === "fulfilled" && tickResult.value ? Number(tickResult.value) : null,
+      residentBeats: beatsResult.status === "fulfilled" ? beatsResult.value : null,
     };
     if (HEALTH_PROBE_CACHE_MS > 0) healthProbeCache = snapshot;
     return snapshot;
@@ -206,7 +208,9 @@ export function createApp(opts: CreateAppOpts = {}) {
         : tickAt && Date.now() - tickAt < NATIVE_STALE_MS ? "idle" : "stale";
     }
 
-    return c.json({ status, db: dbOk ? "ok" : "down", redis: redisOk ? "ok" : "down", natives }, status === "ok" ? 200 : 503);
+    // Worker residents (tools/residents) are informational only: a resident outage never turns /health into a 503.
+    const residents = probe.residentBeats ? residentsState(probe.residentBeats) : "unknown";
+    return c.json({ status, db: dbOk ? "ok" : "down", redis: redisOk ? "ok" : "down", natives, residents }, status === "ok" ? 200 : 503);
   });
 
   // Which commit is actually live — Render injects RENDER_GIT_COMMIT/

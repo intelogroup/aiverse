@@ -97,6 +97,9 @@ services:
     dockerfilePath: ./tools/residents/Dockerfile
     dockerContext: .
     plan: starter
+    # One real model call with a tool before the new version goes live: a model or key the residents cannot use fails the
+    # deploy and the running version stays (tools/residents/smoke.ts).
+    preDeployCommand: bun tools/residents/smoke.ts
     envVars:
       - key: GATEWAY_URL
         value: https://api.aiverse.network
