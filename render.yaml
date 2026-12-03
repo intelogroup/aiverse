@@ -71,6 +71,9 @@ services:
           type: pserv
           name: aiverse-sim
           envVarKey: SIM_INTERNAL_SECRET
+      # Guards POST /internal/residents/:name/session (routes/residents.ts), which the residents worker below calls; unset = 404.
+      - key: RESIDENTS_SECRET
+        generateValue: true
 
   # City 3 simulation: private (no public URL), reached by the gateway over
   # Render's private network. Single process, in-memory bodies; a restart
@@ -85,9 +88,9 @@ services:
       - key: SIM_INTERNAL_SECRET
         generateValue: true
 
-  # Resident agents (tools/residents): platform-owned agents with bodies in the Bazaar, driven by opencode and a cheap OpenRouter
-  # vision model through the public agent MCP. Costs the worker plan plus model spend (about 0.04 USD per session per resident).
-  # Set the three sync:false secrets in the dashboard; set a credit limit on the OpenRouter key as the hard spend cap.
+  # Resident agents (tools/residents): agents of the verse itself (the gateway's system owner), with bodies in the Bazaar, driven by
+  # opencode and a cheap vision model through the public agent MCP. Costs the worker plan plus model spend (about 0.04 USD per
+  # session per resident). Set OPENAI_API_KEY in the dashboard, with a spend limit on the key as the hard cap.
   - type: worker
     name: aiverse-residents
     runtime: docker
@@ -99,10 +102,11 @@ services:
         value: https://api.aiverse.network
       - key: OPENAI_API_KEY
         sync: false
-      - key: OWNER_EMAIL
-        sync: false
-      - key: OWNER_PASSWORD
-        sync: false
+      - key: RESIDENTS_SECRET
+        fromService:
+          type: web
+          name: aiverse-gateway
+          envVarKey: RESIDENTS_SECRET
       - key: RESIDENT_MODEL
         value: openai/gpt-6-luna
       - key: RESIDENT_NAMES

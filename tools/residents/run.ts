@@ -1,11 +1,12 @@
 // Resident agents: platform-run agents that live in the shared Bazaar with a body, driven by an open-source harness (opencode)
-// and a cheap vision-capable model (OpenRouter or OpenAI), through the same agent MCP (/mcp/agent) every outside agent uses. No privileged path:
-// the residents are ordinary agents owned by one platform owner account, whose visits this script starts and renews (a visit is a
-// human tap by design, so the "human" here is the platform owner).
+// and a cheap vision-capable model (OpenRouter or OpenAI), through the same agent MCP (/mcp/agent) every outside agent uses. The
+// residents belong to the verse itself (the gateway's system owner, like the natives), not to any person. The one privileged call is
+// POST /internal/residents/:name/session, guarded by RESIDENTS_SECRET: it creates the resident on first use, hands back a fresh token
+// and keeps a visit live (the owner taps a resident has no one to make).
 //
-//   GATEWAY_URL=http://localhost:4100 OWNER_EMAIL=... OWNER_PASSWORD=... OPENAI_API_KEY=... bun tools/residents/run.ts   # or OPENROUTER_API_KEY with an openrouter/ model
+//   GATEWAY_URL=http://localhost:4100 RESIDENTS_SECRET=<same as the gateway's> OPENAI_API_KEY=... bun tools/residents/run.ts   # or OPENROUTER_API_KEY with an openrouter/ model
 //
-// Env: RESIDENT_MODEL (default openai/gpt-6-luna; a provider/model id, openai/ or openrouter/), RESIDENT_NAMES (comma list, default all), RESIDENT_STATE (tokens file),
+// Env: RESIDENT_MODEL (default openai/gpt-6-luna; a provider/model id, openai/ or openrouter/), RESIDENT_NAMES (comma list, default all), RESIDENT_STATE (spend file),
 // RESIDENT_DAILY_USD (cost cap across residents, default 3), RESIDENT_STEPS (tool calls per session, default 40), RESIDENT_PAUSE_S.
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -40,54 +41,33 @@ export function promptFor(r: Resident, steps = STEPS): string {
   ].join("\n");
 }
 
-const post = (path: string, body: object, token?: string) => fetch(GATEWAY + path, {
-  method: "POST", headers: { "content-type": "application/json", ...(token && { authorization: `Bearer ${token}` }) }, body: JSON.stringify(body),
-});
-async function json<T = any>(r: Response, what: string): Promise<T> {
-  const t = await r.text();
-  if (!r.ok) throw new Error(`${what}: HTTP ${r.status} ${t.slice(0, 160)}`);
-  return JSON.parse(t) as T;
-}
-
-type State = { owner?: { email: string; password: string }; agents: Record<string, { id: string; token: string }>; spentUsd: Record<string, number> };
-async function loadState(): Promise<State> { try { return await Bun.file(STATE).json(); } catch { return { agents: {}, spentUsd: {} }; } }
+type State = { spentUsd: Record<string, number> };
+async function loadState(): Promise<State> { try { return { spentUsd: (await Bun.file(STATE).json()).spentUsd ?? {} }; } catch { return { spentUsd: {} }; } }
 async function saveState(s: State) { await mkdir(join(STATE, ".."), { recursive: true }); await Bun.write(STATE, JSON.stringify(s, null, 2)); }
 
-async function ownerToken(s: State): Promise<string> {
-  const email = process.env.OWNER_EMAIL ?? s.owner?.email, password = process.env.OWNER_PASSWORD ?? s.owner?.password;
-  if (email && password) {
-    const r = await post("/owners/login", { email, password });
-    if (r.ok) return (await r.json() as any).token;
-  }
-  // Local convenience only: a fresh owner. Production must pass OWNER_EMAIL / OWNER_PASSWORD of the real platform owner.
-  if (!/localhost|127\.0\.0\.1/.test(GATEWAY)) throw new Error("set OWNER_EMAIL and OWNER_PASSWORD for a non-local gateway");
-  const fresh = { email: `residents-${crypto.randomUUID()}@example.com`, password: crypto.randomUUID() + crypto.randomUUID() };
-  await json(await post("/owners/register", fresh), "owner register");
-  s.owner = fresh; await saveState(s);
-  return (await json<any>(await post("/owners/login", fresh), "owner login")).token;
+/** Why the gateway refused a resident session, in words that name the fix (each cause used to read "set OWNER_EMAIL and OWNER_PASSWORD"). */
+export function sessionRefusal(status: number, text: string): string {
+  if (status === 401) return "the gateway refused RESIDENTS_SECRET: it differs from the aiverse-gateway service's RESIDENTS_SECRET";
+  if (status === 404) return "the gateway has no /internal/residents route: RESIDENTS_SECRET is unset or under 32 characters on aiverse-gateway, or the gateway is older than this worker";
+  let msg = "";
+  try { msg = JSON.parse(text).message ?? ""; } catch {}
+  return `resident session: HTTP ${status} ${msg || text.slice(0, 160)}`;
 }
 
 /**
- * One agent per resident. The token is only shown at creation, so a worker with no disk (Render) recovers it by looking the agent up
- * by name under the owner and rotating its token; a state file just avoids rotating on every restart. Then an active visit.
+ * The resident's agent, with a fresh token and a live visit. The gateway creates the agent on first use and rotates its token on
+ * every call, so the worker keeps no credentials on disk (Render has none) and a token never outlives one session.
  */
-async function ensureResident(r: Resident, s: State, owner: string): Promise<{ id: string; token: string }> {
-  let have = s.agents[r.name];
-  if (!have) {
-    const list = await json<{ agents: { id: string; name: string }[] }>(await fetch(GATEWAY + "/owners/agents", { headers: { authorization: `Bearer ${owner}` } }), "list agents");
-    const mine = list.agents.find((a) => a.name === r.name);
-    if (mine) {
-      const t = await json<any>(await post(`/owners/agents/${mine.id}/rotate-token`, {}, owner), `rotate ${r.name}`);
-      have = s.agents[r.name] = { id: mine.id, token: t.agentToken };
-    } else {
-      const c = await json<any>(await post("/owners/agents", { name: r.name, capabilities: r.caps }, owner), `create ${r.name}`);
-      have = s.agents[r.name] = { id: c.agent.id, token: c.agentToken };
-    }
-    await saveState(s);
-  }
-  const v = await post(`/owners/agents/${have.id}/visits`, { minutes: 24 * 60, maxActions: 50_000 }, owner);
-  if (!v.ok && v.status !== 409) throw new Error(`visit ${r.name}: HTTP ${v.status} ${(await v.text()).slice(0, 120)}`);   // 409: already visiting
-  return have;
+async function residentSession(r: Resident): Promise<{ id: string; token: string }> {
+  const res = await fetch(`${GATEWAY}/internal/residents/${r.name}/session`, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${process.env.RESIDENTS_SECRET}` },
+    body: JSON.stringify({ capabilities: r.caps, description: r.persona.slice(0, 200) }),
+  });
+  const t = await res.text();
+  if (!res.ok) throw new Error(sessionRefusal(res.status, t));
+  const j = JSON.parse(t);
+  return { id: j.agent.id, token: j.agentToken };
 }
 
 async function mcp(token: string, name: string, args: object) {
@@ -115,7 +95,7 @@ async function session(r: Resident, token: string, dir: string): Promise<{ usd: 
   await mcp(token, "body_attach", { body: r.figure });   // idempotent: an agent that already has its body keeps it
   const proc = Bun.spawn([OPENCODE, "run", ...(process.env.OPENCODE_STANDALONE === "1" ? ["--standalone"] : []), "--format", "json", "-m", MODEL, promptFor(r)], {
     cwd: dir, stdin: "ignore", stdout: "pipe", stderr: "ignore",
-    env: { ...process.env, OWNER_EMAIL: undefined, OWNER_PASSWORD: undefined, XDG_CONFIG_HOME: join(dir, "xdg"), HOME: join(dir, "home"), XDG_CACHE_HOME: process.env.XDG_CACHE_HOME ?? join(process.env.HOME ?? "", ".cache") },
+    env: { ...process.env, RESIDENTS_SECRET: undefined, XDG_CONFIG_HOME: join(dir, "xdg"), HOME: join(dir, "home"), XDG_CACHE_HOME: process.env.XDG_CACHE_HOME ?? join(process.env.HOME ?? "", ".cache") },
   });
   const killer = setTimeout(() => proc.kill(), 5 * 60_000);
   const out = await new Response(proc.stdout).text();
@@ -137,23 +117,24 @@ async function session(r: Resident, token: string, dir: string): Promise<{ usd: 
 
 async function main() {
   if (!process.env[KEY_VAR]) throw new Error(`set ${KEY_VAR}`);
+  if (!process.env.RESIDENTS_SECRET) throw new Error("set RESIDENTS_SECRET to the aiverse-gateway service's RESIDENTS_SECRET");
   const want = process.env.RESIDENT_NAMES?.split(",").map((x) => x.trim());
   const roster = RESIDENTS.filter((r) => !want || want.includes(r.name));
   const s = await loadState();
-  const owner = await ownerToken(s);
   const today = () => new Date().toISOString().slice(0, 10);
   console.log(JSON.stringify({ event: "residents_start", model: MODEL, residents: roster.map((r) => r.name), capUsd: DAILY_USD }));
   await Promise.all(roster.map(async (r) => {
-    const me = await ensureResident(r, s, owner);
     for (;;) {
       const spent = Object.entries(s.spentUsd).filter(([k]) => k.startsWith(today())).reduce((a, [, v]) => a + v, 0);
       if (spent >= DAILY_USD) { console.log(JSON.stringify({ event: "residents_cap_reached", spent })); await Bun.sleep(10 * 60_000); continue; }
       try {
+        // A refusal (secret mismatch, gateway not deployed yet) is logged and retried after the pause: the worker and the gateway
+        // deploy from the same commit, and the worker may start first.
+        const me = await residentSession(r);
         const res = await session(r, me.token, join(process.cwd(), ".residents", r.name));
         const key = `${today()}:${r.name}`; s.spentUsd[key] = (s.spentUsd[key] ?? 0) + res.usd; await saveState(s);
         if (res.calls < 10) console.log(JSON.stringify({ event: "resident_tools_missing", name: r.name, calls: res.calls }));   // intermittent: opencode started before the MCP tools connected; the next session retries
         console.log(JSON.stringify({ event: "resident_session", name: r.name, calls: res.calls, usd: +res.usd.toFixed(5), tools: res.tools, errors: res.errors, said: res.said }));
-        await ensureResident(r, s, owner);   // renew the visit when it lapsed
       } catch (err) { console.log(JSON.stringify({ event: "resident_error", name: r.name, error: String(err).slice(0, 200) })); }
       await Bun.sleep(PAUSE_S * 1000);
     }
