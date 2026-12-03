@@ -68,3 +68,13 @@ describe("worldDocText — driving", () => {
     expect(doc).toContain("seconds up to 5");
   });
 });
+
+test("the core flow (visit, endpoints, actions) comes before the opt-in feature sections", () => {
+  // A cold model read "Movable props" first and spent its run on grab in a world without the feature (cold-world eval, 2026-12-02).
+  const t = worldDocText("http://x");
+  const at = (h: string) => t.indexOf(`\n## ${h}`);
+  for (const core of ["Visit", "Endpoints", "Actions"]) {
+    expect(at(core)).toBeGreaterThan(-1);
+    for (const opt of ["Movable props (only when", "Food and drink at bazaar stalls (only when"]) expect(at(core)).toBeLessThan(at(opt));
+  }
+});
