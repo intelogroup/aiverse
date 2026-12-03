@@ -148,6 +148,18 @@ describe("sim internal API", () => {
     await call("DELETE", `/bodies/${C}`);
   });
 
+  test("grab in a world without movable props says there are none, not to look in a field that never appears", async () => {
+    clock += 10_000;
+    await call("POST", "/bodies", { agentId: AID, expiresAtMs: clock + 60_000 });
+    clock += 1000;
+    expect((await call("POST", `/bodies/${AID}/act`, { id: "gr1", action: { type: "grab", target: "apple" } })).status).toBe(202);
+    const out = service.actRecord(AID, "gr1")?.outcome;
+    expect(out).toMatchObject({ ok: false, status: "unavailable" });
+    expect(out?.detail).toContain("no movable props");
+    expect(out?.detail).not.toContain("observe.movableProps");
+    await call("DELETE", `/bodies/${AID}`);
+  });
+
   test("clips lists what play accepts; a refused action says why and names the valid options", async () => {
     const clips = ((await (await call("GET", "/clips")).json()) as any).clips;
     expect(clips.map((c: any) => c.name)).toContain("Waving");

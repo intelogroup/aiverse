@@ -568,7 +568,10 @@ export class WorldService {
 
   private appleAct(id: string, s: Session, rec: ActRecord, a: Extract<ScoutAction, { type: "grab" | "place" }>): void {
     const refuse = (detail: string) => this.settle(rec, { ok: false, status: "unavailable", target: a.target, detail });
-    if (!this.appleEnabled || a.target !== APPLE_ID) return refuse("unknown movable prop: use the object ID from observe.movableProps");
+    // With the feature off observe never carries movableProps, so pointing there sent agents looking for a field that
+    // does not exist (a cold 7B model retried grab eight times, cold-world eval 2026-12-02).
+    if (!this.appleEnabled) return refuse("no movable props in this world: there is nothing to grab or place here");
+    if (a.target !== APPLE_ID) return refuse(`unknown movable prop: the one prop here is ${JSON.stringify(APPLE_ID)} (see observe.movableProps)`);
     const figure = s.figure;
     if (!appleBody(figure)) return refuse(`unsupported_grip: this apple is fitted to ${Object.keys(APPLE_GRIPS).join(", ")}`);
     if (this.appleRun) return refuse("object_busy: an apple interaction is in progress");
