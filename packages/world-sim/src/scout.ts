@@ -668,7 +668,10 @@ export class ScoutExecutor {
           return Promise.resolve({
             ok: false,
             status: "unavailable",
-            detail: action.sittable ? `unknown sittable: ${action.sittable}` : "no sittable within reach",
+            // Name the next step: a cold model invented "nearest", "nearest_seat", "nearby_seat"... seven times (cold-world eval).
+            detail: action.sittable
+              ? `unknown sittable: ${action.sittable}; leave sittable out to sit on the nearest free seat within ${SIT_ENGAGE_RANGE} m, or use a seat id from observe.scene (seats are listed inside a room)`
+              : `no free seat within ${SIT_ENGAGE_RANGE} m; seats are inside rooms (GET /world/map, then enter one; observe.scene lists them)`,
           });
         }
         const dist = Math.hypot(sittable.approach[0] - state.x, sittable.approach[1] - state.z);

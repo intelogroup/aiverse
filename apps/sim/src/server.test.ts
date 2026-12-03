@@ -271,6 +271,20 @@ describe("sim internal API", () => {
     await call("DELETE", `/bodies/${LID}`);
   });
 
+  test("sit with a made-up sittable says to leave it out and where seat ids come from", async () => {
+    clock += 10_000;
+    await call("POST", "/bodies", { agentId: AID, expiresAtMs: clock + 60_000 });
+    clock += 1000;
+    expect((await call("POST", `/bodies/${AID}/act`, { id: "st1", action: { type: "sit", sittable: "nearest" } })).status).toBe(202);
+    await tickUntil(() => service.actRecord(AID, "st1")?.state === "settled", 2);
+    const act = service.actRecord(AID, "st1") as any;
+    expect(act.outcome).toMatchObject({ ok: false, status: "unavailable" });
+    expect(act.outcome.detail).toContain("unknown sittable: nearest");
+    expect(act.outcome.detail).toContain("leave sittable out");
+    expect(act.outcome.detail).toContain("observe.scene");
+    await call("DELETE", `/bodies/${AID}`);
+  });
+
   test("a blocked movement act carries proprioception: blockedBy + blockedAfterMs", async () => {
     const D = "44444444-4444-4444-8444-444444444444";
     clock += 10_000;
