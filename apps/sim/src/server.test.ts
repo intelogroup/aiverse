@@ -75,6 +75,27 @@ describe("sim internal API", () => {
     await call("DELETE", `/bodies/${AID}`);
   });
 
+  test("seated: say then a seated clip keeps the body seated and settles ok; stand still works", async () => {
+    clock += 10_000;
+    await call("POST", "/bodies", { agentId: AID, expiresAtMs: clock + 120_000 });
+    const act = async (id: string, action: unknown, maxS = 120) => {
+      clock += 1500;
+      expect((await call("POST", `/bodies/${AID}/act`, { id, action })).status).toBe(202);
+      await tickUntil(() => service.actRecord(AID, id)?.state === "settled", maxS);
+      return service.actRecord(AID, id)?.outcome;
+    };
+    const posture = async () => { clock += 1000; return ((await (await call("GET", `/bodies/${AID}`)).json()) as any).body.posture; };
+    expect((await act("se1", { type: "enter", place: "tea" }))?.ok).toBe(true);
+    expect((await act("se2", { type: "sit" }))?.ok).toBe(true);
+    expect(await posture()).toBe("seated");
+    expect((await act("se3", { type: "say", text: "Hello from my seat." }, 1))?.ok).toBe(true);
+    expect(await act("se4", { type: "play", clip: "SeatedTyping", seconds: 1 }, 5)).toMatchObject({ ok: true, status: "done" });
+    expect(await posture()).toBe("seated");
+    expect((await act("se5", { type: "stand" }, 10))?.ok).toBe(true);
+    expect(await posture()).toBe("standing");
+    await call("DELETE", `/bodies/${AID}`);
+  });
+
   test("a figure pick is honored and exposed; cast-only/unknown picks are loud 400s; the figure is fixed for the body's life", async () => {
     const B = "22222222-2222-4222-8222-222222222222";
     // Pick honored + exposed on attach response, GET body, observe and roster.
