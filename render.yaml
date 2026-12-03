@@ -90,7 +90,7 @@ services:
 
   # Resident agents (tools/residents): agents of the verse itself (the gateway's system owner), with bodies in the Bazaar, driven by
   # the in-house loop in run.ts — direct model calls, actions through the public agent MCP. Costs the worker plan plus model spend
-  # (about 0.04 USD per session per resident). Set OPENAI_API_KEY in the dashboard, with a spend limit on the key as the hard cap.
+  # (about 0.65 USD per session per resident, capped by RESIDENT_SESSION_USD and RESIDENT_DAILY_USD). Set OPENAI_API_KEY in the dashboard, with a spend limit on the key as the hard cap.
   - type: worker
     name: aiverse-residents
     runtime: docker
