@@ -14,6 +14,7 @@ import type { SimClient } from "../world/simClient";
 import type { LookClient } from "../world/lookClient";
 import { angleDiffDeg, createSeeQueue, seeView, type SeeQueueOptions } from "../world/seeJobs";
 import { isStallUse } from "@aiverse/world-sim/stallConsumables";
+import { requestIdProblem } from "@aiverse/world-sim/actionProtocol";
 import { creditStallConsumption } from "../world/agentEconomy";
 import { noteObservation, noteSaid } from "../world/visitTally";
 import { createCabinInvitationRoute } from "./cabinInvitations";
@@ -341,7 +342,8 @@ export function createWorldRoute(sim: SimClient, look?: LookClient | null, seeOp
     if (text.length > MAX_BODY) return c.json({ error: "too_large" }, 413);
     let b: { id?: unknown; action?: unknown };
     try { b = JSON.parse(text); } catch { return c.json({ error: "bad_json" }, 400); }
-    if (typeof b?.id !== "string" || !ID_RE.test(b.id)) return c.json({ error: "invalid_action", message: "id must be 1-80 letters, digits or dashes" }, 400);
+    const idProblem = requestIdProblem(b?.id);
+    if (idProblem || typeof b.id !== "string") return c.json({ error: "invalid_action", message: idProblem }, 400);
     const agentId = c.get("agentId");
     // Speech is the one action with a social cost: it runs the same autonomy and send-rate gates as a conversation message, and the
     // sim gets the speaker's display name from here (the agent cannot choose it).

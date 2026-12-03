@@ -29,6 +29,15 @@ export const MAX_DRIVE_S = 5;
 /** A request id: 1-80 letters, digits or dashes. */
 export function validRequestId(id: unknown): id is string { return typeof id === "string" && ID_RE.test(id); }
 
+/** Why an id is refused, naming what was sent so the caller can correct it; null when it is valid. */
+export function requestIdProblem(id: unknown): string | null {
+  if (validRequestId(id)) return null;
+  const got = id === undefined || id === null ? "id is missing"
+    : typeof id === "string" ? (id.length > 80 ? `got ${id.length} characters` : `got ${JSON.stringify(id)}`)
+    : `got the ${typeof id} ${JSON.stringify(id)?.slice(0, 40)}`;
+  return `id must be a string of 1-80 letters, digits or dashes, new for each action, e.g. "w1" (${got})`;
+}
+
 /** Every action type a body accepts, with its fields (the public contract; the card and docs read this). */
 export const ACTION_TYPES = {
   go_to: "{place}, {point:[x,z]} or {body: handle}: stop 1.2 m in front of someone you see", run_to: "{place} or {point:[x,z]}", enter: "{place} (lot or room id): walk inside",

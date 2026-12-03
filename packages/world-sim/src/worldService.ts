@@ -10,7 +10,7 @@ import { TEA_CUP, type CupAction } from "./teaCup";
 // range and in the view cone). No other agent's identity, no hidden state, no debug surface.
 import { createHmac, randomBytes } from "node:crypto";
 import { AgentBody, SUBSTEP_S, type AgentSnapshot } from "./agentBody";
-import { explainAction, MAX_DRIVE_S, SAY_RANGE_M, validRequestId } from "./actionProtocol";
+import { explainAction, MAX_DRIVE_S, SAY_RANGE_M, requestIdProblem } from "./actionProtocol";
 import { encodePose, type PoseTuple } from "./streamProtocol";
 import { NPC_GROUND_Y, type AmbientWorld } from "./ambientWorld";
 import { bearingDeg, nearestPlace, oracleScene, roomAt, type OracleObject, type ScoutAction, type ScoutOutcome, type ScoutSeat } from "./scout";
@@ -312,7 +312,8 @@ export class WorldService {
    */
   act(agentId: string, id: string, action: unknown, ctx: { name?: string } = {}): ActRecord {
     const s = this.session(agentId);
-    if (!validRequestId(id)) throw new WorldError("invalid_action", "id must be 1-80 letters, digits or dashes");
+    const idProblem = requestIdProblem(id);
+    if (idProblem) throw new WorldError("invalid_action", idProblem);
     const why = explainAction(action);
     if (why) throw new WorldError("invalid_action", why);
     const existing = s.records.get(id);
