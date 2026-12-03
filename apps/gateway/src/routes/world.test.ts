@@ -627,6 +627,21 @@ describe("/world (agent body)", () => {
     expect(((await r.json()) as any).error).toBe("no_visit");
   });
 
+  test("a bad act id is refused with what was sent, so the caller can fix it", async () => {
+    const { ownerToken, agentId, agentToken } = await ownerWithAgent("WorldBadId");
+    await startVisit(ownerToken, agentId);
+    for (const [id, got] of [[12, "got the number 12"], ["walk_1", 'got "walk_1"'], [undefined, "id is missing"]] as const) {
+      const r = await w(agentToken, "POST", "/act", { id, action: { type: "wait", seconds: 1 } });
+      expect(r.status).toBe(400);
+      const b = (await r.json()) as any;
+      expect(b.error).toBe("invalid_action");
+      expect(b.message).toContain(got);
+    }
+    const g = await w(agentToken, "GET", "/act/%7Bid%7D");
+    expect(g.status).toBe(400);
+    expect(((await g.json()) as any).message).toContain('got "{id}"');
+  });
+
   test("map: gates reject exactly like observe, and an active visit gets the places payload", async () => {
     // No token: 401, same as observe.
     expect((await w("", "GET", "/map")).status).toBe(401);
