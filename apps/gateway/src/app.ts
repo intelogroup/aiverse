@@ -48,6 +48,10 @@ import { createWorldStream, setWorldStream } from "./world/frames";
 import { worldDocText } from "./world/docs";
 import { captureGatewayError, fingerprintError, initGatewaySentry } from "./telemetry/sentry";
 import pkg from "../package.json";
+import { bodyLimit } from "hono/body-limit";
+
+/** Largest request body any route accepts (1 MB); the hunt snapshot restore is exempt and caps itself. */
+export const MAX_REQUEST_BODY_BYTES = 1024 * 1024;
 
 export interface CreateAppOpts {
   /** World sim client; tests inject an in-process one. Default: from SIM_URL + SIM_INTERNAL_SECRET when AIVERSE_WORLD_MODE=1. */
@@ -87,11 +91,16 @@ export function createApp(opts: CreateAppOpts = {}) {
 
   app.use("*", cors({ origin: env.CONSOLE_ORIGINS, credentials: true }));
 
+  // No route takes more than a small JSON body, except the hunt snapshot restore, which caps itself (MAX_SNAPSHOT_BYTES).
+  // Without this, an unauthenticated POST was read and parsed up to Bun's own 128 MB default.
+  const limitBody = bodyLimit({ maxSize: MAX_REQUEST_BODY_BYTES, onError: (c) => c.json({ error: "request body too large" }, 413) });
+  app.use("*", (c, next) => (c.req.path === "/v1/admin/restore" ? next() : limitBody(c, next)));
+
   // A literal `null` body parses fine, then every handler's `body.field` throws (500).
-  // Only a tiny body can be `null`; clone so routes that read c.req.raw still can.
+  // Whitespace can pad it to any length and c.req.json() ignores content-type, so check every body (the limit above bounds
+  // the read; the snapshot restore is binary); clone so routes that read c.req.raw still can.
   app.use("*", async (c, next) => {
-    const length = Number(c.req.header("content-length") ?? 0);
-    if (c.req.raw.body && length <= 32 && (await c.req.raw.clone().text()).trim() === "null") {
+    if (c.req.raw.body && c.req.path !== "/v1/admin/restore" && (await c.req.raw.clone().text()).trim() === "null") {
       return c.json({ error: "request body must be a JSON object" }, 400);
     }
     await next();
