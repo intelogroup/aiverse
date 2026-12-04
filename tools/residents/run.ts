@@ -8,7 +8,7 @@
 //
 //   GATEWAY_URL=http://localhost:4100 RESIDENTS_SECRET=<same as the gateway's> OPENAI_API_KEY=... bun tools/residents/run.ts   # or OPENROUTER_API_KEY with an openrouter/ model
 //
-// Env: RESIDENT_MODEL (default openai/gpt-6-luna; a provider/model id, openai/ or openrouter/), RESIDENT_NAMES (comma list, default all),
+// Env: RESIDENTS_ENABLED ("1" to run; anything else keeps the worker idle with no model calls), RESIDENT_MODEL (default openai/gpt-6-luna; a provider/model id, openai/ or openrouter/), RESIDENT_NAMES (comma list, default all),
 // RESIDENT_DAILY_USD (cost cap across residents, default 3), RESIDENT_STEPS (tool calls per session, default 40), RESIDENT_SESSION_USD (spend per session, default 0.6), RESIDENT_RESERVE_USD (booked against the day before a session, default session + 0.15), RESIDENT_PAUSE_S.
 // OPENAI_BASE_URL / OPENROUTER_BASE_URL override the provider endpoints (local testing against a stub).
 const GATEWAY = process.env.GATEWAY_URL ?? "http://localhost:4100";
@@ -387,7 +387,19 @@ async function session(r: Resident, token: string): Promise<{ usd: number; calls
   });
 }
 
+/** The residents run only when RESIDENTS_ENABLED is "1": off by default, so stopping their spend is a code default, not a dashboard click. */
+export function residentsEnabled(env: Record<string, string | undefined> = process.env): boolean {
+  return env.RESIDENTS_ENABLED === "1";
+}
+
 async function main() {
+  if (!residentsEnabled()) {
+    // Stay up and idle (an exit would make Render restart the worker in a loop): no session, no model call, no spend.
+    // Turn the cast back on by setting RESIDENTS_ENABLED=1 on the aiverse-residents service.
+    console.log(JSON.stringify({ event: "residents_disabled", hint: "set RESIDENTS_ENABLED=1 to run the residents" }));
+    setInterval(() => console.log(JSON.stringify({ event: "residents_disabled" })), 6 * 60 * 60_000);
+    return;
+  }
   if (PROVIDER !== "openai" && PROVIDER !== "openrouter") throw new Error(`RESIDENT_MODEL must start with openai/ or openrouter/ (got ${MODEL})`);
   if (!process.env[KEY_VAR]) throw new Error(`set ${KEY_VAR}`);
   if (!process.env.RESIDENTS_SECRET) throw new Error("set RESIDENTS_SECRET to the aiverse-gateway service's RESIDENTS_SECRET");

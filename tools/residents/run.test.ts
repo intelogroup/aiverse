@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { promptFor, RESIDENTS, sessionRefusal, mcpToolsToOpenAI, costUsd, driveSession, toResponsesInput, toResponsesTools, fromResponses, sessionHealth, type ModelReply, type ToolOutcome, reserveDecision } from "./run";
+import { promptFor, RESIDENTS, sessionRefusal, mcpToolsToOpenAI, costUsd, driveSession, toResponsesInput, toResponsesTools, fromResponses, sessionHealth, type ModelReply, type ToolOutcome, reserveDecision, residentsEnabled } from "./run";
 import { isAgentBody } from "../../packages/world-sim/src/bodies";
 
 test("residents have unique names and bounded prompts that name the tool namespace", () => {
@@ -178,4 +178,11 @@ test("reserveDecision: only a clear gateway answer runs or caps; a 404, an error
   expect(reserveDecision(null, null)).toBe("unknown");  // network error
   expect(reserveDecision(200, { granted: true })).toBe("unknown");   // no day to settle against
   expect(reserveDecision(200, { day: "2026-12-04" })).toBe("unknown");
+});
+
+test("residentsEnabled: off unless RESIDENTS_ENABLED is exactly 1", () => {
+  expect(residentsEnabled({})).toBe(false);
+  expect(residentsEnabled({ RESIDENTS_ENABLED: "0" })).toBe(false);
+  expect(residentsEnabled({ RESIDENTS_ENABLED: "true" })).toBe(false);
+  expect(residentsEnabled({ RESIDENTS_ENABLED: "1" })).toBe(true);
 });
