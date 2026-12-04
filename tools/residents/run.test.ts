@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
-import { promptFor, RESIDENTS, sessionRefusal, mcpToolsToOpenAI, costUsd, driveSession, toResponsesInput, toResponsesTools, fromResponses, sessionHealth, type ModelReply, type ToolOutcome, reserveDecision, residentsEnabled, running, settleRunning, callModel } from "./run";
+import { promptFor, RESIDENTS, sessionRefusal, mcpToolsToOpenAI, costUsd, driveSession, toResponsesInput, toResponsesTools, fromResponses, sessionHealth, type ModelReply, type ToolOutcome, reserveDecision, residentsEnabled, running, settleRunning, shutdown, callModel } from "./run";
 import { isAgentBody } from "../../packages/world-sim/src/bodies";
 
 test("residents have unique names and bounded prompts that name the tool namespace", () => {
@@ -198,6 +198,8 @@ test("a shutdown settles each running session once, at its cost so far", async (
   expect(running.size).toBe(0);
   expect(await settleRunning(fake)).toBe(0);   // nothing is settled twice
   expect(settled.length).toBe(2);
+  expect(shutdown.settled).toBe(true);   // the session wrapper refuses new model calls from here on
+  shutdown.settled = false;
 });
 
 test("every model call carries a timeout signal", async () => {

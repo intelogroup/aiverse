@@ -382,9 +382,12 @@ async function reportHeartbeat(r: Resident, beat: { ok: boolean; calls: number; 
 /** Sessions running now, by resident: the booked day and the model cost so far, so a shutdown (deploy) can settle them instead
  *  of leaving each one's whole booking on the day. Whoever takes an entry out settles it, so a session is settled once. */
 export const running = new Map<string, { r: Resident; day: string; usd: number }>();
+/** Set once a shutdown has settled the running sessions: no further model call may start, since its cost would go uncounted. */
+export const shutdown = { settled: false };
 
 /** Settle every running session at its cost so far (the call in flight, if any, is not counted) and forget it. */
 export async function settleRunning(settleFn: (r: Resident, day: string, actual: number) => Promise<unknown> = settle): Promise<number> {
+  shutdown.settled = true;
   const open = [...running.values()];
   running.clear();
   await Promise.all(open.map((s) => settleFn(s.r, s.day, +s.usd.toFixed(5))));
@@ -403,6 +406,7 @@ async function session(r: Resident, token: string): Promise<{ usd: number; calls
     steps: STEPS,
     budgetUsd: SESSION_USD,
     callModel: async (messages, offered) => {
+      if (shutdown.settled) throw new Error("shutting down: no new model call after the sessions were settled");
       const reply = await callModel(messages, offered);
       const open = running.get(r.name);
       if (open) open.usd += reply.usd;
