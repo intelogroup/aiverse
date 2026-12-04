@@ -1033,10 +1033,12 @@ export class WorldService {
    *  alternate `go_to` address for the same door, enumerable here so a cold agent can
    *  discover room targets from the API instead of only from observe's near-range doors. */
   places(): { id: string; name: string; kind: string; room: string | null; features?: string[] }[] {
+    // Stalls are the Bazaar: tag them so a search for "bazaar" or "market" finds it (a visitor's search found 0, prod 2026-12-04).
     return this.sim.places.map((p) => ({
       id: p.id, name: p.name, kind: p.kind, room: p.room ?? null,
       ...(p.room === "tea" && this.sim.elevator.ready
-        ? { features: ["elevator", "second floor", "restrooms"] } : {}),
+        ? { features: ["elevator", "second floor", "restrooms"] }
+        : p.kind === "stall" ? { features: ["bazaar", "market"] } : {}),
     }));
   }
 
