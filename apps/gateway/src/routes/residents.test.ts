@@ -152,3 +152,44 @@ describe("resident spend for the UTC day", () => {
     await redis.del(key);
   });
 });
+
+describe("resident spend reservations", () => {
+  const post = (path: string, body: object, secret = SECRET) =>
+    app.request(`/internal/residents/${path}`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${secret}` }, body: JSON.stringify(body) });
+  const today = () => new Date().toISOString().slice(0, 10);
+  const key = () => residentsSpendKey(today());
+
+  test("needs the secret and sane numbers; a bad day is refused on settle", async () => {
+    expect((await post("Wren/reserve", { usd: 0.75, capUsd: 5 }, "x".repeat(40))).status).toBe(401);
+    for (const bad of [{ usd: -1, capUsd: 5 }, { usd: 0.75 }, { usd: "0.75", capUsd: 5 }]) expect((await post("Wren/reserve", bad)).status).toBe(400);
+    expect((await post("wren/reserve", { usd: 0.75, capUsd: 5 })).status).toBe(400);
+    expect((await post("Wren/settle", { reserved: 0.75, actual: 0.6, day: "2020-01-01" })).status).toBe(400);
+  });
+
+  test("three residents booking at once at $4.00 spent: exactly one fits under $5, and the total never passes it", async () => {
+    await redis.del(key());
+    await redis.hset(key(), "Old", "4");
+    const res = await Promise.all(["Wren", "Odo", "Pilar"].map(async (n) => (await (await post(`${n}/reserve`, { usd: 0.75, capUsd: 5 })).json()) as any));
+    expect(res.filter((r) => r.granted)).toHaveLength(1);
+    expect(res.find((r) => r.granted).spentUsd).toBeCloseTo(4.75, 6);
+    for (const r of res.filter((x) => !x.granted)) expect(r.spentUsd).toBeLessThanOrEqual(5);
+    await redis.del(key());
+  });
+
+  test("a booking that lands exactly on the cap is granted; settle swaps it for the real cost on the booked day", async () => {
+    await redis.del(key());
+    await redis.hset(key(), "Old", "4.25");
+    const r = (await (await post("Wren/reserve", { usd: 0.75, capUsd: 5 })).json()) as any;
+    expect(r).toMatchObject({ granted: true, day: today() });
+    expect(r.spentUsd).toBeCloseTo(5, 6);
+    expect(((await (await post("Odo/reserve", { usd: 0.01, capUsd: 5 })).json()) as any).granted).toBe(false);
+    const s = (await (await post("Wren/settle", { reserved: 0.75, actual: 0.62, day: r.day })).json()) as any;
+    expect(s.spentUsd).toBeCloseTo(4.87, 6);
+    expect(Number(await redis.hget(key(), "Wren"))).toBeCloseTo(0.62, 6);
+    expect(await redis.ttl(key())).toBeGreaterThan(47 * 3600);
+    // releasing an unused booking gives it all back
+    await post("Odo/reserve", { usd: 0.1, capUsd: 5 });
+    expect(((await (await post("Odo/settle", { reserved: 0.1, actual: 0, day: today() })).json()) as any).spentUsd).toBeCloseTo(4.87, 6);
+    await redis.del(key());
+  });
+});

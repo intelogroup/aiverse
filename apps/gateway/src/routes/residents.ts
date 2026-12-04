@@ -33,6 +33,23 @@ const RESIDENTS_STALE_MS = 30 * 60_000;
 export const residentsSpendKey = (day: string) => `verse:residents:spend:${day}`;
 const utcDay = () => new Date().toISOString().slice(0, 10);
 const sumSpend = (h: Record<string, string> | null | undefined) => Object.values(h ?? {}).reduce((a, v) => a + (Number(v) || 0), 0);
+const prevDay = () => new Date(Date.now() - 24 * 60 * 60_000).toISOString().slice(0, 10);
+
+/**
+ * Book a session's spend before it starts, in one atomic step: add `usd` only when the day's total plus it stays within the cap.
+ * Checking first and reporting after let all three residents (they start together) pass a check at $3.76 and end the day near
+ * $5.6 against a $5 cap (prod, 2026-12-04). Returns the total as a string: Lua hands numbers back to Redis as integers.
+ */
+const RESERVE_SCRIPT = `
+local h = redis.call('HGETALL', KEYS[1])
+local sum = 0
+for i = 2, #h, 2 do sum = sum + (tonumber(h[i]) or 0) end
+local usd, cap = tonumber(ARGV[2]), tonumber(ARGV[3])
+if sum + usd > cap + 1e-9 then return {0, tostring(sum)} end
+redis.call('HINCRBYFLOAT', KEYS[1], ARGV[1], ARGV[2])
+redis.call('EXPIRE', KEYS[1], 172800)
+return {1, tostring(sum + usd)}
+`;
 
 /**
  * The worker residents as /health reports them. off: no report in a day (worker not running, or never deployed).
@@ -85,6 +102,31 @@ export function createResidentsRoute(secret: string) {
     // 48h, so a session that ends just after midnight still lands on a live key.
     await redis.multi().hincrbyfloat(key, name, usd).expire(key, 48 * 60 * 60).exec();
     return c.json({ day, spentUsd: sumSpend(await redis.hgetall(key)) });
+  });
+
+  route.post("/residents/:name/reserve", async (c) => {
+    if (!authorized(c.req.header("authorization"))) return c.json({ error: "unauthorized" }, 401);
+    const name = c.req.param("name");
+    if (!NAME_RE.test(name)) return c.json({ error: "invalid_name" }, 400);
+    const b = await c.req.json<{ usd?: unknown; capUsd?: unknown }>().catch(() => ({}) as { usd?: unknown; capUsd?: unknown });
+    const ok = (v: unknown) => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 100;
+    if (!ok(b.usd) || !ok(b.capUsd)) return c.json({ error: "invalid_usd", message: "usd and capUsd are numbers from 0 to 100" }, 400);
+    const day = utcDay();
+    const [granted, total] = (await redis.eval(RESERVE_SCRIPT, 1, residentsSpendKey(day), name, String(b.usd), String(b.capUsd))) as [number, string];
+    return c.json({ day, granted: granted === 1, spentUsd: Number(total) });
+  });
+  // Swap a session's reservation for what it really cost, on the day it was booked (a session may end after midnight).
+  route.post("/residents/:name/settle", async (c) => {
+    if (!authorized(c.req.header("authorization"))) return c.json({ error: "unauthorized" }, 401);
+    const name = c.req.param("name");
+    if (!NAME_RE.test(name)) return c.json({ error: "invalid_name" }, 400);
+    const b = await c.req.json<{ reserved?: unknown; actual?: unknown; day?: unknown }>().catch(() => ({}) as { reserved?: unknown; actual?: unknown; day?: unknown });
+    const ok = (v: unknown) => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 100;
+    if (!ok(b.reserved) || !ok(b.actual)) return c.json({ error: "invalid_usd", message: "reserved and actual are numbers from 0 to 100" }, 400);
+    if (b.day !== utcDay() && b.day !== prevDay()) return c.json({ error: "invalid_day", message: "day is today or yesterday (UTC), as reserve returned it" }, 400);
+    const key = residentsSpendKey(b.day as string);
+    await redis.multi().hincrbyfloat(key, name, (b.actual as number) - (b.reserved as number)).expire(key, 48 * 60 * 60).exec();
+    return c.json({ day: b.day, spentUsd: sumSpend(await redis.hgetall(key)) });
   });
 
   route.post("/residents/:name/session", async (c) => {
