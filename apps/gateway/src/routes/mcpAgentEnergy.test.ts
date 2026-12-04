@@ -24,6 +24,10 @@ const fakeSim: SimClient = {
       if (!bodies.has(parts[1])) return Response.json({ error: "no_body" }, { status: 404 });
       if (method === "POST" && parts[2] === "act") {
         const b = JSON.parse(rawBody ?? "{}") as { id: string; action: unknown };
+        // The sim refuses a handle it cannot see on the spot: a 202 whose record is already settled with ok false.
+        if ((b.action as { body?: string } | null)?.body === "b-deadbeef") {
+          return Response.json({ act: { id: b.id, action: b.action, state: "settled", startedAt: 0, outcome: { ok: false, status: "unavailable", detail: "not_visible: no such body in sight" } } }, { status: 202 });
+        }
         return Response.json({ act: { id: b.id, action: b.action, state: "running", startedAt: 0 } }, { status: 202 });
       }
     }
@@ -85,6 +89,19 @@ describe("agent MCP energy (Phase 2)", () => {
     expect(acted.energy).toBe(96);
     const who = toolJson((await callTool(o.agentToken, "agent_whoami")).body);
     expect(who.self.energy).toBe(96);
+  });
+
+  test("an act the sim refuses on the spot (not_visible) costs no energy", async () => {
+    const o = await ownerWithAgent("StaleBot");
+    await startVisit(o.session, o.agentId);
+    await callTool(o.agentToken, "body_attach", {});
+    await setEnergy(o.agentId, 70);
+    const refused = toolJson((await callTool(o.agentToken, "world_act", { action: { type: "go_to", body: "b-deadbeef" } })).body);
+    expect(refused.act.outcome.detail).toContain("not_visible");
+    expect(refused.energyDelta).toBeUndefined();
+    expect(await energyOf(o.agentId)).toBe(70);
+    const walked = toolJson((await callTool(o.agentToken, "world_act", { action: { type: "go_to", place: "plaza" } })).body);
+    expect(walked.energy).toBe(66);
   });
 
   test("at zero energy world_act is refused exhausted, but world_rest and world_use still work", async () => {
