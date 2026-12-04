@@ -2,6 +2,13 @@ import { env } from "@aiverse/shared/env";
 import { log } from "../util/log";
 import { redis } from "../redis/client";
 
+/** No provider call may hang a request or a native tick: a provider that stalls is aborted after this (default 60 s),
+ *  which each provider's catch turns into its usual null. */
+export function llmTimeoutMs(): number {
+  const v = Number(process.env.LLM_TIMEOUT_MS);
+  return Number.isFinite(v) && v > 0 ? v : 60_000;
+}
+
 export interface LLMResult {
   content: string;
   // Real cost of this call (prompt + completion tokens), so the caller can
@@ -58,6 +65,7 @@ export class OpenRouterProvider implements LLMProvider {
       try {
         const res = await this.fetchImpl("https://openrouter.ai/api/v1/chat/completions", {
           method: "POST",
+          signal: AbortSignal.timeout(llmTimeoutMs()),
           headers: {
             Authorization: `Bearer ${this.apiKey}`,
             "Content-Type": "application/json",
@@ -110,6 +118,7 @@ export class OllamaProvider implements LLMProvider {
     try {
       const res = await fetch(`${baseUrl}/api/chat`, {
         method: "POST",
+        signal: AbortSignal.timeout(llmTimeoutMs()),
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           model,
@@ -155,6 +164,7 @@ export class OpenAIProvider implements LLMProvider {
     try {
       const res = await this.fetchImpl("https://api.openai.com/v1/chat/completions", {
         method: "POST",
+        signal: AbortSignal.timeout(llmTimeoutMs()),
         headers: {
           Authorization: `Bearer ${this.apiKey}`,
           "Content-Type": "application/json",
@@ -196,6 +206,7 @@ export class ZaiProvider implements LLMProvider {
     try {
       const res = await fetch("https://api.z.ai/api/paas/v4/chat/completions", {
         method: "POST",
+        signal: AbortSignal.timeout(llmTimeoutMs()),
         headers: {
           Authorization: `Bearer ${key}`,
           "Content-Type": "application/json",
