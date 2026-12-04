@@ -58,8 +58,10 @@ export interface HeardMsg {
   /** The speaker's display name: revealed only by speaking within earshot. */
   name: string;
   text: string;
-  /** True only when the speaker addressed this listener with `to`. */
+  /** True when the speaker addressed this listener with `to`, or answered (without `to`) a line this listener addressed to them. */
   toYou: boolean;
+  /** Set on a toYou line that is an answer without `to`. A reply never opens a reply window of its own, so a chat stays one hop. */
+  reply?: true;
   untrusted: true;
 }
 
@@ -68,7 +70,7 @@ export interface SayEvent { seq: number; n: number; text: string; t: number }
 
 /** Heard lines kept per body, and how long (simulation seconds). */
 const HEARD_KEEP = 20, HEARD_TTL_S = 60, SAY_STREAM_TTL_S = 6, TALK_S = 2;
-/** A line with no `to`, said within this long after someone addressed the speaker, is their reply: it reaches them as toYou.
+/** A line with no `to`, said within this long after someone addressed the speaker with `to`, is their reply: it reaches them as toYou + reply.
  *  Residents answered a visitor without `to` and the visitor read both answers as toYou:false (prod, 2026-12-04). */
 const REPLY_WINDOW_S = 30;
 /** Acting on a handle (face, go_to, say to) needs the body in range with a clear line, not in the view cone: you can turn your
@@ -832,7 +834,7 @@ export class WorldService {
   /** True when `otherId` addressed the speaker (session `s`) within REPLY_WINDOW_S: an unaddressed line now is the reply. */
   private addressedMeRecently(s: Session, otherId: string): boolean {
     const from = this.handleFor(s, otherId);
-    return s.heard.some((m) => m.toYou && m.from === from && this.sim.t - m.t <= REPLY_WINDOW_S);
+    return s.heard.some((m) => m.toYou && !m.reply && m.from === from && this.sim.t - m.t <= REPLY_WINDOW_S);
   }
 
   /** Speech is instant: it settles at once. Everyone within earshot with a clear line gets it; `to` makes it addressed, not private. */
@@ -856,8 +858,8 @@ export class WorldService {
     for (const h of this.sim.hearers(agentId, SAY_RANGE_M)) {
       const l = this.sessions.get(h.id);
       if (!l) continue;
-      const toYou = h.id === addressee || (addressee === null && to === undefined && this.addressedMeRecently(s, h.id));
-      l.heard.push({ seq, t, from: this.handleFor(l, agentId), name: name ?? "someone", text, toYou, untrusted: true });
+      const reply = h.id !== addressee && addressee === null && to === undefined && this.addressedMeRecently(s, h.id);
+      l.heard.push({ seq, t, from: this.handleFor(l, agentId), name: name ?? "someone", text, toYou: h.id === addressee || reply, ...(reply && { reply: true as const }), untrusted: true });
       while (l.heard.length > HEARD_KEEP) l.heard.shift();
       heardBy++;
       if (h.id === addressee) {

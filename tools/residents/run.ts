@@ -8,8 +8,8 @@
 //
 //   GATEWAY_URL=http://localhost:4100 RESIDENTS_SECRET=<same as the gateway's> OPENAI_API_KEY=... bun tools/residents/run.ts   # or OPENROUTER_API_KEY with an openrouter/ model
 //
-// Env: RESIDENT_MODEL (default openai/gpt-6-luna; a provider/model id, openai/ or openrouter/), RESIDENT_NAMES (comma list, default all),
-// RESIDENT_DAILY_USD (cost cap across residents, default 3), RESIDENT_STEPS (tool calls per session, default 40), RESIDENT_SESSION_USD (spend per session, default 0.6), RESIDENT_PAUSE_S.
+// Env: RESIDENTS_ENABLED ("1" to run; anything else keeps the worker idle with no model calls), RESIDENT_MODEL (default openai/gpt-6-luna; a provider/model id, openai/ or openrouter/), RESIDENT_NAMES (comma list, default all),
+// RESIDENT_DAILY_USD (cost cap across residents, default 3), RESIDENT_STEPS (tool calls per session, default 40), RESIDENT_SESSION_USD (spend per session, default 0.6), RESIDENT_RESERVE_USD (booked against the day before a session, default session + 0.15), RESIDENT_PAUSE_S.
 // OPENAI_BASE_URL / OPENROUTER_BASE_URL override the provider endpoints (local testing against a stub).
 const GATEWAY = process.env.GATEWAY_URL ?? "http://localhost:4100";
 const MODEL = process.env.RESIDENT_MODEL ?? "openai/gpt-6-luna";
@@ -19,6 +19,9 @@ const KEY_VAR = PROVIDER === "openai" ? "OPENAI_API_KEY" : "OPENROUTER_API_KEY";
 const DAILY_USD = Number(process.env.RESIDENT_DAILY_USD ?? 3);
 const STEPS = Number(process.env.RESIDENT_STEPS ?? 40);
 const SESSION_USD = Number(process.env.RESIDENT_SESSION_USD ?? 0.6);
+// A session stops at its budget only after the call that crosses it, so real sessions ran 0.58-0.69 against 0.6: the booking
+// needs headroom, or settling a session pushes the day past the cap the booking was meant to hold.
+const RESERVE_USD = Number(process.env.RESIDENT_RESERVE_USD ?? SESSION_USD + 0.15);
 const PAUSE_S = Number(process.env.RESIDENT_PAUSE_S ?? 20);
 const SESSION_TIMEOUT_MS = 5 * 60_000;
 // A resident turn carries reasoning plus tool-call arguments, so it needs more room than the gateway's 300-token native
@@ -47,12 +50,15 @@ export function promptFor(r: Resident, steps = STEPS): string {
 }
 
 /**
- * Whether a resident may start a session, given the day's spend the gateway reported. The spend lives in the gateway's Redis
- * (Render gives this worker no disk), and an unknown spend means wait, never $0: a restart must not hand out a fresh day.
+ * Whether a resident may start a session, from the gateway's answer to a booking. The spend lives in the gateway's Redis (Render
+ * gives this worker no disk). Anything but a clear answer means wait, never run: a 404 is a gateway older than this worker (they
+ * deploy together and the worker may start first), and a restart must not hand out a fresh day.
  */
-export function capDecision(spentUsd: number | null, capUsd: number): "run" | "cap" | "unknown" {
-  if (spentUsd === null || !Number.isFinite(spentUsd)) return "unknown";
-  return spentUsd >= capUsd ? "cap" : "run";
+export function reserveDecision(status: number | null, body: unknown): "run" | "cap" | "unknown" {
+  if (status !== 200 || typeof body !== "object" || body === null) return "unknown";
+  const b = body as { granted?: unknown; day?: unknown };
+  if (typeof b.day !== "string") return "unknown";
+  return b.granted === true ? "run" : b.granted === false ? "cap" : "unknown";
 }
 
 const internal = (path: string, init?: RequestInit) =>
@@ -62,22 +68,25 @@ const internal = (path: string, init?: RequestInit) =>
     signal: AbortSignal.timeout(10_000),
   });
 
-/** The residents' spend so far this UTC day, or null when the gateway cannot say (down, or older than this worker). */
-async function spentToday(): Promise<number | null> {
+/** Book RESERVE_USD against the day, atomically under the cap, before a session starts (checking first raced: all three residents
+ *  start together, so all passed a check and the day overshot the cap). */
+async function reserve(r: Resident): Promise<{ go: "run" | "cap" | "unknown"; day?: string; spentUsd?: number }> {
   try {
-    const res = await internal("spend");
-    return res.ok ? Number(((await res.json()) as { spentUsd?: unknown }).spentUsd) : null;
-  } catch { return null; }
+    const res = await internal(`${r.name}/reserve`, { method: "POST", body: JSON.stringify({ usd: RESERVE_USD, capUsd: DAILY_USD }) });
+    const body = res.ok ? await res.json().catch(() => null) : null;
+    const go = reserveDecision(res.status, body);
+    return { go, ...(go !== "unknown" && { day: (body as { day: string }).day, spentUsd: Number((body as { spentUsd?: unknown }).spentUsd) }) };
+  } catch { return { go: "unknown" }; }
 }
 
-/** Adds one session's spend once (never from the heartbeat, which repeats). A lost report is logged: the cap would undercount. */
-async function reportSpend(r: Resident, usd: number): Promise<number | null> {
+/** Swap the booking for the session's real cost, on the day it was booked. A lost settle is logged: the day keeps the booking. */
+async function settle(r: Resident, day: string, actual: number): Promise<number | null> {
   try {
-    const res = await internal(`${r.name}/spend`, { method: "POST", body: JSON.stringify({ usd }) });
+    const res = await internal(`${r.name}/settle`, { method: "POST", body: JSON.stringify({ reserved: RESERVE_USD, actual, day }) });
     if (res.ok) return Number(((await res.json()) as { spentUsd?: unknown }).spentUsd);
-    console.log(JSON.stringify({ event: "resident_spend_lost", name: r.name, usd, status: res.status }));
+    console.log(JSON.stringify({ event: "resident_spend_lost", name: r.name, usd: actual, status: res.status }));
   } catch (err) {
-    console.log(JSON.stringify({ event: "resident_spend_lost", name: r.name, usd, error: String(err).slice(0, 200) }));
+    console.log(JSON.stringify({ event: "resident_spend_lost", name: r.name, usd: actual, error: String(err).slice(0, 200) }));
   }
   return null;
 }
@@ -378,13 +387,25 @@ async function session(r: Resident, token: string): Promise<{ usd: number; calls
   });
 }
 
+/** The residents run only when RESIDENTS_ENABLED is "1": off by default, so stopping their spend is a code default, not a dashboard click. */
+export function residentsEnabled(env: Record<string, string | undefined> = process.env): boolean {
+  return env.RESIDENTS_ENABLED === "1";
+}
+
 async function main() {
+  if (!residentsEnabled()) {
+    // Stay up and idle (an exit would make Render restart the worker in a loop): no session, no model call, no spend.
+    // Turn the cast back on by setting RESIDENTS_ENABLED=1 on the aiverse-residents service.
+    console.log(JSON.stringify({ event: "residents_disabled", hint: "set RESIDENTS_ENABLED=1 to run the residents" }));
+    setInterval(() => console.log(JSON.stringify({ event: "residents_disabled" })), 6 * 60 * 60_000);
+    return;
+  }
   if (PROVIDER !== "openai" && PROVIDER !== "openrouter") throw new Error(`RESIDENT_MODEL must start with openai/ or openrouter/ (got ${MODEL})`);
   if (!process.env[KEY_VAR]) throw new Error(`set ${KEY_VAR}`);
   if (!process.env.RESIDENTS_SECRET) throw new Error("set RESIDENTS_SECRET to the aiverse-gateway service's RESIDENTS_SECRET");
   const want = process.env.RESIDENT_NAMES?.split(",").map((x) => x.trim());
   const roster = RESIDENTS.filter((r) => !want || want.includes(r.name));
-  console.log(JSON.stringify({ event: "residents_start", model: MODEL, residents: roster.map((r) => r.name), capUsd: DAILY_USD }));
+  console.log(JSON.stringify({ event: "residents_start", model: MODEL, residents: roster.map((r) => r.name), capUsd: DAILY_USD, reserveUsd: RESERVE_USD }));
   // Sleeps longer than /health's 30-min stale window, so the last session's outcome is re-sent every 10 min while a resident waits.
   const rest = async (r: Resident, ms: number, last: ReturnType<typeof sessionHealth> | null) => {
     for (let left = ms; left > 0; left -= 10 * 60_000) {
@@ -395,24 +416,31 @@ async function main() {
   await Promise.all(roster.map(async (r) => {
     let last: ReturnType<typeof sessionHealth> | null = null;
     for (;;) {
-      const spent = await spentToday();
-      const go = capDecision(spent, DAILY_USD);
-      if (go !== "run") {
-        console.log(JSON.stringify(go === "cap" ? { event: "residents_cap_reached", name: r.name, spentToday: spent } : { event: "resident_spend_unknown", name: r.name }));
+      const booked = await reserve(r);
+      if (booked.go !== "run") {
+        console.log(JSON.stringify(booked.go === "cap" ? { event: "residents_cap_reached", name: r.name, spentToday: booked.spentUsd } : { event: "resident_spend_unknown", name: r.name }));
         await rest(r, 10 * 60_000, last);
         continue;
       }
+      const day = booked.day!;
+      let started = false;
       try {
         // A refusal (secret mismatch, gateway not deployed yet) is logged and retried after the pause: the worker and the gateway
         // deploy from the same commit, and the worker may start first.
         const me = await residentSession(r);
+        started = true;
         const res = await session(r, me.token);
-        const total = await reportSpend(r, +res.usd.toFixed(5));
+        const usd = +res.usd.toFixed(5);
+        if (usd > RESERVE_USD) console.log(JSON.stringify({ event: "resident_reservation_exceeded", name: r.name, usd, reservedUsd: RESERVE_USD }));
+        const total = await settle(r, day, usd);
         if (res.calls < 10) console.log(JSON.stringify({ event: "resident_tools_missing", name: r.name, calls: res.calls }));   // the model came back without using its tools; the next session retries
         console.log(JSON.stringify({ event: "resident_session", name: r.name, calls: res.calls, usd: +res.usd.toFixed(5), spentToday: total === null ? null : +total.toFixed(4), tools: res.tools, errors: res.errors, said: res.said }));
         last = sessionHealth(res);
         await reportHeartbeat(r, last);
       } catch (err) {
+        // No model call yet: give the booking back, or a failing session start (every PAUSE_S) would eat the day's budget and hide
+        // the real error behind residents_cap_reached. A session that threw midway keeps it: what it spent is unknown.
+        if (!started) await settle(r, day, 0);
         console.log(JSON.stringify({ event: "resident_error", name: r.name, error: String(err).slice(0, 200) }));
         last = sessionHealth(null, String(err));
         await reportHeartbeat(r, last);

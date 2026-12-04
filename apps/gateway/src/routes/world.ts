@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { refusedAtOnce } from "../world/actOutcome";
 import { z } from "zod";
 import { eq } from "drizzle-orm";
 import { agents, agentWallets } from "@aiverse/shared/schema";
@@ -364,7 +365,8 @@ export function createWorldRoute(sim: SimClient, look?: LookClient | null, seeOp
     }
     // Only the named fields cross; anything else the agent sent stays here.
     const r = await forward(c, agentId, "POST", `/bodies/${agentId}/act`, JSON.stringify({ id: b.id, action: b.action, name }));
-    if (r.status === 202) await consumeVisitAction(agentId);
+    // A 202 the sim settled ok:false on the spot moved nothing: it uses no visit action (the body is cloned: r is forwarded below).
+    if (r.status === 202 && !refusedAtOnce(await r.clone().json().catch(() => null))) await consumeVisitAction(agentId);
     if (isStallUse(b.action) && r.ok) {
       // Keep polling even if the client does not poll. The sim publishes proof at mouth contact.
       const deadline = Date.now() + MAX_WAIT_MS;

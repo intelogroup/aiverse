@@ -1,4 +1,5 @@
 import { cabinInvitationsEnabled } from "../world/simClient";
+import { refusedAtOnce } from "../world/actOutcome";
 import { Hono } from "hono";
 import { randomBytes } from "node:crypto";
 import { and, eq, isNull } from "drizzle-orm";
@@ -93,12 +94,6 @@ function fail(text: string): CallToolResult {
 }
 const okJson = (data: unknown): CallToolResult => ok(JSON.stringify(data));
 
-/** The sim refused the act on the spot (not_visible, exhausted, wrong mode): it settled with ok false and nothing moved, so it
- *  costs no energy. A visitor paid 4 energy for each go_to at a body that had moved away (prod, 2026-12-04). */
-export function refusedAtOnce(data: unknown): boolean {
-  const act = (data as { act?: { state?: unknown; outcome?: { ok?: unknown } } } | null)?.act;
-  return act?.state === "settled" && act.outcome?.ok === false;
-}
 
 const agentIdArg = z
   .string()
