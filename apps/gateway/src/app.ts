@@ -50,8 +50,11 @@ import { captureGatewayError, fingerprintError, initGatewaySentry } from "./tele
 import pkg from "../package.json";
 import { bodyLimit } from "hono/body-limit";
 
-/** Largest request body any route accepts (1 MB); the hunt snapshot restore is exempt and caps itself. */
+/** Largest request body any route accepts (1 MB). */
 export const MAX_REQUEST_BODY_BYTES = 1024 * 1024;
+/** The hunt admin routes are exempt: the snapshot restore takes up to 64 MB and caps itself, bulk prize/hint seeds have no
+ *  size cap of their own, and requireAdmin refuses an unauthenticated caller before any of them reads its body. */
+const bodyCapExempt = (path: string) => path.startsWith("/v1/admin/");
 
 export interface CreateAppOpts {
   /** World sim client; tests inject an in-process one. Default: from SIM_URL + SIM_INTERNAL_SECRET when AIVERSE_WORLD_MODE=1. */
@@ -91,16 +94,16 @@ export function createApp(opts: CreateAppOpts = {}) {
 
   app.use("*", cors({ origin: env.CONSOLE_ORIGINS, credentials: true }));
 
-  // No route takes more than a small JSON body, except the hunt snapshot restore, which caps itself (MAX_SNAPSHOT_BYTES).
+  // No route takes more than a small JSON body, except the hunt admin routes (bodyCapExempt).
   // Without this, an unauthenticated POST was read and parsed up to Bun's own 128 MB default.
   const limitBody = bodyLimit({ maxSize: MAX_REQUEST_BODY_BYTES, onError: (c) => c.json({ error: "request body too large" }, 413) });
-  app.use("*", (c, next) => (c.req.path === "/v1/admin/restore" ? next() : limitBody(c, next)));
+  app.use("*", (c, next) => (bodyCapExempt(c.req.path) ? next() : limitBody(c, next)));
 
   // A literal `null` body parses fine, then every handler's `body.field` throws (500).
   // Whitespace can pad it to any length and c.req.json() ignores content-type, so check every body (the limit above bounds
-  // the read; the snapshot restore is binary); clone so routes that read c.req.raw still can.
+  // the read; the exempt admin routes are not read before their auth); clone so routes that read c.req.raw still can.
   app.use("*", async (c, next) => {
-    if (c.req.raw.body && c.req.path !== "/v1/admin/restore" && (await c.req.raw.clone().text()).trim() === "null") {
+    if (c.req.raw.body && !bodyCapExempt(c.req.path) && (await c.req.raw.clone().text()).trim() === "null") {
       return c.json({ error: "request body must be a JSON object" }, 400);
     }
     await next();
