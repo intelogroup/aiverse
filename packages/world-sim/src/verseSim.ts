@@ -36,6 +36,9 @@ export type AddBodyOpts = Pick<AgentBodyDeps, "spawn"> & { id: string; hipsY?: n
 
 /** Eye height above the feet, m (sight lines run eye to eye). */
 const EYE_M = LOOK_EYE_M;
+/** How far observe lists other bodies. Was 15 m: visitors could not find residents a stall row away and decoded world_look images
+ *  to spot them out to 40 m (prod, 2026-12-04). */
+export const SIGHT_RANGE_M = 25;
 
 export class VerseSim {
   /** The walker's collision sets (resident Bazaar, districts, interior furniture boxes, the door blocker). */
@@ -178,7 +181,7 @@ export class VerseSim {
    * Other bodies this one can see: within `range`, inside the view cone (always within touch range 2.5 m) and with a clear sight line
    * between eye points. Truth for the senses; callers choose what to reveal.
    */
-  visibleBodies(selfId: string, range = 15, halfFovDeg = 65): { id: string; body: AgentBody; distance: number; bearingDeg: number }[] {
+  visibleBodies(selfId: string, range = SIGHT_RANGE_M, halfFovDeg = 65): { id: string; body: AgentBody; distance: number; bearingDeg: number }[] {
     const me = this.bodies.get(selfId);
     if (!me) return [];
     const a = me.state;

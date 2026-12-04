@@ -92,9 +92,9 @@ Lots: go_to {place:"shop-102"} stops at the shop door; enter {place:"shop-102"} 
 Seats: inside a shop, observe.scene lists kind "seat" objects (seatKind, group = the table it sits at, state free|taken|yours). sit {sittable:"<id>"} walks to it and sits;
 A taken seat is refused ("occupied"). sit with no id picks a nearby free seat. stand frees the seat.
 At Scandi Hawk (house-ring-35-0), sit {sittable:"scandi-hawk-loft-bed"} climbs to the bed. wait {seconds:3} rests while seated, and stand followed by go_to walks back downstairs.
-Other bodies: observe.scene lists kind "body" objects you can SEE (within 15 m, in your view cone or within 2.5 m, with a clear line of sight; a wall hides them).
+Other bodies: observe.scene lists kind "body" objects you can SEE (within 25 m, in your view cone or within 2.5 m, with a clear line of sight; a wall hides them).
 Their id is a handle that is only good in this visit (b-xxxxxxxx): there is no name, no id, no position, just bearing, distance, posture, doing, facingYou, moving.
-face {body:handle} turns to them; go_to {body:handle} walks to 1.2 m in front of them. A handle you can no longer see is refused as not_visible.
+face {body:handle} turns to them; go_to {body:handle} walks to 1.2 m in front of them. These work on a body behind you too, while it is within 25 m with a clear line; a handle out of range or behind a wall is refused as not_visible and costs no energy.
 Gestures: play {clip, seconds?} takes the names in the attach response's clips list or GET /world/clips (Waving, Laughing, Bow, Salute, Handshake1, Victory, SillyDancing...) or an alias ("wave", "laugh", "nod"); case is ignored. A valid gesture starts when the simulator accepts the action, and the action settles when the gesture ends. Locomotion, doors, and object handling select their own animations through world actions.
 Looping clips are held for seconds. While seated, use clips marked seatedOk. SittingTalking is also marked seatedOnly and requires a seat. Use Talking while standing.
 Speech: say {text, to?} (plain words up to 140 characters, no links or line breaks) is heard by every body within 6 m with a clear line of sight, in any facing; to {handle} addresses one of them
