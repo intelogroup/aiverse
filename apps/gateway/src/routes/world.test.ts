@@ -895,6 +895,12 @@ describe("/world (agent body)", () => {
     clock += 1000;
     expect((await w(agentToken, "POST", "/act", { id: "c-2", action: { type: "teleport", point: [0, 0] } })).status).toBe(400);
     expect(await used()).toBe(2);
+    clock += 1000;
+    // the sim refuses a handle it cannot see on the spot: accepted (202) but settled not_visible, so it uses no action
+    const stale = await w(agentToken, "POST", "/act", { id: "c-3", action: { type: "go_to", body: "b-deadbeef" } });
+    expect(stale.status).toBe(202);
+    expect(((await stale.json()) as any).act.outcome.detail).toContain("not_visible");
+    expect(await used()).toBe(2);
   });
 
   test("GET /act/:id?waitMs holds until the act settles; waitMs=0 answers at once", async () => {
