@@ -1,5 +1,5 @@
-import { expect, test } from "bun:test";
-import { promptFor, RESIDENTS, sessionRefusal, mcpToolsToOpenAI, costUsd, driveSession, toResponsesInput, toResponsesTools, fromResponses, sessionHealth, type ModelReply, type ToolOutcome, reserveDecision, residentsEnabled } from "./run";
+import { expect, spyOn, test } from "bun:test";
+import { promptFor, RESIDENTS, sessionRefusal, mcpToolsToOpenAI, costUsd, driveSession, toResponsesInput, toResponsesTools, fromResponses, sessionHealth, type ModelReply, type ToolOutcome, reserveDecision, residentsEnabled, running, settleRunning, shutdown, callModel } from "./run";
 import { isAgentBody } from "../../packages/world-sim/src/bodies";
 
 test("residents have unique names and bounded prompts that name the tool namespace", () => {
@@ -185,4 +185,31 @@ test("residentsEnabled: off unless RESIDENTS_ENABLED is exactly 1", () => {
   expect(residentsEnabled({ RESIDENTS_ENABLED: "0" })).toBe(false);
   expect(residentsEnabled({ RESIDENTS_ENABLED: "true" })).toBe(false);
   expect(residentsEnabled({ RESIDENTS_ENABLED: "1" })).toBe(true);
+});
+
+test("a shutdown settles each running session once, at its cost so far", async () => {
+  const [a, b] = RESIDENTS;
+  running.set(a.name, { r: a, day: "2026-12-04", usd: 0.123456 });
+  running.set(b.name, { r: b, day: "2026-12-03", usd: 0 });
+  const settled: [string, string, number][] = [];
+  const fake = async (r: { name: string }, day: string, actual: number) => { settled.push([r.name, day, actual]); };
+  expect(await settleRunning(fake)).toBe(2);
+  expect(settled).toEqual([[a.name, "2026-12-04", 0.12346], [b.name, "2026-12-03", 0]]);
+  expect(running.size).toBe(0);
+  expect(await settleRunning(fake)).toBe(0);   // nothing is settled twice
+  expect(settled.length).toBe(2);
+  expect(shutdown.settled).toBe(true);   // the session wrapper refuses new model calls from here on
+  shutdown.settled = false;
+});
+
+test("every model call carries a timeout signal", async () => {
+  const spy = spyOn(globalThis, "fetch").mockImplementation((async () =>
+    Response.json({ choices: [{ message: { content: "hi" } }], usage: {}, output: [] })) as unknown as typeof fetch);
+  try {
+    await callModel([{ role: "user", content: "hi" }], []);
+    const init = spy.mock.calls[0]![1] as RequestInit;
+    expect(init.signal).toBeInstanceOf(AbortSignal);
+  } finally {
+    spy.mockRestore();
+  }
 });

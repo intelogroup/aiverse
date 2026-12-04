@@ -1,5 +1,6 @@
 import { db } from "../db/client";
 import { securityEvents } from "@aiverse/shared/schema";
+import { logError } from "./log";
 
 // Append-only — never UPDATE/DELETE. One row per security-relevant action.
 // actorType: agent|owner|system, actorId: agentId or ownerId or "system"
@@ -22,7 +23,8 @@ export async function audit(params: {
       targetAgentId: params.targetAgentId ?? undefined,
       metadata: params.metadata ?? {},
     });
-  } catch {
-    // audit must never break the primary flow — log and continue
+  } catch (err) {
+    // audit must never break the primary flow — log and continue (a dropped security row must at least leave a trace)
+    logError("audit_write_failed", err, { auditEvent: params.event, actorType: params.actorType, actorId: params.actorId });
   }
 }

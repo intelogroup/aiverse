@@ -271,6 +271,32 @@ describe("sim internal API", () => {
     await call("DELETE", `/bodies/${LID}`);
   });
 
+  test("a body leaving by DELETE or by its deadline leaves no rate buckets behind", async () => {
+    const before = app.rateBucketCount();
+    const ids = ["44444444-4444-4444-8444-444444444444", "55555555-5555-4555-8555-555555555555"];
+    for (const id of ids) {
+      expect((await call("POST", "/bodies", { agentId: id, expiresAtMs: clock + 5_000 })).status).toBe(201);
+      await call("GET", `/bodies/${id}`);
+      await call("POST", `/bodies/${id}/look`, {});
+      await call("POST", `/bodies/${id}/act`, { id: "w-1", action: { type: "wait", seconds: 1 } });
+    }
+    expect(app.rateBucketCount()).toBe(before + 6);
+    await call("DELETE", `/bodies/${ids[0]}`);
+    expect(app.rateBucketCount()).toBe(before + 3);
+    clock += 6_000;
+    app.expire();
+    expect(app.rateBucketCount()).toBe(before);
+  });
+
+  test("a body declared larger than the limit is refused before it is read", async () => {
+    const r = await app.fetch(new Request("http://sim/bodies", {
+      method: "POST",
+      headers: { authorization: `Bearer ${SECRET}`, "x-sim-api": String(SIM_API_VERSION), "content-type": "application/json", "content-length": "999999" },
+      body: "{}",
+    }));
+    expect(r.status).toBe(413);
+  });
+
   test("sit with a made-up sittable says to leave it out and where seat ids come from", async () => {
     clock += 10_000;
     await call("POST", "/bodies", { agentId: AID, expiresAtMs: clock + 60_000 });

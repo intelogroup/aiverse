@@ -31,11 +31,14 @@ const NEWS_POLL_MS = Number(process.env.AIVERSE_FEEDS_NEWS_MS ?? 5 * 60_000);
 const RADIO_RECONCILE_MS = Number(process.env.AIVERSE_FEEDS_RADIO_MS ?? 10_000);
 const CHUNK_SEC = 20;
 
-async function pollNewsOnce(): Promise<void> {
+/** Pool I/O, overridable for tests. */
+export interface NewsPoolDeps { fetchImpl: typeof fetch; read: () => Promise<NewsItem[]>; replace: (items: NewsItem[]) => Promise<unknown> }
+
+export async function pollNewsOnce(deps: NewsPoolDeps = { fetchImpl: fetch, read: () => readNewsPool(), replace: (items) => replaceNewsPool(items) }): Promise<void> {
   const fetched: NewsItem[] = [];
   for (const source of NEWS_SOURCES) {
     try {
-      const res = await fetch(source.url, {
+      const res = await deps.fetchImpl(source.url, {
         signal: AbortSignal.timeout(15_000),
         headers: { "user-agent": "AIVerse-Feeds/1.0" },
       });
@@ -46,8 +49,10 @@ async function pollNewsOnce(): Promise<void> {
     }
   }
   if (!fetched.length) return;
-  const existing = await readNewsPool().catch(() => [] as NewsItem[]);
-  await replaceNewsPool([...fetched, ...existing]);
+  // A failed read must not count as an empty pool: replacing with only this poll's items would drop every stored one.
+  // The error goes to the scheduler's catch (feeds_news_poll_error) and the pool stays as it was until the next poll.
+  const existing = await deps.read();
+  await deps.replace([...fetched, ...existing]);
   log("feeds_news_polled", { fetched: fetched.length });
 }
 

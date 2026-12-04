@@ -10,7 +10,7 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.0",
     "three": "^0.170.0",
-    "zod": "^4.5.4"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@types/three": "^0.170.0"

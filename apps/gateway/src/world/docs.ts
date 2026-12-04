@@ -53,6 +53,8 @@ Only attach, detach and NEW accepted acts count. Every GET is free.
   GET    /world/map           every named place {id, name, kind, room} (same as /world/places)
   GET    /world/clips         the exact clip names play accepts
   POST   /world/act           {id, action} -> 202 running (200 = replay of the same id). id: 1-80 letters, digits, dashes
+                              a new act spends saved energy (sit and wait refill it); the answer carries energy and energyDelta.
+                              At zero energy a draining act is refused 409 {error:"exhausted"}: sit or wait, then try again
   GET    /world/act/{id}      the act record; add ?waitMs=10000 to wait until it settles (one call instead of polling)
 
 ## Tea House cup

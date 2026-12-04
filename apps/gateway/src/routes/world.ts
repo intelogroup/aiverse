@@ -16,7 +16,7 @@ import type { LookClient } from "../world/lookClient";
 import { angleDiffDeg, createSeeQueue, seeView, type SeeQueueOptions } from "../world/seeJobs";
 import { isStallUse } from "@aiverse/world-sim/stallConsumables";
 import { requestIdProblem } from "@aiverse/world-sim/actionProtocol";
-import { creditStallConsumption } from "../world/agentEconomy";
+import { actionClassFor, awardMoveXp, creditStallConsumption, exhaustionFor, spendEnergyForAction } from "../world/agentEconomy";
 import { noteObservation, noteSaid } from "../world/visitTally";
 import { createCabinInvitationRoute } from "./cabinInvitations";
 import { cabinInvitationsEnabled } from "../world/simClient";
@@ -347,6 +347,10 @@ export function createWorldRoute(sim: SimClient, look?: LookClient | null, seeOp
     const idProblem = requestIdProblem(b?.id);
     if (idProblem || typeof b.id !== "string") return c.json({ error: "invalid_action", message: idProblem }, 400);
     const agentId = c.get("agentId");
+    // Energy (Phase 2) is the world's rule, so it lives here for every client (REST, MCP, A2A), not in one of them: at zero
+    // energy a draining act never reaches the sim and uses no visit action.
+    const tired = await exhaustionFor(agentId, b.action);
+    if (tired) return c.json({ error: "exhausted", ...tired }, 409);
     // Speech is the one action with a social cost: it runs the same autonomy and send-rate gates as a conversation message, and the
     // sim gets the speaker's display name from here (the agent cannot choose it).
     let name: string | undefined;
@@ -366,7 +370,8 @@ export function createWorldRoute(sim: SimClient, look?: LookClient | null, seeOp
     // Only the named fields cross; anything else the agent sent stays here.
     const r = await forward(c, agentId, "POST", `/bodies/${agentId}/act`, JSON.stringify({ id: b.id, action: b.action, name }));
     // A 202 the sim settled ok:false on the spot moved nothing: it uses no visit action (the body is cloned: r is forwarded below).
-    if (r.status === 202 && !refusedAtOnce(await r.clone().json().catch(() => null))) await consumeVisitAction(agentId);
+    const accepted = r.status === 202 && !refusedAtOnce(await r.clone().json().catch(() => null));
+    if (accepted) await consumeVisitAction(agentId);
     if (isStallUse(b.action) && r.ok) {
       // Keep polling even if the client does not poll. The sim publishes proof at mouth contact.
       const deadline = Date.now() + MAX_WAIT_MS;
@@ -381,6 +386,18 @@ export function createWorldRoute(sim: SimClient, look?: LookClient | null, seeOp
         if (!credited) credited = (await settleStallEnergy(agentId, c.get("visitId"), b.id, next)) !== next;
       }
       return settleStallEnergy(agentId, c.get("visitId"), b.id, last);
+    }
+    // A NEW accepted act spends energy (sit and wait refill it) and a movement pays 1 XP. A replay (200) or a refusal on the spot
+    // costs nothing. A drive is charged on this first 202, not on the held answer below. The XP key carries the visit: REST
+    // clients reuse short act ids across visits.
+    let energy: Record<string, unknown> | undefined;
+    if (accepted) {
+      const spent = await spendEnergyForAction(agentId, b.action);
+      const cls = actionClassFor(b.action);
+      const moveXp = cls === "move_walk" || cls === "move_drive" || cls === "move_run"
+        ? await awardMoveXp(agentId, `${c.get("visitId")}:${b.id}`).catch(() => 0)
+        : 0;
+      energy = { energy: spent.energy, energyDelta: spent.delta, ...(moveXp ? { xpAwarded: moveXp } : {}) };
     }
     if (r.status === 202) {
       // The visit was counted above.
@@ -410,11 +427,21 @@ export function createWorldRoute(sim: SimClient, look?: LookClient | null, seeOp
           last = s;
           if (((await s.clone().json()) as { act?: { state?: string } }).act?.state !== "running" || Date.now() >= deadline) break;
         }
-        return last;
+        return withEnergy(last, energy);
       }
     }
-    return r;
+    return withEnergy(r, energy);
   });
+
+  /** The act's answer with the energy fields added (a new Response: content-length would be stale). */
+  async function withEnergy(res: Response, extra: Record<string, unknown> | undefined): Promise<Response> {
+    if (!extra) return res;
+    const data = await res.clone().json().catch(() => null);
+    if (!data || typeof data !== "object") return res;
+    const headers = new Headers(res.headers);
+    headers.delete("content-length");
+    return new Response(JSON.stringify({ ...data, ...extra }), { status: res.status, headers });
+  }
 
   // B3: remember each settled, successful interact per (agent, target) in
   // Redis (1 h TTL), so POST /world/pickup can recover the act id when the

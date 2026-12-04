@@ -77,11 +77,18 @@ export function createSimServer(opts: SimServerOpts) {
   /** Remove bodies whose visit deadline passed (called from the tick loop, and before any request). */
   function expire(): string[] {
     const t = now(), gone: string[] = [];
-    for (const [id, at] of expiry) if (at <= t) { service.detach(id); expiry.delete(id); acts.delete(id); reads.delete(id); gone.push(id); }
+    for (const [id, at] of expiry) if (at <= t) { service.detach(id); forget(id); gone.push(id); }
     return gone;
   }
 
+  /** Drop every per-body entry this server keeps, on both ways out (deadline and DELETE); the look bucket was never dropped. */
+  function forget(id: string): void {
+    expiry.delete(id); acts.delete(id); reads.delete(id); looks.delete(id);
+  }
+
   async function readJson(req: Request): Promise<unknown> {
+    // Refuse a declared oversize body before reading it; the length check after the read covers a body sent without one.
+    if (Number(req.headers.get("content-length") ?? 0) > MAX_BODY_BYTES) throw new HttpError(413, "too large");
     const text = await req.text();
     if (text.length > MAX_BODY_BYTES) throw new HttpError(413, "too large");
     try { return text ? JSON.parse(text) : {}; } catch { throw new HttpError(400, "bad json"); }
@@ -130,7 +137,7 @@ export function createSimServer(opts: SimServerOpts) {
 
       const [root, id, sub, actId] = parts;
       if (root === "bodies" && id) {
-        if (req.method === "DELETE" && !sub) { expiry.delete(id); return json({ removed: service.detach(id) }); }
+        if (req.method === "DELETE" && !sub) { forget(id); return json({ removed: service.detach(id) }); }
         if (req.method === "GET" && !sub) {
           if (!bucket(reads, id, readRate).take(now())) return json({ error: "rate_limited" }, 429, { "retry-after": "1" });
           return json({ body: service.body(id) });
@@ -189,7 +196,7 @@ export function createSimServer(opts: SimServerOpts) {
     return res;
   }
 
-  return { fetch: timed, expire, expiryCount: () => expiry.size, recordTick: (ms: number) => tickWin.record(now(), ms) };
+  return { fetch: timed, expire, expiryCount: () => expiry.size, rateBucketCount: () => acts.size + reads.size + looks.size, recordTick: (ms: number) => tickWin.record(now(), ms) };
 }
 
 class HttpError extends Error { constructor(readonly status: number, message: string) { super(message); } }

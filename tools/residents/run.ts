@@ -24,6 +24,11 @@ const SESSION_USD = Number(process.env.RESIDENT_SESSION_USD ?? 0.6);
 const RESERVE_USD = Number(process.env.RESIDENT_RESERVE_USD ?? SESSION_USD + 0.15);
 const PAUSE_S = Number(process.env.RESIDENT_PAUSE_S ?? 20);
 const SESSION_TIMEOUT_MS = 5 * 60_000;
+// The session deadline is only checked between calls, so each call carries its own: a stalled provider or gateway connection
+// used to hang the resident (and keep its booking) until the process died.
+const MODEL_TIMEOUT_MS = 120_000;
+const MCP_TIMEOUT_MS = 60_000;
+const GATEWAY_TIMEOUT_MS = 15_000;
 // A resident turn carries reasoning plus tool-call arguments, so it needs more room than the gateway's 300-token native
 // action. gpt-6-luna rejects max_tokens outright (see apps/gateway/src/llm/provider.ts), so this is max_completion_tokens,
 // which the gpt-4.1 series accepts too.
@@ -109,6 +114,7 @@ async function residentSession(r: Resident): Promise<{ id: string; token: string
     method: "POST",
     headers: { "content-type": "application/json", authorization: `Bearer ${process.env.RESIDENTS_SECRET}` },
     body: JSON.stringify({ capabilities: r.caps, description: r.persona.slice(0, 200) }),
+    signal: AbortSignal.timeout(GATEWAY_TIMEOUT_MS),
   });
   const t = await res.text();
   if (!res.ok) throw new Error(sessionRefusal(res.status, t));
@@ -148,6 +154,7 @@ class McpClient {
       method: "POST",
       headers: { authorization: `Bearer ${this.token}`, "content-type": "application/json", accept: "application/json, text/event-stream" },
       body: JSON.stringify({ jsonrpc: "2.0", id: ++this.seq, method, params }),
+      signal: AbortSignal.timeout(MCP_TIMEOUT_MS),
     });
     if (!res.ok) throw new Error(`MCP ${method}: HTTP ${res.status}`);
     const body = await parseRpcBody(res);
@@ -326,7 +333,7 @@ export async function callModel(messages: DriverMessage[], tools: OpenAITool[]):
   const auth = { authorization: `Bearer ${process.env[KEY_VAR]}`, "content-type": "application/json" };
   if (PROVIDER === "openai") {
     const res = await fetch(`${providerBase()}/responses`, {
-      method: "POST", headers: auth,
+      method: "POST", headers: auth, signal: AbortSignal.timeout(MODEL_TIMEOUT_MS),
       body: JSON.stringify({ model: MODEL_ID, input: toResponsesInput(messages), ...(tools.length ? { tools: toResponsesTools(tools), tool_choice: "auto" } : {}), max_output_tokens: MAX_COMPLETION_TOKENS, store: false }),
     });
     if (!res.ok) throw new Error(`model call: HTTP ${res.status} ${(await res.text()).slice(0, 300)}`);
@@ -335,6 +342,7 @@ export async function callModel(messages: DriverMessage[], tools: OpenAITool[]):
   const res = await fetch(`${providerBase()}/chat/completions`, {
     method: "POST",
     headers: auth,
+    signal: AbortSignal.timeout(MODEL_TIMEOUT_MS),
     body: JSON.stringify({
       model: MODEL_ID,
       messages,
@@ -371,6 +379,21 @@ async function reportHeartbeat(r: Resident, beat: { ok: boolean; calls: number; 
   } catch {}
 }
 
+/** Sessions running now, by resident: the booked day and the model cost so far, so a shutdown (deploy) can settle them instead
+ *  of leaving each one's whole booking on the day. Whoever takes an entry out settles it, so a session is settled once. */
+export const running = new Map<string, { r: Resident; day: string; usd: number }>();
+/** Set once a shutdown has settled the running sessions: no further model call may start, since its cost would go uncounted. */
+export const shutdown = { settled: false };
+
+/** Settle every running session at its cost so far (the call in flight, if any, is not counted) and forget it. */
+export async function settleRunning(settleFn: (r: Resident, day: string, actual: number) => Promise<unknown> = settle): Promise<number> {
+  shutdown.settled = true;
+  const open = [...running.values()];
+  running.clear();
+  await Promise.all(open.map((s) => settleFn(s.r, s.day, +s.usd.toFixed(5))));
+  return open.length;
+}
+
 /** One bounded session for a resident: attach its body, then run the driver loop over the MCP tools. */
 async function session(r: Resident, token: string): Promise<{ usd: number; calls: number; said: string; tools: Record<string, number>; errors: string[] }> {
   const client = new McpClient(token);
@@ -382,7 +405,13 @@ async function session(r: Resident, token: string): Promise<{ usd: number; calls
     tools,
     steps: STEPS,
     budgetUsd: SESSION_USD,
-    callModel: (messages, offered) => callModel(messages, offered),
+    callModel: async (messages, offered) => {
+      if (shutdown.settled) throw new Error("shutting down: no new model call after the sessions were settled");
+      const reply = await callModel(messages, offered);
+      const open = running.get(r.name);
+      if (open) open.usd += reply.usd;
+      return reply;
+    },
     callTool: (name, args) => client.callTool(name, args),
   });
 }
@@ -406,6 +435,12 @@ async function main() {
   const want = process.env.RESIDENT_NAMES?.split(",").map((x) => x.trim());
   const roster = RESIDENTS.filter((r) => !want || want.includes(r.name));
   console.log(JSON.stringify({ event: "residents_start", model: MODEL, residents: roster.map((r) => r.name), capUsd: DAILY_USD, reserveUsd: RESERVE_USD }));
+  // A deploy or restart sends SIGTERM (Render waits ~30 s; settle has a 10 s timeout): settle what each running session spent.
+  process.once("SIGTERM", async () => {
+    const n = await settleRunning();
+    console.log(JSON.stringify({ event: "residents_shutdown", settled: n }));
+    process.exit(0);
+  });
   // Sleeps longer than /health's 30-min stale window, so the last session's outcome is re-sent every 10 min while a resident waits.
   const rest = async (r: Resident, ms: number, last: ReturnType<typeof sessionHealth> | null) => {
     for (let left = ms; left > 0; left -= 10 * 60_000) {
@@ -429,10 +464,12 @@ async function main() {
         // deploy from the same commit, and the worker may start first.
         const me = await residentSession(r);
         started = true;
+        running.set(r.name, { r, day, usd: 0 });
         const res = await session(r, me.token);
         const usd = +res.usd.toFixed(5);
         if (usd > RESERVE_USD) console.log(JSON.stringify({ event: "resident_reservation_exceeded", name: r.name, usd, reservedUsd: RESERVE_USD }));
-        const total = await settle(r, day, usd);
+        // A shutdown may have settled this session already: settle only if it is still ours.
+        const total = running.delete(r.name) ? await settle(r, day, usd) : null;
         if (res.calls < 10) console.log(JSON.stringify({ event: "resident_tools_missing", name: r.name, calls: res.calls }));   // the model came back without using its tools; the next session retries
         console.log(JSON.stringify({ event: "resident_session", name: r.name, calls: res.calls, usd: +res.usd.toFixed(5), spentToday: total === null ? null : +total.toFixed(4), tools: res.tools, errors: res.errors, said: res.said }));
         last = sessionHealth(res);
@@ -441,6 +478,7 @@ async function main() {
         // No model call yet: give the booking back, or a failing session start (every PAUSE_S) would eat the day's budget and hide
         // the real error behind residents_cap_reached. A session that threw midway keeps it: what it spent is unknown.
         if (!started) await settle(r, day, 0);
+        running.delete(r.name);
         console.log(JSON.stringify({ event: "resident_error", name: r.name, error: String(err).slice(0, 200) }));
         last = sessionHealth(null, String(err));
         await reportHeartbeat(r, last);

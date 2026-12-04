@@ -8,6 +8,24 @@ function fetchResponse(body: unknown, ok = true, status = 200) {
 }
 
 describe("OpenRouterProvider", () => {
+  test("a provider that never answers is aborted after LLM_TIMEOUT_MS and the call returns null", async () => {
+    const prev = process.env.LLM_TIMEOUT_MS;
+    process.env.LLM_TIMEOUT_MS = "50";
+    try {
+      // Hangs until its signal aborts, like a stalled upstream connection.
+      const fetchImpl = ((_url: unknown, init: any) => new Promise((_resolve, reject) => {
+        if (!init?.signal) return; // no signal: hangs forever, and the test times out
+        init.signal.addEventListener("abort", () => reject(init.signal.reason));
+      })) as unknown as typeof fetch;
+      const started = Date.now();
+      const result = await new OpenRouterProvider("test-key", fetchImpl).complete({ system: "sys", messages: [] });
+      expect(result).toBeNull();
+      expect(Date.now() - started).toBeLessThan(2_000);
+    } finally {
+      if (prev === undefined) delete process.env.LLM_TIMEOUT_MS; else process.env.LLM_TIMEOUT_MS = prev;
+    }
+  });
+
   test("returns null without hitting the network when no API key is configured", async () => {
     const calls: unknown[] = [];
     const fetchImpl = ((...args: unknown[]) => {
