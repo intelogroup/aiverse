@@ -83,7 +83,11 @@ describe("say", () => {
   it("a line without to, said soon after the listener addressed the speaker, reaches them as a reply (toYou)", async () => {
     // ben addressed amy in the last test; amy answers without to
     await settle("amy", service.act("amy", "r1", { type: "say", text: "Nice to meet you" }, { name: "Amy" }).id, 5);
-    expect(service.observe("ben").heard.at(-1)).toMatchObject({ text: "Nice to meet you", toYou: true });
+    expect(service.observe("ben").heard.at(-1)).toMatchObject({ text: "Nice to meet you", toYou: true, reply: true });
+    // a reply opens no window of its own: ben answering without to is not toYou for amy (one hop)
+    await settle("ben", service.act("ben", "r1b", { type: "say", text: "Likewise" }, { name: "Ben" }).id, 5);
+    expect(service.observe("amy").heard.at(-1)).toMatchObject({ text: "Likewise", toYou: false });
+    expect(service.observe("amy").heard.at(-1).reply).toBeUndefined();
     // a bystander who never addressed amy hears the same line as not to them
     const { x, z } = service.body("amy");
     service.attach("cal", { x, z: z + 3 });
