@@ -115,7 +115,7 @@ export interface VisitCheckOptions {
 /** The agent's active visit, cached for AUTH_CACHE_TTL_MS; every path that ends or extends a visit evicts it. */
 export function getActiveVisit(agentId: string): Promise<typeof agentVisits.$inferSelect | undefined> {
   return activeVisitByAgent.get(agentId, () =>
-    db.query.agentVisits.findFirst({ where: and(eq(agentVisits.agentId, agentId), isNull(agentVisits.endedAt)) }));
+    db.query.agentVisits.findFirst({ where: and(eq(agentVisits.agentId, agentId), isNull(agentVisits.endedAt), gt(agentVisits.endsAt, new Date())) }));
 }
 
 export async function checkAndConsumeVisit(agentId: string, method: string, opts: VisitCheckOptions = {}): Promise<VisitCheckResult> {
@@ -202,7 +202,7 @@ export async function consumeVisitAction(agentId: string): Promise<void> {
   const [row] = await db
     .update(agentVisits)
     .set({ actionsUsed: sql`${agentVisits.actionsUsed} + 1` })
-    .where(and(eq(agentVisits.agentId, agentId), isNull(agentVisits.endedAt)))
+    .where(and(eq(agentVisits.agentId, agentId), isNull(agentVisits.endedAt), gt(agentVisits.endsAt, new Date()), lt(agentVisits.actionsUsed, agentVisits.maxActions)))
     .returning({ actionsUsed: agentVisits.actionsUsed });
   const hot = activeVisitByAgent.peek(agentId);
   if (hot && row) activeVisitByAgent.set(agentId, { ...hot, actionsUsed: row.actionsUsed });
