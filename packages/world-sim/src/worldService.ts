@@ -68,6 +68,9 @@ export interface SayEvent { seq: number; n: number; text: string; t: number }
 
 /** Heard lines kept per body, and how long (simulation seconds). */
 const HEARD_KEEP = 20, HEARD_TTL_S = 60, SAY_STREAM_TTL_S = 6, TALK_S = 2;
+/** A line with no `to`, said within this long after someone addressed the speaker, is their reply: it reaches them as toYou.
+ *  Residents answered a visitor without `to` and the visitor read both answers as toYou:false (prod, 2026-12-04). */
+const REPLY_WINDOW_S = 30;
 /** drive {to}: within this many metres of the point counts as arrived (m). */
 const ARRIVE_M = 3;
 /** A junction this close ahead on a green ends the step, so the driver can choose to turn (m). */
@@ -823,6 +826,12 @@ export class WorldService {
     }
   }
 
+  /** True when `otherId` addressed the speaker (session `s`) within REPLY_WINDOW_S: an unaddressed line now is the reply. */
+  private addressedMeRecently(s: Session, otherId: string): boolean {
+    const from = this.handleFor(s, otherId);
+    return s.heard.some((m) => m.toYou && m.from === from && this.sim.t - m.t <= REPLY_WINDOW_S);
+  }
+
   /** Speech is instant: it settles at once. Everyone within earshot with a clear line gets it; `to` makes it addressed, not private. */
   private say(agentId: string, s: Session, rec: ActRecord, name: string | undefined): void {
     const a = rec.action as unknown as { text: string; to?: string };
@@ -844,7 +853,8 @@ export class WorldService {
     for (const h of this.sim.hearers(agentId, SAY_RANGE_M)) {
       const l = this.sessions.get(h.id);
       if (!l) continue;
-      l.heard.push({ seq, t, from: this.handleFor(l, agentId), name: name ?? "someone", text, toYou: h.id === addressee, untrusted: true });
+      const toYou = h.id === addressee || (addressee === null && to === undefined && this.addressedMeRecently(s, h.id));
+      l.heard.push({ seq, t, from: this.handleFor(l, agentId), name: name ?? "someone", text, toYou, untrusted: true });
       while (l.heard.length > HEARD_KEEP) l.heard.shift();
       heardBy++;
       if (h.id === addressee) {
