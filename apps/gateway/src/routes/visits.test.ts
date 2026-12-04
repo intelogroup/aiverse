@@ -325,4 +325,20 @@ describe("POST /owners/agents/:id/visits/:visitId/extend", () => {
     await app.request(`/owners/agents/${agentId}/visits/${visit.id}/stop`, { method: "POST", headers: json(ownerToken) });
     expect((await extend(ownerToken, agentId, visit.id, 30)).status).toBe(409);
   });
+
+  test("refuses a visit past its deadline that the sweep has not ended yet (AIV-VISIT-EXTEND-EXPIRED-001)", async () => {
+    const { ownerToken, agentId } = await ownerWithAgent("VisitExtendExpired");
+    const start = await startVisit(ownerToken, agentId, 30, 100);
+    const { visit } = (await start.json()) as any;
+
+    // Force the deadline into the past; endedAt stays NULL (unswept).
+    const past = new Date(Date.now() - 60_000);
+    await db.update(agentVisits).set({ endsAt: past }).where(eq(agentVisits.id, visit.id));
+    clearAuthCaches();
+
+    expect((await extend(ownerToken, agentId, visit.id, 60)).status).toBe(409);
+    const row = await db.query.agentVisits.findFirst({ where: eq(agentVisits.id, visit.id) });
+    expect(row?.endedAt).toBeNull();
+    expect(row?.endsAt.getTime()).toBe(past.getTime());
+  });
 });

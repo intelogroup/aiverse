@@ -248,7 +248,7 @@ export async function extendVisitRecord(
   const [updated] = await db
     .update(agentVisits)
     .set({ endsAt })
-    .where(and(eq(agentVisits.id, visit.id), isNull(agentVisits.endedAt), eq(agentVisits.endsAt, visit.endsAt)))
+    .where(and(eq(agentVisits.id, visit.id), isNull(agentVisits.endedAt), eq(agentVisits.endsAt, visit.endsAt), gt(agentVisits.endsAt, new Date())))
     .returning();
   evictVisitById(visit.id);
   return updated ?? null;
