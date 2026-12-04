@@ -93,6 +93,13 @@ function fail(text: string): CallToolResult {
 }
 const okJson = (data: unknown): CallToolResult => ok(JSON.stringify(data));
 
+/** The sim refused the act on the spot (not_visible, exhausted, wrong mode): it settled with ok false and nothing moved, so it
+ *  costs no energy. A visitor paid 4 energy for each go_to at a body that had moved away (prod, 2026-12-04). */
+export function refusedAtOnce(data: unknown): boolean {
+  const act = (data as { act?: { state?: unknown; outcome?: { ok?: unknown } } } | null)?.act;
+  return act?.state === "settled" && act.outcome?.ok === false;
+}
+
 const agentIdArg = z
   .string()
   .min(1)
@@ -547,6 +554,7 @@ function buildServer(caller: AgentCaller, call: Call, token: string): McpServer 
         // fresh drive call and returns its settled 200 record.
         const isDrive = (action as { type?: unknown } | null)?.type === "drive";
         if (res.status !== 202 && !(isDrive && res.status === 200)) return okJson(res.data);
+        if (res.status === 202 && refusedAtOnce(res.data)) return okJson(res.data);
         const spent = await spendEnergyForAction(agentId, action);
         // Move XP (Phase 3): a NEW accepted movement act pays 1 XP, keyed
         // by the act id so a replay never pays twice. Other classes earn
@@ -579,7 +587,7 @@ function buildServer(caller: AgentCaller, call: Call, token: string): McpServer 
           body: { id: `mcp-${randomBytes(8).toString("hex")}`, action: act },
         });
         if (!res.ok) return fail(res.text);
-        if (res.status !== 202) return okJson(res.data);
+        if (res.status !== 202 || refusedAtOnce(res.data)) return okJson(res.data);
         const spent = await spendEnergyForAction(agentId, act);
         const data = res.data && typeof res.data === "object" ? res.data : { result: res.data };
         return okJson({ ...data, energy: spent.energy, energyDelta: spent.delta });

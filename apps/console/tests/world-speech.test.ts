@@ -80,6 +80,23 @@ describe("say", () => {
     expect(back[0]).toMatchObject({ text: "Hi Amy", name: "Ben", toYou: true });
   });
 
+  it("a line without to, said soon after the listener addressed the speaker, reaches them as a reply (toYou)", async () => {
+    // ben addressed amy in the last test; amy answers without to
+    await settle("amy", service.act("amy", "r1", { type: "say", text: "Nice to meet you" }, { name: "Amy" }).id, 5);
+    expect(service.observe("ben").heard.at(-1)).toMatchObject({ text: "Nice to meet you", toYou: true });
+    // a bystander who never addressed amy hears the same line as not to them
+    const { x, z } = service.body("amy");
+    service.attach("cal", { x, z: z + 3 });
+    await settle("amy", service.act("amy", "r2", { type: "say", text: "Lovely day" }, { name: "Amy" }).id, 5);
+    expect(service.observe("cal").heard.at(-1)).toMatchObject({ text: "Lovely day", toYou: false });
+    expect(service.observe("ben").heard.at(-1)).toMatchObject({ text: "Lovely day", toYou: true });
+    service.detach("cal");
+    // after the reply window, an unaddressed line is not a reply any more
+    for (let i = 0; i < 310; i++) service.tick(0.1);
+    await settle("amy", service.act("amy", "r3", { type: "say", text: "Later" }, { name: "Amy" }).id, 5);
+    expect(service.observe("ben").heard.at(-1)).toMatchObject({ text: "Later", toYou: false });
+  });
+
   it("heardSince is a cursor: only newer lines come back", () => {
     const all = service.observe("ben").heard;
     const last = all[all.length - 1].seq;

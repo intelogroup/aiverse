@@ -47,13 +47,13 @@ describe("sight", () => {
     expect(b.scene.some((o) => o.kind === "body")).toBe(true);
   });
 
-  it("behind you, beyond 15 m, or behind a wall: not seen", async () => {
+  it("behind you, beyond 25 m, or behind a wall: not seen", async () => {
     const { x, z } = service.body("amy");
     service.attach("cat", { x: x + 1, z, heading: -Math.PI / 2 }); // faces -x; ben is at +x
     await settle("cat", service.act("cat", "c0", { type: "face", headingDeg: -90 }).id, 20);
     expect(bodies("cat").every((o) => o.distance <= 2.5), "ben is behind the view cone, only amy at touch range shows").toBe(true);
     service.attach("dan", { x: x - 30, z, heading: 0 });
-    expect(bodies("dan").length, "beyond 15 m").toBe(0);
+    expect(bodies("dan").length, "beyond 25 m").toBe(0);
     service.detach("cat"); service.detach("dan");
   });
 
@@ -100,5 +100,20 @@ describe("acting on a handle", () => {
     expect((await settle("amy", service.act("amy", "f4", { type: "face", body: h }).id, 5)).outcome?.detail).toMatch(/not_visible/);
     service.attach("ben", { x: x + 3, z, heading: Math.PI });
     expect(bodies("amy").every((o) => o.id !== h), "a new visit means a new handle").toBe(true);
+  }, 60_000);
+
+  it("a handle still works on a body that left the view cone but is in range with a clear line; beyond 25 m it does not", async () => {
+    const { x, z } = service.body("amy");
+    service.attach("kim", { x: x - 6, z });
+    await settle("amy", service.act("amy", "k0", { type: "face", point: [x - 6, z] }).id, 20);
+    const h = bodies("amy").find((o) => o.distance > 5)!.id;
+    await settle("amy", service.act("amy", "k1", { type: "face", point: [x + 6, z] }).id, 20);
+    expect(bodies("amy").some((o) => o.id === h), "kim is behind amy now").toBe(false);
+    const back = await settle("amy", service.act("amy", "k2", { type: "go_to", body: h }).id, 30);
+    expect(back.outcome?.status).toBe("arrived");
+    service.detach("kim");
+    service.attach("kim", { x: x - 40, z });
+    expect(bodies("amy").some((o) => o.distance > 30)).toBe(false);
+    service.detach("kim");
   }, 60_000);
 });

@@ -195,6 +195,13 @@ describe("look", () => {
     }
   });
 
+  it("tags every stall as the Bazaar, so a search for it finds the market", () => {
+    const stalls = service.places().filter((p) => p.kind === "stall");
+    expect(stalls.length).toBeGreaterThan(10);
+    expect(stalls.every((p) => p.features?.includes("bazaar"))).toBe(true);
+    expect(service.places().filter((p) => p.kind !== "stall").some((p) => p.features?.includes("bazaar"))).toBe(false);
+  });
+
   it.each(["Tea House", "stall-52"])("finds and opens an egg from the clue %s", async (clue) => {
     const agent = "egg-search";
     const landmark = service.places().find((p) => p.name.includes(clue));

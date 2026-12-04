@@ -68,6 +68,12 @@ export interface SayEvent { seq: number; n: number; text: string; t: number }
 
 /** Heard lines kept per body, and how long (simulation seconds). */
 const HEARD_KEEP = 20, HEARD_TTL_S = 60, SAY_STREAM_TTL_S = 6, TALK_S = 2;
+/** A line with no `to`, said within this long after someone addressed the speaker, is their reply: it reaches them as toYou.
+ *  Residents answered a visitor without `to` and the visitor read both answers as toYou:false (prod, 2026-12-04). */
+const REPLY_WINDOW_S = 30;
+/** Acting on a handle (face, go_to, say to) needs the body in range with a clear line, not in the view cone: you can turn your
+ *  head. A visitor lost two go_to calls to bodies that had only moved out of the cone (prod, 2026-12-04). */
+const ANY_FACING_DEG = 180;
 /** drive {to}: within this many metres of the point counts as arrived (m). */
 const ARRIVE_M = 3;
 /** A junction this close ahead on a green ends the step, so the driver can choose to turn (m). */
@@ -823,6 +829,12 @@ export class WorldService {
     }
   }
 
+  /** True when `otherId` addressed the speaker (session `s`) within REPLY_WINDOW_S: an unaddressed line now is the reply. */
+  private addressedMeRecently(s: Session, otherId: string): boolean {
+    const from = this.handleFor(s, otherId);
+    return s.heard.some((m) => m.toYou && m.from === from && this.sim.t - m.t <= REPLY_WINDOW_S);
+  }
+
   /** Speech is instant: it settles at once. Everyone within earshot with a clear line gets it; `to` makes it addressed, not private. */
   private say(agentId: string, s: Session, rec: ActRecord, name: string | undefined): void {
     const a = rec.action as unknown as { text: string; to?: string };
@@ -833,7 +845,7 @@ export class WorldService {
     // always b-xxxxxxxx, so these words can never name a body (two capable models sent to:"all" and lost the line).
     const to = a.to !== undefined && /^(all|everyone|everybody|\*)$/i.test(a.to.trim()) ? undefined : a.to;
     if (to !== undefined) {
-      addressee = this.sim.visibleBodies(agentId).find((v) => this.handleFor(s, v.id) === to)?.id ?? null;
+      addressee = this.sim.visibleBodies(agentId, undefined, ANY_FACING_DEG).find((v) => this.handleFor(s, v.id) === to)?.id ?? null;
       if (addressee === null) {
         rec.outcome = { ok: false, status: "unavailable", detail: "not_visible: no such body in sight to speak to. Handles come from observe.scene (kind body); to is optional, say without it to speak to whoever is near" };
         return;
@@ -844,7 +856,8 @@ export class WorldService {
     for (const h of this.sim.hearers(agentId, SAY_RANGE_M)) {
       const l = this.sessions.get(h.id);
       if (!l) continue;
-      l.heard.push({ seq, t, from: this.handleFor(l, agentId), name: name ?? "someone", text, toYou: h.id === addressee, untrusted: true });
+      const toYou = h.id === addressee || (addressee === null && to === undefined && this.addressedMeRecently(s, h.id));
+      l.heard.push({ seq, t, from: this.handleFor(l, agentId), name: name ?? "someone", text, toYou, untrusted: true });
       while (l.heard.length > HEARD_KEEP) l.heard.shift();
       heardBy++;
       if (h.id === addressee) {
@@ -879,7 +892,7 @@ export class WorldService {
       // approach: this point is computed, not chosen — destination dispersion must land here exactly.
       return { type: action.type, point: [round(me.x + (car.v.x - me.x) * stand, 2), round(me.z + (car.v.z - me.z) * stand, 2)], approach: true };
     }
-    const seen = this.sim.visibleBodies(agentId).find((v) => this.handleFor(s, v.id) === action.body);
+    const seen = this.sim.visibleBodies(agentId, undefined, ANY_FACING_DEG).find((v) => this.handleFor(s, v.id) === action.body);
     if (!seen) return null;
     const me = s.body.state, t = seen.body.state;
     if (action.type === "face") return { type: "face", point: [t.x, t.z] };
@@ -1033,10 +1046,12 @@ export class WorldService {
    *  alternate `go_to` address for the same door, enumerable here so a cold agent can
    *  discover room targets from the API instead of only from observe's near-range doors. */
   places(): { id: string; name: string; kind: string; room: string | null; features?: string[] }[] {
+    // Stalls are the Bazaar: tag them so a search for "bazaar" or "market" finds it (a visitor's search found 0, prod 2026-12-04).
     return this.sim.places.map((p) => ({
       id: p.id, name: p.name, kind: p.kind, room: p.room ?? null,
       ...(p.room === "tea" && this.sim.elevator.ready
-        ? { features: ["elevator", "second floor", "restrooms"] } : {}),
+        ? { features: ["elevator", "second floor", "restrooms"] }
+        : p.kind === "stall" ? { features: ["bazaar", "market"] } : {}),
     }));
   }
 
