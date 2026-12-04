@@ -19,7 +19,7 @@
   },
   "dependencies": {
     "@aiverse/agent-sdk": "workspace:*",
-    "zod": "^4.5.4"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@gltf-transform/cli": "^4.5.1",
