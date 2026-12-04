@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { verseAgentState, verseInventory } from "@aiverse/shared/schema";
+import { agentVisits, verseAgentState, verseInventory } from "@aiverse/shared/schema";
 import { createApp } from "../app";
 import { db } from "../db/client";
 import type { SimClient } from "../world/simClient";
@@ -12,6 +12,7 @@ import { registerTestAgent } from "../testUtils/registerAgent";
 // attach + act accepted (202) — everything else is the real gateway.
 
 const bodies = new Set<string>();
+const actIds = new Set<string>();
 const fakeSim: SimClient = {
   async call(method, path, rawBody) {
     const parts = path.split("?")[0].split("/").filter(Boolean);
@@ -24,6 +25,10 @@ const fakeSim: SimClient = {
       if (!bodies.has(parts[1])) return Response.json({ error: "no_body" }, { status: 404 });
       if (method === "POST" && parts[2] === "act") {
         const b = JSON.parse(rawBody ?? "{}") as { id: string; action: unknown };
+        // A repeated id is a replay: the sim answers 200 with the first record.
+        const key = `${parts[1]}:${b.id}`;
+        if (actIds.has(key)) return Response.json({ act: { id: b.id, action: b.action, state: "running", startedAt: 0 } }, { status: 200 });
+        actIds.add(key);
         // The sim refuses a handle it cannot see on the spot: a 202 whose record is already settled with ok false.
         if ((b.action as { body?: string } | null)?.body === "b-deadbeef") {
           return Response.json({ act: { id: b.id, action: b.action, state: "settled", startedAt: 0, outcome: { ok: false, status: "unavailable", detail: "not_visible: no such body in sight" } } }, { status: 202 });
@@ -133,5 +138,45 @@ describe("agent MCP energy (Phase 2)", () => {
     const res = await callTool(o.agentToken, "world_use", { item: "Sun Relic" });
     expect(res.body.result.isError).toBe(true);
     expect(res.body.result.content[0].text).toContain("not_edible");
+  });
+});
+
+describe("REST /world/act energy: the same rules as world_act", () => {
+  const act = (token: string, id: string, action: unknown) =>
+    app.request("/world/act", { method: "POST", headers: json(token), body: JSON.stringify({ id, action }) });
+  const actionsUsed = async (visitId: string) =>
+    (await db.select().from(agentVisits).where(eq(agentVisits.id, visitId)))[0].actionsUsed;
+
+  test("a REST go_to drains energy and its answer carries it; a replay of the same id costs nothing", async () => {
+    const o = await ownerWithAgent("RestDrain");
+    await startVisit(o.session, o.agentId);
+    expect((await app.request("/world/body", { method: "POST", headers: json(o.agentToken), body: "{}" })).status).toBe(201);
+    const first = await act(o.agentToken, "walk-1", { type: "go_to", place: "plaza" });
+    expect(first.status).toBe(202);
+    const body = (await first.json()) as any;
+    expect(body.act.id).toBe("walk-1");
+    expect(body.energy).toBe(96);
+    expect(body.energyDelta).toBe(-4);
+    expect(await energyOf(o.agentId)).toBe(96);
+    const replay = await act(o.agentToken, "walk-1", { type: "go_to", place: "plaza" });
+    expect(replay.status).toBe(200);
+    expect(((await replay.json()) as any).energy).toBeUndefined();
+    expect(await energyOf(o.agentId)).toBe(96);
+  });
+
+  test("at zero energy a REST act is refused 409 exhausted and uses no visit action; wait still works", async () => {
+    const o = await ownerWithAgent("RestTired");
+    const visit = await startVisit(o.session, o.agentId);
+    expect((await app.request("/world/body", { method: "POST", headers: json(o.agentToken), body: "{}" })).status).toBe(201);
+    await setEnergy(o.agentId, 0);
+    const before = await actionsUsed(visit.id);
+    const refused = await act(o.agentToken, "tired-walk", { type: "go_to", place: "plaza" });
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ error: "exhausted", outcome: "exhausted", energy: 0 });
+    expect(await actionsUsed(visit.id)).toBe(before);
+    expect(await energyOf(o.agentId)).toBe(0);
+    const waited = await act(o.agentToken, "tired-wait", { type: "wait", seconds: 5 });
+    expect(waited.status).toBe(202);
+    expect(await energyOf(o.agentId)).toBeGreaterThan(0);
   });
 });

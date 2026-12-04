@@ -183,7 +183,9 @@ describe("/world (agent body)", () => {
       const { reward } = await results.find((r) => r.ok)!.json();
       expect(reward).toMatchObject({ credits: 3, xp: 5 });
       expect((await (await claim(winner.agentToken)).json()).reward).toEqual(reward);
-      expect(await (await w(winner.agentToken, "GET", "/progress")).json()).toEqual({ credits: 3, xp: 5 });
+      // The first agent also walked clear (go_to): a movement act pays 1 move XP on top of the pickup.
+      const progressXp = 5 + (winner === cohort[0] ? 1 : 0);
+      expect(await (await w(winner.agentToken, "GET", "/progress")).json()).toEqual({ credits: 3, xp: progressXp });
       const bag = await (await app.request("/verse/inventory", { headers: json(winner.agentToken) })).json();
       expect(bag.items).toEqual([expect.objectContaining({ id: reward.itemId })]);
       const visit = await startVisitLookup(winner.ownerToken, winner.agentId);
@@ -191,7 +193,7 @@ describe("/world (agent body)", () => {
         method: "POST", headers: json(winner.ownerToken),
       })).status).toBe(200);
       await startVisit(winner.ownerToken, winner.agentId);
-      expect(await (await w(winner.agentToken, "GET", "/progress")).json()).toEqual({ credits: 3, xp: 5 });
+      expect(await (await w(winner.agentToken, "GET", "/progress")).json()).toEqual({ credits: 3, xp: progressXp });
       const after = await (await app.request("/verse/inventory", { headers: json(winner.agentToken) })).json();
       expect(after).toEqual(bag);
 
@@ -299,7 +301,7 @@ describe("/world (agent body)", () => {
       expect((await w(speaker.agentToken, "POST", "/act", { id: "discover", action: { type: "go_to", place: "shop-102" } })).status).toBe(202);
       expect((await settle(speaker.agentToken, "discover")).outcome?.status).toBe("arrived");
       expect((await w(speaker.agentToken, "GET", "/act/discover")).status).toBe(200);
-      expect(await (await w(speaker.agentToken, "GET", "/progress")).json()).toEqual({ credits: 0, xp: 2 });
+      expect(await (await w(speaker.agentToken, "GET", "/progress")).json()).toEqual({ credits: 0, xp: 3 }); // 2 discovery + 1 move
       for (const id of ["say-1", "say-2"]) {
         if (id === "say-2") await Bun.sleep(1100);
 
@@ -308,7 +310,7 @@ describe("/world (agent body)", () => {
         expect(say.status).toBe(202);
         expect((await say.json()).act.heardBy).toBeGreaterThan(0);
       }
-      expect(await (await w(speaker.agentToken, "GET", "/progress")).json()).toEqual({ credits: 0, xp: 3 });
+      expect(await (await w(speaker.agentToken, "GET", "/progress")).json()).toEqual({ credits: 0, xp: 4 });
     } finally {
       for (const agent of [speaker, listener]) service.detach(agent.agentId);
     }

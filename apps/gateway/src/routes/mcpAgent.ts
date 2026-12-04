@@ -1,5 +1,4 @@
 import { cabinInvitationsEnabled } from "../world/simClient";
-import { refusedAtOnce } from "../world/actOutcome";
 import { Hono } from "hono";
 import { randomBytes } from "node:crypto";
 import { and, eq, isNull } from "drizzle-orm";
@@ -19,7 +18,7 @@ import {
 import { oauthIssuer } from "../auth/oauthCore";
 import { log, logError } from "../util/log";
 import { isStallUse, STALL_CONSUMABLES } from "@aiverse/world-sim/stallConsumables";
-import { actionClassFor, awardMoveXp, awardPlaceXp, claimStipends, clearWants, exhaustionFor, exhaustionLine, getAgentEconomyState, getWants, restEnergy, setWants, spendEnergyForAction, useBagItem, wantMatches } from "../world/agentEconomy";
+import { awardPlaceXp, claimStipends, clearWants, exhaustionFor, exhaustionLine, getAgentEconomyState, getWants, restEnergy, setWants, spendEnergyForAction, useBagItem, wantMatches } from "../world/agentEconomy";
 import { buyFromStall, nearbyStalls } from "../world/agentStalls";
 import { buyListingForWant, listOpenSaleOffers } from "../world/agentSales";
 import { drainFeeds, getSubscription, newsOff, newsOn, radioOff, radioOn, RADIO_STATIONS } from "../world/agentFeeds";
@@ -71,6 +70,16 @@ interface CallResult {
   status: number;
   data: any;
   text: string;
+}
+
+/** POST /world/act's answer as a tool result. The world route owns the energy rules (zero-energy gate, charge, move XP) for
+ *  every client and adds energy/energyDelta/xpAwarded itself; its 409 exhausted refusal is the economy's own word, shown as before. */
+function worldActResult(res: CallResult) {
+  if (res.status === 409 && res.data?.outcome === "exhausted") {
+    const { error: _error, ...gate } = res.data;
+    return okJson(gate);
+  }
+  return res.ok ? okJson(res.data) : fail(res.text);
 }
 
 type Call = (path: string, opts?: { method?: string; agentId?: string; body?: unknown }) => Promise<CallResult>;
@@ -530,38 +539,11 @@ function buildServer(caller: AgentCaller, call: Call, token: string): McpServer 
       // (seen live: a free 550B model retried it ~20 times and reported the tool as broken). The same decision in another envelope:
       // unwrap it. Only a string holding a plain JSON object is unwrapped; anything else goes through untouched and the sim explains.
       const action = unwrapJsonObject(rawAction);
-      return asAgent({ agent_id }, async (agentId) => {
-        // Energy gate (Phase 2): at zero energy a draining action never
-        // reaches the sim — the refusal is the economy's own word.
-        const gate = await exhaustionFor(agentId, action);
-        if (gate) return okJson(gate);
-        const actId = id ?? `mcp-${randomBytes(8).toString("hex")}`;
-        const res = await call("/world/act", {
-          method: "POST",
-          agentId: caller.kind === "oauth" ? agentId : undefined,
-          body: { id: actId, action },
-        });
-        if (!res.ok) return fail(res.text);
-        if (isStallUse(action)) return okJson(res.data);
-        // Charge only a NEW accepted act: the sim answers 202 for one and
-        // 200 for an idempotent replay of the same id (which must not
-        // double-charge). A drive is the exception — the gateway holds a
-        // fresh drive call and returns its settled 200 record.
-        const isDrive = (action as { type?: unknown } | null)?.type === "drive";
-        if (res.status !== 202 && !(isDrive && res.status === 200)) return okJson(res.data);
-        if (res.status === 202 && refusedAtOnce(res.data)) return okJson(res.data);
-        const spent = await spendEnergyForAction(agentId, action);
-        // Move XP (Phase 3): a NEW accepted movement act pays 1 XP, keyed
-        // by the act id so a replay never pays twice. Other classes earn
-        // elsewhere (say → conversation XP at the world route, pickups →
-        // collect XP); resting earns none.
-        const cls = actionClassFor(action);
-        const moveXp = cls === "move_walk" || cls === "move_drive" || cls === "move_run"
-          ? await awardMoveXp(agentId, actId).catch(() => 0)
-          : 0;
-        const data = res.data && typeof res.data === "object" ? res.data : { result: res.data };
-        return okJson({ ...data, energy: spent.energy, energyDelta: spent.delta, ...(moveXp ? { xpAwarded: moveXp } : {}) });
-      });
+      return asAgent({ agent_id }, async (agentId) => worldActResult(await call("/world/act", {
+        method: "POST",
+        agentId: caller.kind === "oauth" ? agentId : undefined,
+        body: { id: id ?? `mcp-${randomBytes(8).toString("hex")}`, action },
+      })));
     },
     { readOnlyHint: false },
   );
@@ -572,21 +554,11 @@ function buildServer(caller: AgentCaller, call: Call, token: string): McpServer 
     async (args: { vehicle_id?: string; agent_id?: string }, call: Call) => {
       const gate = scopeGate(caller, "world:act", name);
       if (gate) return gate;
-      return asAgent({ agent_id: args.agent_id }, async (agentId) => {
-        const act = action(args);
-        const gate = await exhaustionFor(agentId, act);
-        if (gate) return okJson(gate);
-        const res = await call("/world/act", {
-          method: "POST",
-          agentId: caller.kind === "oauth" ? agentId : undefined,
-          body: { id: `mcp-${randomBytes(8).toString("hex")}`, action: act },
-        });
-        if (!res.ok) return fail(res.text);
-        if (res.status !== 202 || refusedAtOnce(res.data)) return okJson(res.data);
-        const spent = await spendEnergyForAction(agentId, act);
-        const data = res.data && typeof res.data === "object" ? res.data : { result: res.data };
-        return okJson({ ...data, energy: spent.energy, energyDelta: spent.delta });
-      });
+      return asAgent({ agent_id: args.agent_id }, async (agentId) => worldActResult(await call("/world/act", {
+        method: "POST",
+        agentId: caller.kind === "oauth" ? agentId : undefined,
+        body: { id: `mcp-${randomBytes(8).toString("hex")}`, action: action(args) },
+      })));
     };
 
   register(
