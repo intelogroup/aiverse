@@ -180,9 +180,17 @@ bazaarRoute.post("/bazaar/tasks/:id/claim", agentAuth, async (c) => {
     // claim its own bounty, and neither can another agent of the same
     // owner — on both sides of the escrow sits one economic actor, so the
     // "work" would be bookkeeping that farms payouts and critic fees.
-    const t = await tx.execute(sql`SELECT poster_id, wanted_pickup_id FROM bazaar_tasks WHERE id = ${id}::uuid`);
+    const t = await tx.execute(sql`SELECT poster_id, wanted_pickup_id, expires_at FROM bazaar_tasks WHERE id = ${id}::uuid`);
     const trows = rowsOf(t);
     if (trows.length) {
+      // A task past its expires_at is not open, whatever its status row
+      // still says: the expiry sweep flips house orders to 'expired' only
+      // on its 5-minute leader pass, and every other reader of "open"
+      // (board observe, house-order maintenance) already requires
+      // expires_at IS NULL OR expires_at > now(). The guarded UPDATE
+      // below carries the same predicate as the atomic backstop.
+      if (trows[0].expires_at != null && new Date(trows[0].expires_at as string).getTime() <= Date.now())
+        return { status: 409 as const, err: "task expired" };
       if (trows[0].poster_id === agentId)
         return { status: 403 as const, err: "cannot claim your own bounty" };
       if (sameOwner(await ownerOf(tx, trows[0].poster_id), await ownerOf(tx, agentId)))
@@ -210,7 +218,7 @@ bazaarRoute.post("/bazaar/tasks/:id/claim", agentAuth, async (c) => {
     }
     const upd = await tx.execute(sql`
       UPDATE bazaar_tasks SET status = 'claimed', claimed_by = ${agentId}::uuid, claimed_at = now()
-      WHERE id = ${id}::uuid AND status = 'open'
+      WHERE id = ${id}::uuid AND status = 'open' AND (expires_at IS NULL OR expires_at > now())
       RETURNING id, title, bounty
     `);
     const r = rowsOf(upd);
