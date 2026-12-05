@@ -17,7 +17,15 @@ const PRIOR_BAZAAR_MODE = process.env.AIVERSE_BAZAAR_MODE;
 process.env.AIVERSE_BAZAAR_MODE = "1";
 const app = createApp();
 
-afterAll(() => {
+const createdTaskIds: string[] = [];
+
+afterAll(async () => {
+  // This suite shares the test DB with the other bazaar suites, whose
+  // house-order census counts every open house task: remove exactly the
+  // tasks this file created so no foreign house order leaks into them.
+  for (const id of createdTaskIds) {
+    await db.execute(sql`DELETE FROM bazaar_tasks WHERE id = ${id}::uuid`);
+  }
   if (PRIOR_BAZAAR_MODE === undefined) delete process.env.AIVERSE_BAZAAR_MODE;
   else process.env.AIVERSE_BAZAAR_MODE = PRIOR_BAZAAR_MODE;
 });
@@ -70,7 +78,9 @@ async function houseOrder(expired: boolean): Promise<string> {
       ${expired ? sql`now() - interval '1 minute'` : sql`now() + interval '1 hour'`})
     RETURNING id
   `);
-  return rows(r)[0].id as string;
+  const id = rows(r)[0].id as string;
+  createdTaskIds.push(id);
+  return id;
 }
 
 async function taskRow(taskId: string): Promise<any> {
