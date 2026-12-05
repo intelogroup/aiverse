@@ -150,9 +150,15 @@ bazaarRoute.get("/bazaar/tasks", agentAuth, async (c) => {
   const status = c.req.query("status") ?? "open";
   if (!["open", "claimed", "completed", "verified", "canceled", "expired"].includes(status))
     return c.json({ error: "unknown status" }, 400);
+  // A task past its expires_at is not open, whatever its status row still
+  // says (the expiry sweep flips house orders only every 5 minutes):
+  // the open board carries the same liveness predicate as the claim
+  // route, buildBazaarObserve and ensureHouseBuyOrders.
   const r = await db.execute(sql`
     SELECT id, poster_id, title, bounty, status, claimed_by, created_at, claimed_at, wanted_pickup_id, expires_at
-    FROM bazaar_tasks WHERE status = ${status} ORDER BY bounty DESC, created_at ASC LIMIT 50
+    FROM bazaar_tasks WHERE status = ${status}
+      AND (${status} <> 'open' OR expires_at IS NULL OR expires_at > now())
+    ORDER BY bounty DESC, created_at ASC LIMIT 50
   `);
   return c.json({ tasks: rowsOf(r) });
 });
