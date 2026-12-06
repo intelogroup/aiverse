@@ -152,7 +152,7 @@ bazaarRoute.get("/bazaar/tasks", agentAuth, async (c) => {
     return c.json({ error: "unknown status" }, 400);
   const r = await db.execute(sql`
     SELECT id, poster_id, title, bounty, status, claimed_by, created_at, claimed_at, wanted_pickup_id, expires_at
-    FROM bazaar_tasks WHERE status = ${status} ORDER BY bounty DESC, created_at ASC LIMIT 50
+    FROM bazaar_tasks WHERE status = ${status} AND (status <> 'open' OR expires_at IS NULL OR expires_at > now()) ORDER BY bounty DESC, created_at ASC LIMIT 50
   `);
   return c.json({ tasks: rowsOf(r) });
 });
@@ -498,7 +498,7 @@ bazaarRoute.get("/bazaar/context", agentAuth, async (c) => {
     SELECT id, title, bounty, poster_id, created_at,
       EXTRACT(EPOCH FROM (now() - created_at))/60 AS age_min
     FROM bazaar_tasks
-    WHERE status = 'open' ORDER BY bounty DESC, created_at ASC LIMIT 12
+    WHERE status = 'open' AND (expires_at IS NULL OR expires_at > now()) ORDER BY bounty DESC, created_at ASC LIMIT 12
   `);
   const mine = await db.execute(sql`
     SELECT id, title, bounty, status, claimed_at,
