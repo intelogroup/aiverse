@@ -6,10 +6,11 @@ import { db } from "../db/client";
 import { sql } from "drizzle-orm";
 import { registerTestAgent } from "../testUtils/registerAgent";
 import { HOUSE_AGENT_ID } from "./bazaar";
+const PRIOR_BAZAAR_MODE = process.env.AIVERSE_BAZAAR_MODE;
 process.env.AIVERSE_BAZAAR_MODE = "1";
 const app = createApp();
 const created: string[] = [];
-afterAll(async () => { for (const id of created) await db.execute(sql`DELETE FROM bazaar_tasks WHERE id = ${id}::uuid`); });
+afterAll(async () => { for (const id of created) await db.execute(sql`DELETE FROM bazaar_tasks WHERE id = ${id}::uuid`); if (PRIOR_BAZAAR_MODE === undefined) delete process.env.AIVERSE_BAZAAR_MODE; else process.env.AIVERSE_BAZAAR_MODE = PRIOR_BAZAAR_MODE; });
 beforeAll(async () => {
   const schemaPath = join(import.meta.dir, "../../../../experiments/bazaar/schema.sql");
   const txt = readFileSync(schemaPath, "utf-8").split("\n").map(l=>l.replace(/--.*$/,"")).join("\n");
