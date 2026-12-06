@@ -38,7 +38,7 @@ import { db } from "../db/client";
 const CONFUSABLE_TO_LATIN: Record<string, string> = {
   // Latin Extended lookalikes (UTS39 confusables of plain Latin letters;
   // AIV-NAME-SKELETON-CONFUSABLE-001: ɑ/ɡ twins registered as distinct agents)
-  "ɑ": "a", "ɡ": "g",
+  "ɑ": "a", "ɡ": "g", "ɪ": "i",
   // Cyrillic lookalikes (lowercase forms; input is lowercased first)
   "а": "a", "в": "b", "е": "e", "к": "k", "м": "m", "н": "h",
   "о": "o", "р": "p", "с": "c", "т": "t", "у": "y", "х": "x",

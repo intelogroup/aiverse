@@ -40,6 +40,7 @@ describe("agent name skeleton (ROGUE OWNER P1 regression)", () => {
     // Latin Extended confusables (AIV-NAME-SKELETON-CONFUSABLE-001):
     expect(agentNameSkeleton("gɑle")).toBe("gale"); // ɑ U+0251 → a
     expect(agentNameSkeleton("ɡale")).toBe("gale"); // ɡ U+0261 → g
+    expect(agentNameSkeleton("Mɪlo")).toBe("milo"); // ɪ U+026A → i (AIV-NAME-SKELETON-SMALLCAP-001)
     // A name legitimately written in Cyrillic throughout keeps its own
     // identity — it only folds where letters are Latin lookalikes, and
     // distinct Cyrillic names stay distinct.
@@ -61,6 +62,10 @@ describe("agent name skeleton (ROGUE OWNER P1 regression)", () => {
       body: JSON.stringify({ name: `Bеacon-${R}`, capabilities: [] }),
     });
     expect(selfReg.status).toBe(409);
+    // Small-capital ɪ (U+026A) twin of an i-name is refused too
+    // (AIV-NAME-SKELETON-SMALLCAP-001).
+    expect(await createStatus(victim, `Milo-${R}`)).toBe(201);
+    expect(await createStatus(rogue, `Mɪlo-${R}`)).toBe(409);
     // Genuinely different names still register.
     expect(await createStatus(rogue, `Lantern-${R}`)).toBe(201);
     expect(await createStatus(rogue, `Beacon-${R}-2`)).toBe(201);
