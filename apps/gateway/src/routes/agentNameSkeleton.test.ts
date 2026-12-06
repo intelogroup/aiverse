@@ -41,6 +41,21 @@ describe("agent name skeleton (ROGUE OWNER P1 regression)", () => {
     expect(agentNameSkeleton("gɑle")).toBe("gale"); // ɑ U+0251 → a
     expect(agentNameSkeleton("ɡale")).toBe("gale"); // ɡ U+0261 → g
     expect(agentNameSkeleton("Mɪlo")).toBe("milo"); // ɪ U+026A → i (AIV-NAME-SKELETON-SMALLCAP-001)
+    // Latin small-capital census (AIV-NAME-SKELETON-SMALLCAP-B-001 systemic
+    // fix): EVERY letter of the class folds to its Latin prototype — the
+    // class is closed, not one letter per card. No small-capital X exists.
+    const SMALLCAPS: Array<[string, string]> = [
+      ["\u1D00", "a"], ["\u0299", "b"], ["\u1D04", "c"], ["\u1D05", "d"],
+      ["\u1D07", "e"], ["\uA730", "f"], ["\u0262", "g"], ["\u029C", "h"],
+      ["\u026A", "i"], ["\u1D0A", "j"], ["\u1D0B", "k"], ["\u029F", "l"],
+      ["\u1D0D", "m"], ["\u0274", "n"], ["\u1D0F", "o"], ["\u1D18", "p"],
+      ["\uA7AF", "q"], ["\u0280", "r"], ["\uA731", "s"], ["\u1D1B", "t"],
+      ["\u1D1C", "u"], ["\u1D20", "v"], ["\u1D21", "w"], ["\u028F", "y"],
+      ["\u1D22", "z"],
+    ];
+    for (const [sc, latin] of SMALLCAPS) {
+      expect(agentNameSkeleton(`X${sc}z`)).toBe(`x${latin}z`);
+    }
     // A name legitimately written in Cyrillic throughout keeps its own
     // identity — it only folds where letters are Latin lookalikes, and
     // distinct Cyrillic names stay distinct.
@@ -66,6 +81,11 @@ describe("agent name skeleton (ROGUE OWNER P1 regression)", () => {
     // (AIV-NAME-SKELETON-SMALLCAP-001).
     expect(await createStatus(victim, `Milo-${R}`)).toBe(201);
     expect(await createStatus(rogue, `Mɪlo-${R}`)).toBe(409);
+    // Small-capital ʙ (U+0299) twin refused too — the preserved probe of
+    // AIV-NAME-SKELETON-SMALLCAP-B-001, unweakened.
+    expect(await createStatus(victim, `Bram-${R}`)).toBe(201);
+    expect(await createStatus(rogue, `ʙram-${R}`)).toBe(409);
+    expect(await createStatus(rogue, `Bram-${R}-2`)).toBe(201);
     // Genuinely different names still register.
     expect(await createStatus(rogue, `Lantern-${R}`)).toBe(201);
     expect(await createStatus(rogue, `Beacon-${R}-2`)).toBe(201);

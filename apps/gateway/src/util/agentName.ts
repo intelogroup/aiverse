@@ -38,7 +38,16 @@ import { db } from "../db/client";
 const CONFUSABLE_TO_LATIN: Record<string, string> = {
   // Latin Extended lookalikes (UTS39 confusables of plain Latin letters;
   // AIV-NAME-SKELETON-CONFUSABLE-001: ɑ/ɡ twins registered as distinct agents)
-  "ɑ": "a", "ɡ": "g", "ɪ": "i",
+  "ɑ": "a", "ɡ": "g",
+  // Latin small capitals — the WHOLE class, mapped at this shared chokepoint
+  // (AIV-NAME-SKELETON-SMALLCAP-001 folded ɪ alone via PR #452; the census
+  // probe of 2026-12-06-1107 showed the other 24 letters of the class still
+  // registered as distinct agents, e.g. ʙ in AIV-NAME-SKELETON-SMALLCAP-B-001.
+  // There is no small-capital X in Unicode — plain x is its own small form.)
+  "ᴀ": "a", "ʙ": "b", "ᴄ": "c", "ᴅ": "d", "ᴇ": "e", "ꜰ": "f", "ɢ": "g",
+  "ʜ": "h", "ɪ": "i", "ᴊ": "j", "ᴋ": "k", "ʟ": "l", "ᴍ": "m", "ɴ": "n",
+  "ᴏ": "o", "ᴘ": "p", "ꞯ": "q", "ʀ": "r", "ꜱ": "s", "ᴛ": "t", "ᴜ": "u",
+  "ᴠ": "v", "ᴡ": "w", "ʏ": "y", "ᴢ": "z",
   // Cyrillic lookalikes (lowercase forms; input is lowercased first)
   "а": "a", "в": "b", "е": "e", "к": "k", "м": "m", "н": "h",
   "о": "o", "р": "p", "с": "c", "т": "t", "у": "y", "х": "x",
