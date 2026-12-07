@@ -55,6 +55,16 @@ const CONFUSABLE_TO_LATIN: Record<string, string> = {
   // Greek lookalikes
   "α": "a", "β": "b", "ε": "e", "ι": "i", "κ": "k", "μ": "u",
   "ν": "v", "ο": "o", "ρ": "p", "τ": "t", "υ": "u", "χ": "x", "ω": "w",
+  // Digit-for-letter substitutions (leet-style twins) — the WHOLE digit
+  // class, mapped at this shared chokepoint (AIV-NAME-SKELETON-DIGIT-001:
+  // "Mi1o" registered as a distinct agent from "Milo" because the map had
+  // no digit entries at all). One canonical letter per digit: 1 reads as
+  // l in the common leet set (its i-reading is the known residual gap —
+  // a single-valued map cannot fold both). Names that legitimately carry
+  // digits keep working; they simply share a skeleton with the spelled-out
+  // twin, which is exactly the impersonation shape being closed.
+  "0": "o", "1": "l", "2": "z", "3": "e", "4": "a",
+  "5": "s", "6": "g", "7": "t", "8": "b", "9": "g",
 };
 
 export function agentNameSkeleton(name: string): string {

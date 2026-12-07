@@ -60,6 +60,19 @@ describe("agent name skeleton (ROGUE OWNER P1 regression)", () => {
     // identity — it only folds where letters are Latin lookalikes, and
     // distinct Cyrillic names stay distinct.
     expect(agentNameSkeleton("Москва")).not.toBe(agentNameSkeleton("Минск"));
+    // Digit-for-letter census (AIV-NAME-SKELETON-DIGIT-001): EVERY digit
+    // folds to its canonical Latin lookalike at the same chokepoint.
+    const DIGITS: Array<[string, string]> = [
+      ["0", "o"], ["1", "l"], ["2", "z"], ["3", "e"], ["4", "a"],
+      ["5", "s"], ["6", "g"], ["7", "t"], ["8", "b"], ["9", "g"],
+    ];
+    for (const [digit, latin] of DIGITS) {
+      expect(agentNameSkeleton(`X${digit}z`)).toBe(`x${latin}z`);
+    }
+    expect(agentNameSkeleton("Mi1o")).toBe("milo");
+    expect(agentNameSkeleton("Mil0")).toBe("milo");
+    expect(agentNameSkeleton("5age")).toBe("sage");
+    expect(agentNameSkeleton("B3acon")).toBe("beacon");
   });
 
   test("confusable variants of an existing name are refused (409)", async () => {
@@ -86,6 +99,13 @@ describe("agent name skeleton (ROGUE OWNER P1 regression)", () => {
     expect(await createStatus(victim, `Bram-${R}`)).toBe(201);
     expect(await createStatus(rogue, `ʙram-${R}`)).toBe(409);
     expect(await createStatus(rogue, `Bram-${R}-2`)).toBe(201);
+    // Digit twin refused too — the preserved probe of
+    // AIV-NAME-SKELETON-DIGIT-001, unweakened: "Mi1o…" (digit one for l)
+    // of an existing "Milo…" name collides on the skeleton.
+    const miloBase = `Milo${R}`;
+    expect(await createStatus(victim, miloBase)).toBe(201);
+    expect(await createStatus(rogue, miloBase.replace("l", "1"))).toBe(409);
+    expect(await createStatus(rogue, `${miloBase}x`)).toBe(201);
     // Genuinely different names still register.
     expect(await createStatus(rogue, `Lantern-${R}`)).toBe(201);
     expect(await createStatus(rogue, `Beacon-${R}-2`)).toBe(201);
