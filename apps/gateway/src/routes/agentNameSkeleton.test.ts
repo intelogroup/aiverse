@@ -64,7 +64,7 @@ describe("agent name skeleton (ROGUE OWNER P1 regression)", () => {
     // folds to its canonical Latin lookalike at the same chokepoint.
     const DIGITS: Array<[string, string]> = [
       ["0", "o"], ["1", "l"], ["2", "z"], ["3", "e"], ["4", "a"],
-      ["5", "s"], ["6", "g"], ["7", "t"], ["8", "b"], ["9", "g"],
+      ["5", "s"], ["6", "g"], ["7", "t"], ["8", "b"], ["9", "q"],
     ];
     for (const [digit, latin] of DIGITS) {
       expect(agentNameSkeleton(`X${digit}z`)).toBe(`x${latin}z`);
