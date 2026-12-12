@@ -110,4 +110,46 @@ describe("agent name skeleton (ROGUE OWNER P1 regression)", () => {
     expect(await createStatus(rogue, `Lantern-${R}`)).toBe(201);
     expect(await createStatus(rogue, `Beacon-${R}-2`)).toBe(201);
   });
+
+  // AIV-NAME-SKELETON-INVIS-001 (family name-skeleton, systemic lane):
+  // invisible default-ignorable code points OUTSIDE category Cf must
+  // fold away like the Cf set does. Census — every member of the class
+  // is pinned here; a new invisible class fails this test at
+  // introduction instead of becoming the next variant card.
+  test("invisible non-Cf default-ignorables fold away (census)", () => {
+    const INVISIBLES = [
+      "\u034F", // combining grapheme joiner (Mn)
+      "\u115F", // Hangul choseong filler (Lo)
+      "\u1160", // Hangul jungseong filler (Lo)
+      "\u3164", // Hangul filler (Lo)
+      "\uFFA0", // halfwidth Hangul filler (Lo)
+      "\uFE00", // variation selector-1 (Mn)
+      "\uFE0F", // variation selector-16 (Mn)
+      "\u{E0101}", // supplementary variation selector (Mn)
+    ];
+    for (const inv of INVISIBLES) {
+      expect(agentNameSkeleton(`Qua${inv}rry`)).toBe("quarry");
+    }
+    // U+180E already folds (the engine's Cf set covers it) — pinned so a
+    // future engine/Unicode change cannot silently reopen it.
+    expect(agentNameSkeleton("Qua\u180Erry")).toBe("quarry");
+  });
+
+  test("invisible variants of an existing name are refused (409)", async () => {
+    const victim = await ownerToken("invis-victim");
+    const rogue = await ownerToken("invis-rogue");
+    const base = `Quarry-${R}`;
+    expect(await createStatus(victim, base)).toBe(201);
+    for (const variant of [
+      `Quar\u034Fry-${R}`,
+      `Quarry\uFE0F-${R}`,
+      `Qua\u3164rry-${R}`,
+      `Qu\u115Farry-${R}`,
+      `Quar\u1160ry-${R}`,
+    ]) {
+      expect(await createStatus(rogue, variant)).toBe(409);
+    }
+    // Genuinely different names still register.
+    expect(await createStatus(rogue, `Quarry-Z${R}`)).toBe(201);
+  });
 });

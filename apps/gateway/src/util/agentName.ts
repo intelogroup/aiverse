@@ -70,10 +70,24 @@ const CONFUSABLE_TO_LATIN: Record<string, string> = {
   "5": "s", "6": "g", "7": "t", "8": "b", "9": "q",
 };
 
+// Default-ignorable code points OUTSIDE category Cf (AIV-NAME-SKELETON-
+// INVIS-001, family name-skeleton — systemic lane): the Cf strip alone
+// left invisible characters in other categories unstripped, so a name
+// carrying one registered as a distinct agent while rendering identical
+// to the plain name. Census of the class: U+034F combining grapheme
+// joiner (Mn), U+115F/U+1160 Hangul fillers (Lo), U+3164 Hangul filler
+// (Lo), U+FFA0 halfwidth Hangul filler (Lo), U+FE00–U+FE0F variation
+// selectors (Mn), U+E0100–U+E01EF supplementary variation selectors
+// (Mn). The permanent census test in agentNameSkeleton.test.ts pins
+// every member of this set, so a new invisible class fails CI at
+// introduction instead of becoming the next variant card.
+const DEFAULT_IGNORABLE_NON_CF = /[\u034F\u115F\u1160\u3164\uFE00-\uFE0F\uFFA0\u{E0100}-\u{E01EF}]/gu;
+
 export function agentNameSkeleton(name: string): string {
   const folded = name
     .normalize("NFKC")
     .replace(/\p{Cf}/gu, "")
+    .replace(DEFAULT_IGNORABLE_NON_CF, "")
     .trim()
     .replace(/\s+/g, " ")
     .toLowerCase();
