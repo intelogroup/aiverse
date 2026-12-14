@@ -67,9 +67,9 @@ if (process.env.NODE_ENV === "production" && jwtSecret.length < 32) {
 export const env = {
   DATABASE_URL: requiredDatabaseUrl(),
   // Direct (unpooled) connection for the paths that must NOT go through a
-  // transaction pooler: drizzle migrations (transactional DDL) and the
-  // session-scoped single-gateway advisory lock. Falls back to DATABASE_URL
-  // — identical until DATABASE_URL is switched to the Neon pooled (-pooler)
+  // transaction pooler: drizzle migrations (transactional DDL). Falls back
+  // to DATABASE_URL — identical until DATABASE_URL is switched to the Neon
+  // pooled (-pooler)
   // host, at which point the dashboard must also set this to the old direct
   // URL. See AGENTS.md deploy notes.
   DATABASE_URL_DIRECT: process.env.DATABASE_URL_DIRECT ?? requiredDatabaseUrl(),

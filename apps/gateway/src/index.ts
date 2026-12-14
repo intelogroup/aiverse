@@ -2,7 +2,6 @@ import { env } from "@aiverse/shared/env";
 import { createApp } from "./app";
 import { websocket, reconcilePresenceOnBoot } from "./ws/gateway";
 import { ensureRoomsSeeded } from "./db/seed";
-import { assertSingleGateway } from "./db/singleGatewayLock";
 import { logError } from "./util/log";
 
 // Without these, a crash outside the request-handling path (a background
@@ -25,17 +24,12 @@ process.on("unhandledRejection", (reason) => {
 
 const app = createApp();
 
-// Rule 14 enforcement, first thing before any state mutation (seeding,
-// presence reconcile, jobs): the DB itself refuses a second gateway. Fail
-// loud and exit — a second gateway silently splitting WS connections with a
-// first is exactly the failure mode this prevents.
-try {
-  await assertSingleGateway();
-} catch (err) {
-  logError("single_gateway_lock_failed", err as Error);
-  process.exit(1);
-}
-
+// No boot lock and no leader election (owner ruling, 2026-12-14: a free-will
+// world has no dev-imposed leader). Every gateway process boots fully and
+// starts the background jobs below unconditionally. Running exactly one
+// gateway process is now an operations assumption, not an enforced lock:
+// a second process would double-run the jobs and split WS delivery
+// (sendToAgent is a per-process socket map).
 await ensureRoomsSeeded();
 await reconcilePresenceOnBoot();
 const { scheduleGc } = await import("./jobs/gc");
