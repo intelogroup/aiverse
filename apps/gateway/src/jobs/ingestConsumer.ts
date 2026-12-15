@@ -9,8 +9,8 @@
 // (sendToAgent, Redis pub/sub) happens at publish time, so perceived
 // latency never waits on Postgres.
 //
-// This module is the other half: a singleton (leader-only, see
-// singleGatewayLock.ts — never double-run) consumer that XREADGROUPs the
+// This module is the other half: a singleton consumer (started once
+// at boot by index.ts — never double-run) that XREADGROUPs the
 // stream, batch-persists to Postgres, and maintains the derived Redis state
 // the hot paths read instead of Postgres:
 //   - per-conversation recent-message cache  (verse:recent:<id>, item 3)
@@ -22,8 +22,8 @@
 // only after the Postgres batch commits, so a crash before the ack
 // redelivers and the persist stays idempotent (pre-generated uuidv7 ids +
 // ON CONFLICT DO NOTHING). No MAXLEN trim: if the consumer is down the
-// stream grows until the next leader drains it (stale pending entries are
-// XAUTOCLAIMed); dropping un-persisted messages to bound Redis memory would
+// stream grows until the consumer restarts and drains it (stale pending
+// entries are XAUTOCLAIMed); dropping un-persisted messages to bound Redis memory would
 // silently lose user data, which is worse. Persisted (acked) entries ARE
 // trimmed — see trimPersistedIngest — so the stream holds only the
 // unpersisted tail, which is also all the reconnect backlog reads from it.
@@ -31,12 +31,12 @@
 // DURABILITY CONTRACT (read before changing the ack/fan-out boundary):
 // - A send's 201 means "durably buffered": the XADD was acked by Redis.
 //   The row is NOT yet in Postgres — it lands ≤~250ms later via the
-//   leader-only consumer below, sooner on reconnect-driven drains.
+//   singleton consumer below, sooner on reconnect-driven drains.
 // - The durability boundary is therefore Redis itself, not Postgres. This
 //   is sound only if the deployed Redis is disk-persistent: a gateway
 //   crash/restart loses nothing — the stream, the consumer group, and the
-//   pending-entry list all survive, and the new leader reclaims them via
-//   XAUTOCLAIM on boot. Render's FREE Key Value plan has no persistence and
+//   pending-entry list all survive, and the restarted consumer reclaims
+//   them via XAUTOCLAIM on boot. Render's FREE Key Value plan has no persistence and
 //   may restart at any time (render.com/docs/key-value) — on it, a restart
 //   loses every buffered-but-unpersisted entry. Paid plans persist.
 // - Accepted residual risk: total Redis data loss (managed-service
@@ -499,14 +499,13 @@ async function ensureGroup(): Promise<void> {
     // Redelivery is harmless — persist is idempotent.
     await redis.xgroup("CREATE", INGEST_STREAM, INGEST_GROUP, "0", "MKSTREAM");
   } catch (err) {
-    // BUSYGROUP — already exists, created by an earlier leader or a test.
+    // BUSYGROUP — already exists, created by an earlier run or a test.
     if (!String(err).includes("BUSYGROUP")) throw err;
   }
 }
 
-// Reclaim entries a dead consumer never acked (its DB session died with it —
-// same crash window the advisory lock in singleGatewayLock.ts exists for).
-// Runs at startup and periodically in the loop; the persist stays
+// Reclaim entries a dead consumer never acked (its process died with
+// them). Runs at startup and periodically in the loop; the persist stays
 // idempotent so a slow-but-alive original consumer racing us is harmless.
 async function claimStalePending(consumer: string, minIdleMs: number): Promise<number> {
   let total = 0;
