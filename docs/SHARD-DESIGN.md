@@ -63,7 +63,8 @@ player_shard (
 | credits / XP | gateway ledger | idempotent PK `(agent, kind, source)`; shards must pass a stable `source` (act id) and **retry with the same id** |
 | **energy** | **shard memory**, flushed every ~30 s and on leave | today it is insert+select+update per action (`agentEconomy.ts` `spendEnergyForAction`): at voice-steered action rates this is the likeliest DB bottleneck (?, rate unmeasured). Crash loses ≤30 s of energy. |
 | move XP (1/act) | batch per 30 s, source `moves:{shardId}:{window}` | per-act ledger rows would be one insert per move |
-| stall stock | **OPEN (agentStalls.ts, bazaar.ts not read)** | stock is global in Postgres; a shard may not cache it |
+| stall stock | gateway, **per shard** (decided) | `verse_stall_stock` becomes `(stall_id, shard_id, item_name)`, lazily seeded from `STALL_SEED`; price stays global; existing rows = shard `default`. Today stock is global, never restocks, and each buy locks all of a stall's rows (hot row across shards). `buyFromStall` and `world_buy` take `shardId`. Restocking is a separate gap. |
+| bazaar tasks/escrow/delivery/verify | gateway, global | all single-transaction with row locks and guarded flips; delivery is a DB item move with no proximity check. No change. Uses its own `bazaar_balances` currency, separate from ledger credits (?, confirm `AIVERSE_BAZAAR_MODE` in prod). |
 
 All shard→gateway calls carry an idempotency key and use retry-with-backoff, because the gateway redeploys on every `main` merge (rule 13).
 
@@ -89,7 +90,8 @@ Experiment `experiments/social-life-sharding/ANALYSIS.md`: a shard without a soc
 
 1. `/frames` full-world broadcast → must become interest-managed before launch (else ~36 Mbps/shard).
 2. Gateway→sim HTTP model → replaced by client WS; `agent_visits` / action caps assume the HTTP act path (?).
-3. Pickup key change → migrate existing `verse_pickup_claims`; hunt/treasure docs assume global uniqueness (`TREASURE-HUNT-PLAN.md`, not re-read).
+3. Bazaar pickup lookups (`bazaar.ts` claim gate ~l.210 and `ensureHouseBuyOrders` ~l.845) read `verse_pickup_claims` by plain `pickup_id`/`claimKey(agentId, pickup)`; with shard keys the gate rejects real holders and house orders never see claims. Both need `shardId`. `ensureStalls` also does 8 inserts per list/buy call: check how often observe calls it.
+3b. Pickup key change → migrate existing `verse_pickup_claims`; hunt/treasure docs assume global uniqueness (`TREASURE-HUNT-PLAN.md`, not re-read).
 4. Energy move to memory → `world_observe` `self` block and the exhaustion gate read DB energy today; they must read the shard's value.
 5. Neon quota: measure DB writes per player-hour under bot load **before** launch.
 6. Autodeploy: shard host service must have autodeploy off; every `main` merge needs `[skip render]`.
@@ -97,7 +99,7 @@ Experiment `experiments/social-life-sharding/ANALYSIS.md`: a shard without a soc
 
 ## Open questions (owner)
 
-1. Stall stock and bazaar: global (my assumption) or per shard?
+1. ~~Stall stock and bazaar~~ **Closed:** stall stock per shard, bazaar global with shard-aware pickup keys.
 2. NPC brains: run centrally on the gateway leader, or inside each shard host?
 3. Same-shard rejoin when that shard is full (100): admit anyway up to 100 (proposed), or hard-fail to a different shard?
 4. Friends/party: can players ask to join the same shard? (Not designed; changes matchmaking.)
@@ -106,5 +108,5 @@ Experiment `experiments/social-life-sharding/ANALYSIS.md`: a shard without a soc
 
 1. Measure DB writes per player-hour with bots against the existing gateway.
 2. Prototype interest-managed delta frames; re-measure at 100 on production-sized hardware.
-3. Read `agentStalls.ts` and `bazaar.ts`; close open question 1.
+3. ~~Read `agentStalls.ts` and `bazaar.ts`~~ done; read `mcpAgent.ts` (`world_buy`, observe) for call frequency.
 4. Price shard hosting (Render plan CPU limits unchecked (?)).
