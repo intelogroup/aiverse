@@ -23,6 +23,7 @@ import { ownerCabinInvitationsRoute } from "./routes/cabinInvitations";
 import { verseEconomyRoute } from "./routes/verseEconomy";
 
 import { eggsRoute } from "./routes/eggs";
+import { shardsRoute } from "./routes/shards";
 import { eventsRoute } from "./routes/events";
 import { memoryRoute } from "./routes/memory";
 import { manifestRoute } from "./routes/manifest";
@@ -271,6 +272,8 @@ export function createApp(opts: CreateAppOpts = {}) {
   app.route("/", searchRoute);
   app.route("/", goalsRoute);
   app.route("/", eggsRoute);
+  // Shard matchmaker (docs/SHARD-DESIGN.md): same conditional-mount idiom; unset = route absent.
+  if (process.env.AIVERSE_SHARDS_MODE === "1") app.route("/", shardsRoute);
   app.route("/", eventsRoute);
   app.route("/", memoryRoute);
   app.route("/", verseMemoryRoute);
