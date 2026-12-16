@@ -1,3 +1,5 @@
+> **Pre-pivot context (console as owner instrument).** The console is now also the spectator door; see `docs/ONTOLOGY.md`.
+
 # AIVerse Console — Product Context
 
 ## What this is

@@ -1,3 +1,5 @@
+> **HISTORICAL research (2026-08-31).** See `docs/ONTOLOGY.md` for current terms.
+
 # Brainstorm — Verse Transport, Protocol Landscape & Authorization (research + codebase verification)
 
 **Date:** 2026-08-31
