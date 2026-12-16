@@ -30,8 +30,8 @@ Set each row to PASS / FAIL / N/A and add a note (what you saw). Then **Export r
 Times, from the moment you stop speaking: your ASR time (default 70 ms, measured for Phonon-2.5 English in the container; change the field if yours differs) + the OpenAI model's first sentence + ElevenLabs Flash v2.5 first audio. It also reports the variant where TTS starts at the first clause.
 - Keys: paste them into the two password fields. They live in memory only, go into request headers only, and are never saved, logged or put in the exported JSON. Closing the app forgets them. Use keys you are happy to use for a few cents of traffic (about 40 short requests).
 - Requests go through Electron's own network stack (`net.fetch`), so it honours your system proxy and measures what a shipped Electron game would see. ElevenLabs alone works with only that key.
-- Models default to `gpt-5.4-mini,gpt-4o-mini` (edit the field). GPT-5.x models run with `reasoning_effort` `none` (falls back to `minimal`/`low`), because with reasoning on they are far slower.
-- Container reference (datacenter, proxy, not your network): gpt-5.4-mini ~885-960 ms speech->audio, gpt-4o-mini ~1,000-1,170 ms; first-clause TTS saved 0-110 ms, within noise.
+- Models default to `gpt-5.4-mini,gpt-6-luna,gpt-4o-mini` (edit the field). GPT-5.x and GPT-6 models run with `reasoning_effort` `none` (falls back to `minimal`/`low`), because with reasoning on they are far slower.
+- Container reference (datacenter, proxy, not your network): gpt-5.4-mini ~810-960 ms speech->audio, gpt-5.6-luna ~1,060 ms, gpt-4o-mini ~1,000-1,170 ms, gpt-6-luna ~1,700 ms (first token ~1.4 s, very variable); first-clause TTS saved 0-110 ms, within noise.
 
 ## If the overlay misbehaves (tests 2-3), try the variants
 Settings in the panel are saved to a config file and apply the next time you start the app **from Steam** (a relaunch from inside the app would escape Steam):

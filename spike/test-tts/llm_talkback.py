@@ -17,13 +17,13 @@ def llm(model, n_tokens=80):
     body = {"model": name, "stream": True, "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": USER}]}
     if direct:
         body["max_completion_tokens"] = n_tokens
-        if name.startswith("gpt-5") and name in REASONING_EFFORT: body["reasoning_effort"] = REASONING_EFFORT[name]
-        if not name.startswith("gpt-5"): body["temperature"] = 0.7
+        if name.startswith(("gpt-5", "gpt-6")) and name in REASONING_EFFORT: body["reasoning_effort"] = REASONING_EFFORT[name]
+        if not name.startswith(("gpt-5", "gpt-6")): body["temperature"] = 0.7
         url = "https://api.openai.com/v1/chat/completions"
     else:
         body["max_tokens"] = n_tokens; body["temperature"] = 0.7; url = "https://openrouter.ai/api/v1/chat/completions"
     r = S.post(url, json=body, stream=True, timeout=60)
-    if r.status_code == 400 and direct and name.startswith("gpt-5") and "reasoning_effort" in r.text and name in REASONING_EFFORT:
+    if r.status_code == 400 and direct and name.startswith(("gpt-5", "gpt-6")) and "reasoning_effort" in r.text and name in REASONING_EFFORT:
         return {"error": f"reasoning_effort rejected: {r.text[:200]}"}
     if r.status_code != 200: return {"error": f"HTTP {r.status_code} {r.text[:160]}"}
     for line in r.iter_lines():
@@ -56,7 +56,7 @@ ASR_MS = 70   # measured earlier: Phonon-2.5 English, warm
 models = sys.argv[1:] or ["openai/gpt-4.1-nano", "google/gemini-2.5-flash-lite", "meta-llama/llama-3.1-8b-instruct", "deepseek/deepseek-v4-flash", "openai/gpt-oss-20b", "mistralai/mistral-nemo"]
 print(f"{'model':46s} {'1st token':>10s} {'1st sentence':>13s} {'full reply':>11s} {'+TTS 1st audio':>15s} {'=> speech->audio':>17s}  runs")
 for m in models:
-    if m.startswith("oa:gpt-5"):
+    if m.startswith(("oa:gpt-5", "oa:gpt-6")):
         for eff in ("none", "minimal", "low"):
             REASONING_EFFORT[m[3:]] = eff
             if "error" not in llm(m, 30): break

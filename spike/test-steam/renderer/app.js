@@ -134,7 +134,7 @@ function buildRows() {
     if (t.auto === 'mic') addTools(row, [['Record 5 s', micTest, 'primary']]);
     if (t.auto === 'latency') {
       const box = document.createElement('div'); box.className = 'tools';
-      box.innerHTML = '<input type="password" id="k-openai" placeholder="OpenAI key (sk-...)" autocomplete="off"><input type="password" id="k-eleven" placeholder="ElevenLabs key" autocomplete="off"><input type="text" id="k-models" value="gpt-5.4-mini,gpt-4o-mini" title="comma separated OpenAI models"><input type="text" id="k-voice" value="CwhRBWXzGAHq8TQ4Fs17" title="ElevenLabs voice id"><label>runs <input type="text" id="k-runs" value="6" style="width:40px"></label><label>your ASR ms <input type="text" id="k-asr" value="70" style="width:46px"></label>';
+      box.innerHTML = '<input type="password" id="k-openai" placeholder="OpenAI key (sk-...)" autocomplete="off"><input type="password" id="k-eleven" placeholder="ElevenLabs key" autocomplete="off"><input type="text" id="k-models" value="gpt-5.4-mini,gpt-6-luna,gpt-4o-mini" title="comma separated OpenAI models"><input type="text" id="k-voice" value="CwhRBWXzGAHq8TQ4Fs17" title="ElevenLabs voice id"><label>runs <input type="text" id="k-runs" value="6" style="width:40px"></label><label>your ASR ms <input type="text" id="k-asr" value="70" style="width:46px"></label>';
       row.appendChild(box);
       addTools(row, [['Run latency test', runLatencyTest, 'primary']]);
     }

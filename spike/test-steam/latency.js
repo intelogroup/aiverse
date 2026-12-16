@@ -23,7 +23,7 @@ async function readSSE(res, onData) {
 async function llm(fetchImpl, key, model, effort, maxTokens = 80) {
   const t = now(); let first = null, sentence = null, clause = null, clauseText = '', text = '';
   const body = { model, stream: true, max_completion_tokens: maxTokens, messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: USER }] };
-  if (/^gpt-5/.test(model)) { if (effort) body.reasoning_effort = effort; } else body.temperature = 0.7;
+  if (/^gpt-[56]/.test(model)) { if (effort) body.reasoning_effort = effort; } else body.temperature = 0.7;
   const res = await fetchImpl('https://api.openai.com/v1/chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` }, body: JSON.stringify(body) });
   if (!res.ok) { const msg = (await res.text()).slice(0, 200).replace(/sk-[A-Za-z0-9_-]+/g, 'sk-…'); return { error: `HTTP ${res.status} ${msg}` }; }
   await readSSE(res, (d) => {
@@ -63,7 +63,7 @@ async function runLatency(opts) {
     const row = { model };
     onProgress(`${model}: warm-up…`);
     let effort = null;
-    if (/^gpt-5/.test(model)) { for (const e of ['none', 'minimal', 'low']) { const r = await llm(fetchImpl, openaiKey, model, e, 30); if (!r.error) { effort = e; break; } row.effortError = r.error; } row.reasoningEffort = effort; if (!effort) { row.error = row.effortError; out.models.push(row); continue; } }
+    if (/^gpt-[56]/.test(model)) { for (const e of ['none', 'minimal', 'low']) { const r = await llm(fetchImpl, openaiKey, model, e, 30); if (!r.error) { effort = e; break; } row.effortError = r.error; } row.reasoningEffort = effort; if (!effort) { row.error = row.effortError; out.models.push(row); continue; } }
     const w = await llm(fetchImpl, openaiKey, model, effort, 40); if (w.error) { row.error = w.error; out.models.push(row); continue; }
     const rs = [];
     for (let i = 0; i < runs; i++) {
