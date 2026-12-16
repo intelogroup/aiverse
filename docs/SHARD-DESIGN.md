@@ -93,7 +93,7 @@ Today: gateway → sim over private HTTP with a shared bearer (`SIM_INTERNAL_SEC
 | `all_full {retryAfterMs}` | 503 | J4 (retry only; no queue yet) |
 | `body_active {activeAgentId}` | 409 | B3 |
 
-J1 (finding) and J5 (timeout) are client-side. Admission is one Redis Lua script over a per-shard seat ZSET (not the heartbeat count), so two joins for the last seat cannot both win. Host contract: `shard:ids` SET + `shard:host:{id}` JSON `{wsUrl, draining}` with TTL; the host must refresh seats (`shard:seats:{id}`, lease TTLs 45 s), call `releaseSeat` on leave, and redeem tickets with `redeemTicket` (GETDEL, 30 s, single use).
+J1 (finding) and J5 (timeout) are client-side. Admission is one Redis Lua script over a per-shard seat ZSET (not the heartbeat count), so two joins for the last seat cannot both win. Host contract: `shard:ids` SET + `shard:host:{id}` JSON `{wsUrl, draining}` with TTL; the host redeems a ticket with `redeemTicket` (GETDEL, 30 s, single use; returns `{agentId, ownerId, shardId}`), calls `refreshSeat(shardId, agentId, ownerId)` for every seated body well inside 45 s (extends `shard:seats:{id}`, `shard:lease:{agentId}` and `shard:owner:{ownerId}` together; false = drop the player), and `releaseSeat` on leave.
 
 Defaults chosen without an owner ruling (reversible): **one active body per account** (an owner lease in the same script; otherwise two bodies in two shards earn the account XP/credits twice); Q3 = a returning player is admitted up to 100, new players up to 80, and a full last shard returns `same_full` rather than auto-moving.
 

@@ -2,10 +2,31 @@ import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, test } from "bun:test";
 import { redis } from "../redis/client";
 import {
-  HARD_CAP, SOFT_CAP, admit, candidateOrder, joinShard, redeemTicket, releaseSeat, type LiveShard,
+  HARD_CAP, SOFT_CAP, admit, candidateOrder, joinShard, redeemTicket, refreshSeat, releaseSeat, type LiveShard,
 } from "./shardDirectory";
 
 const live = (id: string, count: number, extra: Partial<LiveShard> = {}): LiveShard => ({ id, wsUrl: `wss://${id}`, count, draining: false, ...extra });
+
+describe("refreshSeat (host heartbeat)", () => {
+  test("extends the seat and both leases", async () => {
+    const s = sid(); const { agentId, ownerId } = ids();
+    await admit(s, agentId, ownerId, 5);
+    await redis.expire(`shard:lease:${agentId}`, 3); await redis.expire(`shard:owner:${ownerId}`, 3);
+    await redis.zadd(`shard:seats:${s}`, Date.now() + 3000, agentId);
+    expect(await refreshSeat(s, agentId, ownerId)).toBe(true);
+    expect(await redis.ttl(`shard:lease:${agentId}`)).toBeGreaterThan(40);
+    expect(await redis.ttl(`shard:owner:${ownerId}`)).toBeGreaterThan(40);
+    expect(Number(await redis.zscore(`shard:seats:${s}`, agentId))).toBeGreaterThan(Date.now() + 40_000);
+  });
+  test("no-ops when the lease points at another shard or is gone", async () => {
+    const [s1, s2] = [sid(), sid()]; const { agentId, ownerId } = ids();
+    await admit(s1, agentId, ownerId, 5);
+    expect(await refreshSeat(s2, agentId, ownerId)).toBe(false);
+    await releaseSeat(s1, agentId, ownerId);
+    expect(await refreshSeat(s1, agentId, ownerId)).toBe(false);
+    expect(await redis.zscore(`shard:seats:${s1}`, agentId)).toBeNull();
+  });
+});
 
 describe("candidateOrder (pure)", () => {
   test("a leased shard wins, as a returning player (hard cap)", () => {
@@ -107,7 +128,7 @@ describe("joinShard", () => {
     const r = await joinShard({ ...x, lastShard: null, forceNew: false });
     expect(r).toMatchObject({ status: "joined", shardId: b, wsUrl: `wss://${b}`, rejoined: false });
     if (r.status !== "joined") throw new Error();
-    expect(await redeemTicket(r.ticket)).toEqual({ agentId: x.agentId, shardId: b });
+    expect(await redeemTicket(r.ticket)).toEqual({ agentId: x.agentId, ownerId: x.ownerId, shardId: b });
     expect(await redeemTicket(r.ticket)).toBeNull();
   });
   test("rejoin: a live lease returns to the same shard even when it is at the hard cap", async () => {

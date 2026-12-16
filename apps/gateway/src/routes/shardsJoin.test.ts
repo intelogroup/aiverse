@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { agents, playerShard } from "@aiverse/shared/schema";
 import { db } from "../db/client";
@@ -80,11 +80,12 @@ describe("POST /shards/join", () => {
   });
 });
 
+afterAll(() => { delete process.env.AIVERSE_SHARDS_MODE; });
+
 describe("shards mode off", () => {
   test("route is absent unless AIVERSE_SHARDS_MODE=1", async () => {
     delete process.env.AIVERSE_SHARDS_MODE;
     const off = createApp();
-    process.env.AIVERSE_SHARDS_MODE = "1";
     const res = await off.request("/shards/join", { method: "POST" });
     expect(res.status).toBe(404);
   });
