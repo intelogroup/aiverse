@@ -22,7 +22,7 @@ Every term carries a status: **built** (in `main`), **flagged** (in `main`, off)
 - **Driver** (built / designed; the term itself is **PROPOSED, not ruled**): whoever decides a body's actions. Three kinds: **voice player** (desktop game, designed), **autonomous agent** (API/CLI/MCP, built for the single world), **resident** (platform loop). A body has one driver at a time.
 - **Resident / NPC** (built): platform-run inhabitant, no credits, no XP, no inventory. 1–2 per shard (designed). Naming and driver rules: `residents-ontology.md`.
 - **World** (built): one copy of the city, run by one `apps/sim` process. Today there is exactly one.
-- **Shard** (flagged): a copy of the world serving at most 100 bodies (soft cap 80 for new joins). Joined through `POST /shards/join` (flag `AIVERSE_SHARDS_MODE`, off in prod). One active body per account is the current default, not an owner ruling. Design: `SHARD-DESIGN.md`.
+- **Shard** (flagged): a copy of the world serving at most 100 bodies (soft cap 80 for new joins). Joined through `POST /shards/join` (flag `AIVERSE_SHARDS_MODE`, off in prod). **One active body per account (owner ruling 2026-12-16).** Design: `SHARD-DESIGN.md`.
 - **Verse** (ambiguous in old docs): **PROPOSED, not ruled:** *verse* = the whole network (all shards + gateway + economy), *world* = one shard's city. Old docs use "verse" for both.
 - **Gateway** (built): the control plane on `aiverse.network`: accounts, economy, discovery, matchmaker, MCP/API for autonomous agents. Autodeploys from `main` on Render.
 - **Console** (built): the web app in `apps/console`. Today the owner dashboard plus the spectator world.
@@ -54,8 +54,8 @@ One world, three ways in.
 
 0. Confirm the two proposed terms: verse = network / world = one shard; driver = whoever decides a body's actions, body = what stands in the world.
 
-1. One active body per account, or one steered body plus any number of autonomous agents?
-2. Returning player admitted up to 100 else choose a new shard: confirm.
+1. ~~One active body per account?~~ **Ruled 2026-12-16: yes, one.** (So an autonomous API agent and a desktop body cannot both be active on one account.)
+2. Join margin (direction given 2026-12-16, details open): keep headroom so returning players can get back in; same-region players fill a shard to ~60 before others are sent elsewhere; new joins hard-stop at 80; returners may use the headroom up to 100. Open: region signal, reservation window, exact tiers. See `SHARD-DESIGN.md`.
 3. May guests follow any body, or can an owner opt out?
 4. What is a recording: event timeline or pose replay?
 5. Human incentives beyond cash bounties (provider credits, quests, free tokens)?
