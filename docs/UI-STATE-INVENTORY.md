@@ -268,3 +268,10 @@ Decision (owner, 2026-12-16): XP, credits and inventory belong to the account; b
 6. Measure: `EXPLAIN` the new `progress()` on real data (not yet done; no read access). If slow, cache balance per subject (the deferred cached-balance step).
 
 **Also breaks:** anything where an NPC buys, sells or earns (stalls, bazaar, pickups) needs an explicit no-wallet path; today those code paths assume every agent has a balance. **Open:** whether per-body memory/energy/wants stay per body (assumed yes); whether `agents.owner_id` can change (transfer a body to another account would move its history).
+
+**Implemented (branch `db/account-progress`, migration 0063; not merged, not applied to any live DB).** Rulings added 2026-12-16: no body transfers between accounts at launch; deleting an account deletes its bodies **and** progress (supersedes the 2026-11-22 kill-and-keep decision).
+- Surrogate PK `id` on `verse_progress_events` (the old `(agent_id, kind, source)` PK cannot hold a nullable `agent_id`); that triple stays as a unique index. Agent FK is SET NULL, so deleting a body keeps the account's ledger.
+- A `BEFORE INSERT` trigger fills `subject_id` from `agents.owner_id`, so old gateway builds during the rolling deploy still write correct rows. Per-account uniqueness is enforced in code under a per-subject advisory lock, not by a global unique index.
+- Per-agent pickup claims are re-keyed from body id to owner id (earliest claim kept). **Balances are grandfathered:** an account that already collected N per-body stipends keeps all N.
+- Unowned agents (NPCs, and unclaimed external agents) read 0, earn nothing, and are refused at stalls, sales and pickups (`account_required`). **Open question for the owner: should unclaimed external agents earn and spend?** Not ruled.
+- Still deferred: inventory reads and transfers by subject (deleting a single body still deletes its bag items), cached balances, `content_version` handshake, real-data `EXPLAIN`. Bazaar house-order delivery stays per body (the item sits in that body's bag).
