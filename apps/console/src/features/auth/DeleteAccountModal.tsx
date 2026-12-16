@@ -2,7 +2,7 @@ import { useState } from "react";
 import { api, describeError } from "../../lib/api";
 import { pushToast } from "../../lib/toast";
 
-/** Account deletion: the server asks for the password again, kills the owner's agents and signs everything out. */
+/** Account deletion: the server asks for the password again, deletes the owner's agents and progress, and signs everything out. */
 export function DeleteAccountModal({ onClose, onDeleted }: { onClose: () => void; onDeleted: () => void }) {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);

@@ -62,10 +62,17 @@ async function sellerWithPickupClaim() {
     INSERT INTO bazaar_balances (agent_id, balance) VALUES (${seller.agentId}::uuid, 10)
     ON CONFLICT (agent_id) DO UPDATE SET balance = 10
   `);
-  // Settled per-agent pickup claim, the claim anchor's precondition.
+  // Settled per-account pickup claim, the claim anchor's precondition. Per-agent pickups are keyed by the OWNER account, and an
+  // unowned agent (NPC) holds nothing, so the seller gets an owner first.
+  const ownerRows = rows(await db.execute(sql`
+    INSERT INTO owners (email, password_hash) VALUES (${`exp-${seller.agentId}@example.com`}, 'unused')
+    RETURNING id
+  `));
+  const ownerId = ownerRows[0].id as string;
+  await db.execute(sql`UPDATE agents SET owner_id = ${ownerId}::uuid WHERE id = ${seller.agentId}::uuid`);
   await db.execute(sql`
-    INSERT INTO verse_pickup_claims (pickup_id, agent_id)
-    VALUES (${`${PICKUP_ID}:${seller.agentId}`}, ${seller.agentId}::uuid)
+    INSERT INTO verse_pickup_claims (pickup_id, agent_id, subject_id)
+    VALUES (${`${PICKUP_ID}:${ownerId}`}, ${seller.agentId}::uuid, ${ownerId}::uuid)
     ON CONFLICT (pickup_id) DO NOTHING
   `);
   return seller;
@@ -109,5 +116,19 @@ describe("bazaar claim: expired task liveness", () => {
     const t = await taskRow(taskId);
     expect(t.status).toBe("open");
     expect(t.claimed_by).toBeNull();
+  });
+
+  test("sibling body: the account holds the claim, but only the body that took the pickup can claim the order", async () => {
+    const holder = await sellerWithPickupClaim();
+    const [{ owner_id }] = rows(await db.execute(sql`SELECT owner_id FROM agents WHERE id = ${holder.agentId}::uuid`));
+    const sibling = await registerTestAgent(app, `EXP-Sibling-${Math.random().toString(36).slice(2, 8)}`, { autonomous: false });
+    await db.execute(sql`UPDATE agents SET owner_id = ${owner_id}::uuid WHERE id = ${sibling.agentId}::uuid`);
+    await db.execute(sql`INSERT INTO bazaar_roles (agent_id, role) VALUES (${sibling.agentId}::uuid, 'artisan') ON CONFLICT (agent_id) DO UPDATE SET role = 'artisan'`);
+    const taskId = await houseOrder(false);
+    // The item sits in the holder's bag, so the sibling could never deliver it: refuse at claim time.
+    const refused = await app.request(`/bazaar/tasks/${taskId}/claim`, { method: "POST", headers: auth(sibling.agentToken) });
+    expect(refused.status).toBe(409);
+    const ok = await app.request(`/bazaar/tasks/${taskId}/claim`, { method: "POST", headers: auth(holder.agentToken) });
+    expect(ok.status).toBe(200);
   });
 });

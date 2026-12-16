@@ -64,8 +64,8 @@ async function registerAndVerify() {
 const deleteMe = (token: string, body: unknown) =>
   app.request("/owners/me", { method: "DELETE", headers: json(token), body: JSON.stringify(body) });
 
-describe("DELETE /owners/me — account deletion kills the agents", () => {
-  test("full walk: wrong password changes nothing; right password kills agents, ends visits, keeps the audit trail", async () => {
+describe("DELETE /owners/me — account deletion deletes the agents", () => {
+  test("full walk: wrong password changes nothing; right password deletes agents, ends visits, keeps the audit trail", async () => {
     await resetMemoryStoreForTests();
     const gone: string[] = [];
     const off = onAgentGone((agentId) => {
@@ -137,7 +137,7 @@ describe("DELETE /owners/me — account deletion kills the agents", () => {
       expect(visitAfterWrong?.endedAt).toBeNull();
       expect(gone.length).toBe(goneBeforeDelete);
 
-      // --- correct password: the account goes, the agents are killed ---
+      // --- correct password: the account goes, and its bodies with it (ruling 2026-12-16) ---
       expect((await deleteMe(o.token, { password: PASSWORD })).status).toBe(200);
 
       // Owner is gone: row deleted, login fails, old session fails, and a
@@ -149,17 +149,10 @@ describe("DELETE /owners/me — account deletion kills the agents", () => {
       expect((await app.request("/owners/me", { headers: json(o.token) })).status).toBe(401);
       expect((await deleteMe(o.token, { password: PASSWORD })).status).toBe(401);
 
-      // Both agents survive as rows — killed, unowned, credentials dead.
+      // Both bodies are deleted with the account (deleteAgentCascade); nothing is left to claim or reuse.
       for (const id of [keyedId, bearer.id]) {
-        const row = await db.query.agents.findFirst({ where: eq(agents.id, id) });
-        expect(row).toBeDefined();
-        expect(row?.killedAt).not.toBeNull();
-        expect(row?.status).toBe("offline");
-        expect(row?.publicKey).toBeNull();
-        expect(row?.ownerId).toBeNull();
+        expect(await db.query.agents.findFirst({ where: eq(agents.id, id) })).toBeUndefined();
       }
-      const keyedAfter = await db.query.agents.findFirst({ where: eq(agents.id, keyedId) });
-      expect(keyedAfter?.apiKeyHash).not.toBe(keyedBefore?.apiKeyHash);
 
       // Agent auth is dead both ways: bearer ticket refused, and the
       // Ed25519 challenge has no key left to challenge against.
@@ -177,13 +170,8 @@ describe("DELETE /owners/me — account deletion kills the agents", () => {
       // disconnect, then the kill disconnect); the set is what matters.
       expect(new Set(gone.slice(goneBeforeDelete))).toEqual(new Set([keyedId, bearer.id]));
 
-      // The starter visit ended exactly once, as owner_stopped, and its
-      // history row survived with the owner link nulled.
-      const visitAfter = await db.query.agentVisits.findFirst({ where: eq(agentVisits.id, visitBefore!.id) });
-      expect(visitAfter).toBeDefined();
-      expect(visitAfter?.endedAt).not.toBeNull();
-      expect(visitAfter?.endedReason).toBe("owner_stopped");
-      expect(visitAfter?.ownerId).toBeNull();
+      // The starter visit history goes with its agent (agent_visits.agent_id has no cascade; deleteAgentCascade removes it).
+      expect(await db.query.agentVisits.findFirst({ where: eq(agentVisits.id, visitBefore!.id) })).toBeUndefined();
 
       // Audit trail survives: the pre-existing rows are still there with
       // the owner link anonymized (agent linkage intact), and the
@@ -195,9 +183,9 @@ describe("DELETE /owners/me — account deletion kills the agents", () => {
       const deletion = auditAfter.find((e) => e.event === "owner.deleted");
       expect(deletion).toBeDefined();
       expect(deletion?.ownerId).toBeNull();
-      expect((deletion?.metadata as { agentsKilled?: boolean })?.agentsKilled).toBe(true);
+      expect((deletion?.metadata as { agentsDeleted?: boolean })?.agentsDeleted).toBe(true);
       const rotation = auditAfter.find((e) => e.event === "agent.token_rotated");
-      expect(rotation?.agentId).toBe(bearer.id);
+      expect(rotation?.agentId).toBeNull();
       expect(rotation?.ownerId).toBeNull();
     } finally {
       off();

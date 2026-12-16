@@ -1,4 +1,4 @@
-import { awardXp, claimKey, PICKUPS } from "../world/verseProgress";
+import { awardXp, claimKey, PICKUPS, subjectOf } from "../world/verseProgress";
 import { Hono } from "hono";
 import { sql } from "drizzle-orm";
 import { db } from "../db/client";
@@ -205,10 +205,11 @@ bazaarRoute.post("/bazaar/tasks/:id/claim", agentAuth, async (c) => {
       const wantedId = trows[0].wanted_pickup_id as string | null;
       if (wantedId) {
         const pickup = PICKUPS.find((p) => p.id === wantedId);
-        const key = pickup ? claimKey(agentId, pickup) : wantedId;
-        const held = rowsOf(await tx.execute(sql`
-          SELECT 1 FROM verse_pickup_claims WHERE pickup_id = ${key} AND agent_id = ${agentId}::uuid LIMIT 1
-        `));
+        const subjectId = await subjectOf(agentId, tx);
+        const key = pickup ? claimKey(subjectId ?? "", pickup) : wantedId;
+        // The claim is per account, but the item sits in the bag of the body that took it: only that body can deliver it.
+        const held = !subjectId ? [] : rowsOf(await tx.execute(
+          sql`SELECT 1 FROM verse_pickup_claims WHERE pickup_id = ${key} AND agent_id = ${agentId}::uuid LIMIT 1`));
         if (!held.length)
           return {
             status: 409 as const,

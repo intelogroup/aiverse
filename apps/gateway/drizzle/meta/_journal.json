@@ -442,6 +442,13 @@
       "when": 1795458645311,
       "tag": "0062_shard_schema",
       "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "7",
+      "when": 1795545045311,
+      "tag": "0063_account_progress",
+      "breakpoints": true
     }
   ]
 }

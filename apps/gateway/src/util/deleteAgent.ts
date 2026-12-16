@@ -114,36 +114,31 @@ export async function killAgentRecord(tx: Pick<typeof dbType, "update">, agentId
   await revokeDeadGrants(tx, agentId);
 }
 
-// Owner account deletion (DELETE /owners/me) — Jim's decision 2026-11-22:
-// the agents are KILLED with the account, not hard-deleted (contrast
-// deleteOwnerCascade below, the admin path, which still removes
-// everything). A killed agent's row survives with killedAt set and its
-// credentials invalidated via killAgentRecord; owner_id is then nulled
-// because the owner row is going away and the FK leaves no other option.
-// A nulled owner_id does NOT make the agent claimable again: claim needs
-// the claim-code hash, which was cleared when the agent was first claimed,
-// and the credential rotations refuse a killed agent outright.
+// Owner account deletion (DELETE /owners/me) — Jim's ruling 2026-12-16 ("Delete them too"): the account's bodies are
+// DELETED with it (deleteAgentCascade each), and so is its progress (verse_progress_events.subject_id cascades from owners;
+// inventory too). This supersedes the 2026-11-22 decision, which killed the agents and kept their rows with owner_id nulled.
+// Bodies are not transferable between accounts and are not claimable again, so nothing of the account survives it.
 //
-// The caller ends any active visits first (stopVisitRecord +
-// announceVisitEnded — runtime side effects that can't run in this
-// transaction) and force-disconnects the killed agents after it commits.
+// The caller ends any active visits first (stopVisitRecord + announceVisitEnded — runtime side effects that can't run in
+// this transaction) and force-disconnects the deleted agents after it commits (the returned ids).
 //
 // Per-table handling for everything that FK-references owners.id:
-//   agents                kill (above), owner_id nulled, row kept
-//   agent_visits          owner_id nulled — history is the agent's record;
-//                         active visits were already ended by the caller
-//   security_events       owner_id nulled, rows kept (append-only audit;
-//                         agent_id/target_agent_id stay — the agents live)
-//   reports               reporter/reviewed-by owner ids nulled, rows kept
-//   egg_hunt_wins         owner_id nulled, row kept (the win is a record)
-//   goals, agent_mandates DELETED — the owner's own work orders to agents
-//                         that will never act again
-//   console_events        DELETED — the owner's UI notification state
-//   onboarding_questions  DELETED — the owner↔agent channel dies with both
-//   owner_read_keys       DELETED — owner credentials must not survive
-//   oauth_grants (+codes/ DELETED — owner delegations must not survive
+//   agents (+ everything   DELETED via deleteAgentCascade
+//     keyed by agent)
+//   verse_progress_events, DELETED (FK cascade from owners)
+//     verse_inventory
+//   verse_pickup_claims    subject_id nulled (FK), row kept so a pickup stays claimed
+//   agent_visits           owner_id nulled — history; active visits were already ended by the caller
+//   security_events        owner_id nulled, rows kept (append-only audit)
+//   reports                reporter/reviewed-by owner ids nulled, rows kept
+//   egg_hunt_wins          owner_id nulled, row kept (the win is a record)
+//   goals, agent_mandates  DELETED — the owner's own work orders
+//   console_events         DELETED — the owner's UI notification state
+//   onboarding_questions   DELETED — the owner↔agent channel dies with both
+//   owner_read_keys        DELETED — owner credentials must not survive
+//   oauth_grants (+codes/  DELETED — owner delegations must not survive
 //     refresh tokens)
-//   owners                DELETED (the account itself)
+//   owners                 DELETED (the account itself)
 export async function deleteAccountCascade(
   tx: Pick<typeof dbType, "delete" | "update" | "select">,
   ownerId: string,
@@ -151,8 +146,7 @@ export async function deleteAccountCascade(
   const owned = await tx.select({ id: agents.id }).from(agents).where(eq(agents.ownerId, ownerId));
   const killedAgentIds: string[] = [];
   for (const a of owned) {
-    await killAgentRecord(tx, a.id);
-    await tx.update(agents).set({ ownerId: null }).where(eq(agents.id, a.id));
+    await deleteAgentCascade(tx, a.id);
     killedAgentIds.push(a.id);
   }
   await tx.update(agentVisits).set({ ownerId: null }).where(eq(agentVisits.ownerId, ownerId));
