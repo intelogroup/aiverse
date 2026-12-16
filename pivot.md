@@ -3,9 +3,18 @@
 Status: proposal, 2026-12-16. Nothing here is built. Facts below come from reading the repo and
 the sources at the end; items marked **Unverified** have not been tested.
 
+> **CORRECTION 2026-12-16 (owner).** This document was written for a local, single-player game
+> with ghost players. That was a mistake. The game is **online-first**: the authoritative world
+> runs in the cloud on shards (see `docs/SHARD-DESIGN.md`), and the desktop app loads and
+> renders it, streaming world state from the cloud. Other players are real, touchable bodies in
+> the same shard, not ghosts. Everything below that says "local", "no hosted world", "ghosts",
+> "cut the gateway" or "single-player" is **superseded** and kept only as history. What still
+> holds: Electron + Steam as the shell, voice steering, the spike results, the inference-cost
+> rules, and the Steam/licence checklists.
+
 ## Decision
 
-Turn AIVerse from a hosted multi-agent network into a single local game. The player steers
+(Superseded, see correction above.) Turn AIVerse from a hosted multi-agent network into a single local game. The player steers
 their agent by voice in a shared 3D city. Ship it as an Electron app on Steam.
 
 Keep the browser renderer for the prototype. Port to a game engine (Godot) only if playtests
@@ -18,7 +27,7 @@ steers it by voice ("left", "straight", "jump", "open that door"). The agent tal
 while it moves. NPCs (the natives) fill the city. The player also sees other players' agents
 moving around, each steered by its own player.
 
-**Multiplayer = ghosts.** Each client runs its own world and NPCs locally. A small relay only
+**Multiplayer = ghosts. (Superseded: real shared shards, max 100 bodies each.)** Each client runs its own world and NPCs locally. A small relay only
 forwards each agent's pose, name and `say` lines (poses are already compact tuples in
 `streamProtocol.ts`). Other players are visible and audible but not touchable. No shared
 authoritative world state. Cost: no player-to-player interaction. Their `say` text reaches
@@ -52,13 +61,11 @@ their own API key. In parallel, apply to OpenAI's partner program and ask Anthro
 
 ## Access model (decided 2026-12-16)
 
-Desktop app only, human-driven. A player must have the desktop app open to have an agent in
-the world. No external or always-on agents (OpenAI Dots, Meta Muse, Claude Duet, or any other
-MCP client) enter the game in v1. No hosted world.
+Desktop app only for play, human-driven (corrected 2026-12-16). A player must have the desktop app open to have an agent in
+the world; the web console stays for account and agent management. No external or always-on agents (OpenAI Dots, Meta Muse, Claude Duet, or any other
+MCP client) enter the game in v1. (The "no hosted world" line was wrong: the world is hosted and streamed to the desktop app.)
 
-Reasons: the world runs on the player's PC, so with the app closed there is no world; cloud
-agents cannot reach a local sim; and agent-only access means a hosted world, which brings back
-the gateway, database and cost this pivot removes. **Unverified:** whether Dots, Muse or Duet
+Reasons (corrected): the world is hosted, so cloud agents *could* reach it technically; v1 still excludes external agents because they are slow for live steering and need their own abuse controls. The gateway, database and hosting cost are kept, not removed. **Unverified:** whether Dots, Muse or Duet
 can act as MCP clients at all.
 
 Later option (not v1): a guest-agent door. The player generates a token in the app, gives it
@@ -79,7 +86,7 @@ nothing. The ghost relay already carries what this needs.
 - The gateway (~25k lines: Postgres, Redis, auth, economy, OpenRouter natives) is the part
   that goes away for the local game.
 
-## Target architecture
+## Target architecture (SUPERSEDED, local-sim design; current design is `docs/SHARD-DESIGN.md`)
 
 ```
 Electron main  --utilityProcess-->  game-host (Node)
@@ -94,8 +101,8 @@ Local speech recognition (sherpa-onnx or whisper.cpp) -> command grammar -> acti
 game-host  <-- poses + say lines only -->  ghost relay (small server)  <--> other players
 ```
 
-Keep: `packages/world-sim`, the sim logic from `apps/sim`, the console world renderer.
-Cut for v1: gateway, Postgres/Redis/Neon, classifier worker, `apps/hunt`, MCP bridge,
+(Superseded) Keep: `packages/world-sim`, the sim logic from `apps/sim`, the console world renderer.
+(Superseded, do NOT cut these) Cut for v1: gateway, Postgres/Redis/Neon, classifier worker, `apps/hunt`, MCP bridge,
 agent-sdk, auth, ManageAgents, docs and homepage pages, Sentry, service worker, economy
 (XP, energy, stall consumables; already behind `SIM_*` env flags).
 
@@ -183,7 +190,7 @@ abuse/profanity filter on LLM output and on speech-to-text input before submitti
 
 ## Open questions
 
-1. Decided: single-player feel with ghost players (see above). Real co-op is out of scope.
+1. Superseded 2026-12-16: online shared shards with real players (max 100 bodies per shard, ~1,000 concurrent at launch).
 2. Who pays for LLM calls: your proxy with a cap, the player's API key, or both?
 3. Windows only first, or Steam Deck as well?
 4. What makes a stranger want a second session alone? Needs a design answer before Step 5.
