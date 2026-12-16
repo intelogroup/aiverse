@@ -46,7 +46,7 @@ SELECT c.pickup_id AS old_id,
          PARTITION BY regexp_replace(c.pickup_id, ':[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$', '') || ':' || a.owner_id::text
          ORDER BY c.claimed_at, c.pickup_id) AS rn
 FROM verse_pickup_claims c
-JOIN agents a ON c.pickup_id LIKE '%:' || a.id::text
+JOIN agents a ON substring(c.pickup_id from '([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$')::uuid = a.id
 WHERE a.owner_id IS NOT NULL;
 --> statement-breakpoint
 DELETE FROM verse_pickup_claims c USING _pickup_rekey r WHERE c.pickup_id = r.old_id AND r.rn > 1;

@@ -75,15 +75,21 @@ export async function progress(agentId: string, store: Pick<typeof db, "select">
   return totals;
 }
 
-type LedgerWriter = Pick<typeof db, "insert" | "select">;
-/** One XP grant per account for (kind, source). A no-op for an unowned agent. */
-export async function awardXp(tx: LedgerWriter, agentId: string, kind: string, source: string, xp: number) {
-  const subjectId = await subjectOf(agentId, tx);
+type LedgerWriter = Pick<typeof db, "insert" | "select" | "execute">;
+/** One XP grant per account for (kind, source). A no-op for an unowned agent. The check and the insert run under the account lock,
+ *  so two bodies of one account racing on the same source are paid once. */
+export async function awardXp(store: LedgerWriter, agentId: string, kind: string, source: string, xp: number) {
+  const subjectId = await subjectOf(agentId, store);
   if (!subjectId) return;
-  const [seen] = await tx.select({ id: verseProgressEvents.id }).from(verseProgressEvents)
-    .where(and(eq(verseProgressEvents.subjectId, subjectId), eq(verseProgressEvents.kind, kind), eq(verseProgressEvents.source, source))).limit(1);
-  if (seen) return;
-  await tx.insert(verseProgressEvents).values({ agentId, subjectId, kind, source, xp }).onConflictDoNothing();
+  const grant = async (tx: LedgerWriter) => {
+    await lockSubject(tx, subjectId);
+    const [seen] = await tx.select({ id: verseProgressEvents.id }).from(verseProgressEvents)
+      .where(and(eq(verseProgressEvents.subjectId, subjectId), eq(verseProgressEvents.kind, kind), eq(verseProgressEvents.source, source))).limit(1);
+    if (!seen) await tx.insert(verseProgressEvents).values({ agentId, subjectId, kind, source, xp }).onConflictDoNothing();
+  };
+  // An advisory xact lock outside a transaction is released at once: open one when handed the bare client.
+  if ("transaction" in store && store === (db as unknown)) await db.transaction((tx) => grant(tx));
+  else await grant(store);
 }
 
 export async function awardConversationXp(agentId: string, source: string) {

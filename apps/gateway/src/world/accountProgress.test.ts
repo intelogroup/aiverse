@@ -100,4 +100,12 @@ describe("NPCs (unowned agents) hold nothing", () => {
       .where(and(eq(verseProgressEvents.agentId, npc.id), eq(verseProgressEvents.kind, "stall-consumption")));
     expect(rows).toHaveLength(1);
   });
+
+  test("two bodies of one account racing on the same XP source are paid once", async () => {
+    const o = await owner();
+    const [a, b] = [await body(o.id), await body(o.id)];
+    const source = `race:${randomUUID()}`;
+    await Promise.all([awardXp(db, a.id, "discovery", source, 2), awardXp(db, b.id, "discovery", source, 2)]);
+    expect((await progress(a.id)).xp).toBe(2);
+  });
 });

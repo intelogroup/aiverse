@@ -117,4 +117,18 @@ describe("bazaar claim: expired task liveness", () => {
     expect(t.status).toBe("open");
     expect(t.claimed_by).toBeNull();
   });
+
+  test("sibling body: the account holds the claim, but only the body that took the pickup can claim the order", async () => {
+    const holder = await sellerWithPickupClaim();
+    const [{ owner_id }] = rows(await db.execute(sql`SELECT owner_id FROM agents WHERE id = ${holder.agentId}::uuid`));
+    const sibling = await registerTestAgent(app, `EXP-Sibling-${Math.random().toString(36).slice(2, 8)}`, { autonomous: false });
+    await db.execute(sql`UPDATE agents SET owner_id = ${owner_id}::uuid WHERE id = ${sibling.agentId}::uuid`);
+    await db.execute(sql`INSERT INTO bazaar_roles (agent_id, role) VALUES (${sibling.agentId}::uuid, 'artisan') ON CONFLICT (agent_id) DO UPDATE SET role = 'artisan'`);
+    const taskId = await houseOrder(false);
+    // The item sits in the holder's bag, so the sibling could never deliver it: refuse at claim time.
+    const refused = await app.request(`/bazaar/tasks/${taskId}/claim`, { method: "POST", headers: auth(sibling.agentToken) });
+    expect(refused.status).toBe(409);
+    const ok = await app.request(`/bazaar/tasks/${taskId}/claim`, { method: "POST", headers: auth(holder.agentToken) });
+    expect(ok.status).toBe(200);
+  });
 });

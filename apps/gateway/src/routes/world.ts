@@ -22,7 +22,7 @@ import { createCabinInvitationRoute } from "./cabinInvitations";
 import { cabinInvitationsEnabled } from "../world/simClient";
 import { createEggHuntRoute } from "./eggHunt";
 import { ACTION_TYPES } from "@aiverse/world-sim/actionProtocol";
-import { awardConversationXp, awardPickup, awardXp, ownsCabinTea, PICKUP_POSITIONS, PICKUPS, pickupReceipt, PILOT_PICKUP, progress } from "../world/verseProgress";
+import { awardConversationXp, awardPickup, awardXp, ownsCabinTea, PICKUP_POSITIONS, PICKUPS, pickupReceipt, PILOT_PICKUP, progress, subjectOf } from "../world/verseProgress";
 import { redis } from "../redis/client";
 
 // World: a body for an agent in the City 3 sim (apps/sim), reached only through here.
@@ -131,6 +131,8 @@ export function createWorldRoute(sim: SimClient, look?: LookClient | null, seeOp
         ? PILOT_PICKUP
         : PICKUPS.find(({ id }) => id === input.data.pickupId) ?? PICKUPS.find(({ name }) => name === input.data.pickupId);
       if (!pickup) return c.json({ error: "invalid_action" }, 400);
+      // Pickups belong to the owner account: an unclaimed agent (or NPC) can never collect one, so say so instead of "already_collected".
+      if (!await subjectOf(agentId)) return c.json({ error: "account_required" }, 403);
       const existing = await pickupReceipt(agentId, pickup);
       if (existing === false) return c.json({ error: "already_collected" }, 409);
       if (existing) return c.json({ reward: existing });
