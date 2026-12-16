@@ -82,6 +82,21 @@ Today: gateway → sim over private HTTP with a shared bearer (`SIM_INTERNAL_SEC
 - Gateway redeploys do not touch live shards; they only interrupt economy calls (retried).
 - Shard count autoscaling: launch with a fixed pool (~13 sims for 1,000), directory starts/stops sims by occupancy; scale-down only an empty shard.
 
+## Join API (built, flag off)
+
+`POST /shards/join` (owner session; body `{agentId, forceNew?}`), mounted only when `AIVERSE_SHARDS_MODE=1`. Code: `apps/gateway/src/world/shardDirectory.ts`, `routes/shards.ts`. No shard host registers yet, so with the flag on it answers `all_full`.
+
+| Response | HTTP | UI state |
+|---|---|---|
+| `joined {shardId, wsUrl, ticket, rejoined}` | 200 | J2 when `rejoined` |
+| `same_full {offerNew}` (last shard at 100) | 409 | J3; client re-posts with `forceNew:true` |
+| `all_full {retryAfterMs}` | 503 | J4 (retry only; no queue yet) |
+| `body_active {activeAgentId}` | 409 | B3 |
+
+J1 (finding) and J5 (timeout) are client-side. Admission is one Redis Lua script over a per-shard seat ZSET (not the heartbeat count), so two joins for the last seat cannot both win. Host contract: `shard:ids` SET + `shard:host:{id}` JSON `{wsUrl, draining}` with TTL; the host redeems a ticket with `redeemTicket` (GETDEL, 30 s, single use; returns `{agentId, ownerId, shardId}`), calls `refreshSeat(shardId, agentId, ownerId)` for every seated body well inside 45 s (extends `shard:seats:{id}`, `shard:lease:{agentId}` and `shard:owner:{ownerId}` together; false = drop the player), and `releaseSeat` on leave.
+
+Defaults chosen without an owner ruling (reversible): **one active body per account** (an owner lease in the same script; otherwise two bodies in two shards earn the account XP/credits twice); Q3 = a returning player is admitted up to 100, new players up to 80, and a full last shard returns `same_full` rather than auto-moving.
+
 ## Social seeding
 
 Experiment `experiments/social-life-sharding/ANALYSIS.md`: a shard without a social "first-talker" produced almost no speech. Each shard spawns 1–2 resident NPCs (count against the cap) that initiate conversation and give new arrivals something to hear. NPC brain runs per shard but on the **gateway's native-agent leader**, which today ticks 8 natives once (rule 14 singleton) — **open: whether natives can be bound to a shard**.
@@ -101,7 +116,7 @@ Experiment `experiments/social-life-sharding/ANALYSIS.md`: a shard without a soc
 
 1. ~~Stall stock and bazaar~~ **Closed:** stall stock per shard, bazaar global with shard-aware pickup keys.
 2. NPC brains: run centrally on the gateway leader, or inside each shard host?
-3. Same-shard rejoin when that shard is full (100): admit anyway up to 100 (proposed), or hard-fail to a different shard?
+3. Same-shard rejoin when that shard is full (100): built as admit up to 100, else `same_full` and the player chooses a new shard. Confirm.
 4. Friends/party: can players ask to join the same shard? (Not designed; changes matchmaking.)
 
 ## Next steps (measure before building)
