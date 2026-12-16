@@ -24,7 +24,7 @@ function onFrame(now) {
   secFrames++;
   if (now - secStart >= 1000) { frames.secFps.push(secFrames * 1000 / (now - secStart)); if (frames.secFps.length > 3600) frames.secFps.shift(); secFrames = 0; secStart = now; }
 }
-window.__run = async (kind) => { if (kind === 'mic') await micTest(); if (kind === 'soak') await startSoak(); return data; };
+window.__run = async (kind) => { if (kind === 'latency-dummy') { /* selftest: exercise the error path with no real keys */ document.getElementById('k-openai').value = 'sk-dummy'; document.getElementById('k-runs').value = '2'; await runLatencyTest(); } if (kind === 'mic') await micTest(); if (kind === 'soak') await startSoak(); return data; };
 window.__spikeStats = () => ({ sceneError: window.__sceneError || null, frames: frames.total, fpsMedian: med(frames.secFps), fpsP5: pct(frames.secFps, 0.05), frameMsP95: pct(frames.dts, 0.95), stalls: frames.stalls, renderer: window.__rendererInfo || null });
 
 // ---------------------------------------------------------------- 3D scene: a synthetic "city" to load the GPU like the real world would
@@ -102,10 +102,11 @@ const TESTS = [
   { id: 5, title: 'Grant an achievement', how: 'Press the button. Pass if a Steam toast appears (and result says ok). Clear it to retest.', auto: 'achievement' },
   { id: 6, title: `Soak ${Math.round(SOAK_S / 60)} min on your GPU`, how: 'Run on the weakest GPU you have (laptop iGPU ideally). Do not touch the PC. Pass if p5 fps >= 30 and memory does not keep growing.', auto: 'soak' },
   { id: 7, title: 'Microphone: getUserMedia + permission handler, record 5 s', how: 'Press the button and speak for 5 s. Pass if audio is captured (non-silent) and the permission prompt does not loop.', auto: 'mic' },
+  { id: 9, title: 'Extra: talk-back latency on YOUR network (LLM + ElevenLabs)', how: 'Optional. Paste your own OpenAI and/or ElevenLabs key (kept in memory only: never saved, logged or exported; closing the app forgets them). It times speech-end to first audio: your ASR time (default 70 ms, from the Phonon test) + LLM first sentence + ElevenLabs first audio, and the same when TTS starts at the first clause. Cost: a few cents.', auto: 'latency' },
   { id: 8, title: 'Windows, Steam Deck, macOS', how: 'Run this on each platform you have and export results from each. Windows must pass; record the rest. Platform info is captured automatically.', auto: 'platform' },
 ];
 const state = (() => { try { return JSON.parse(localStorage.getItem('spike-state') || '{}'); } catch { return {}; } })();
-const data = { achievement: null, soak: null, mic: null, overlayCalls: [] };
+const data = { achievement: null, soak: null, mic: null, latency: null, overlayCalls: [] };
 const save = () => { try { localStorage.setItem('spike-state', JSON.stringify(state)); } catch { /* ignore */ } };
 let ENV = null;
 
@@ -131,6 +132,12 @@ function buildRows() {
     if (t.auto === 'achievement') addTools(row, [['Grant ACH_WIN_ONE_GAME', async () => { data.achievement = await S.achievement('ACH_WIN_ONE_GAME', 'activate'); log(5, data.achievement); }, 'primary'], ['Clear it (to retest)', async () => { log(5, await S.achievement('ACH_WIN_ONE_GAME', 'clear')); }]]);
     if (t.auto === 'soak') addTools(row, [[`Start ${Math.round(SOAK_S / 60)}-min soak`, startSoak, 'primary'], ['Stop', () => { soakStop = true; }]]);
     if (t.auto === 'mic') addTools(row, [['Record 5 s', micTest, 'primary']]);
+    if (t.auto === 'latency') {
+      const box = document.createElement('div'); box.className = 'tools';
+      box.innerHTML = '<input type="password" id="k-openai" placeholder="OpenAI key (sk-...)" autocomplete="off"><input type="password" id="k-eleven" placeholder="ElevenLabs key" autocomplete="off"><input type="text" id="k-models" value="gpt-5.4-mini,gpt-4o-mini" title="comma separated OpenAI models"><input type="text" id="k-voice" value="CwhRBWXzGAHq8TQ4Fs17" title="ElevenLabs voice id"><label>runs <input type="text" id="k-runs" value="6" style="width:40px"></label><label>your ASR ms <input type="text" id="k-asr" value="70" style="width:46px"></label>';
+      row.appendChild(box);
+      addTools(row, [['Run latency test', runLatencyTest, 'primary']]);
+    }
     row.appendChild(out);
     const note = document.createElement('input'); note.type = 'text'; note.placeholder = 'notes (what you saw)'; note.value = (state[t.id] && state[t.id].note) || '';
     note.oninput = () => { state[t.id] = { ...(state[t.id] || {}), note: note.value }; save(); };
@@ -208,6 +215,23 @@ async function micTest() {
   } catch (e) { res.error = `${e.name}: ${e.message}`; res.verdictAuto = 'FAIL (auto): ' + res.error; }
   data.mic = res; log(7, res);
   if (res.verdictAuto.startsWith('PASS')) { state[7] = { ...(state[7] || {}), status: 'PASS' }; save(); buildRows(); log(7, res); }
+}
+
+// ---------------------------------------------------------------- extra: talk-back latency
+async function runLatencyTest() {
+  const v = (id) => document.getElementById(id).value.trim();
+  const openaiKey = v('k-openai'), elevenKey = v('k-eleven');
+  if (!openaiKey && !elevenKey) { log(9, 'Paste at least one key (ElevenLabs alone measures TTS only).'); return; }
+  S.onLatencyProgress((m) => log(9, m));
+  log(9, 'starting…');
+  const r = await S.latency({ openaiKey: openaiKey || undefined, elevenKey: elevenKey || undefined, models: v('k-models').split(',').map((x) => x.trim()).filter(Boolean), voiceId: v('k-voice') || undefined, runs: Math.max(2, Math.min(15, Number(v('k-runs')) || 6)), asrMs: Number(v('k-asr')) || 70 });
+  data.latency = r;
+  if (r.error) { log(9, `error: ${r.error}`); return; }
+  const f = (x) => (x === null || x === undefined ? '-' : Math.round(x) + ' ms');
+  const lines = [];
+  if (r.elevenOnly) lines.push(r.elevenOnly.error ? `ElevenLabs: ${r.elevenOnly.error}` : `ElevenLabs first audio: median ${f(r.elevenOnly.firstAudioMedianMs)} (min ${f(r.elevenOnly.minMs)}, max ${f(r.elevenOnly.maxMs)})`);
+  for (const m of r.models) lines.push(m.error ? `${m.model}: ERROR ${m.error}` : `${m.model}${m.reasoningEffort ? ' [effort ' + m.reasoningEffort + ']' : ''}: LLM first token ${f(m.ttftMs)}, first sentence ${f(m.sentenceMs)} | TTS ${f(m.ttsSentenceMs)} | speech->audio ${f(m.speechToAudioSentenceMs)} (first-clause variant ${f(m.speechToAudioClauseMs)})`);
+  log(9, lines.join('\n') || 'no results');
 }
 
 // ---------------------------------------------------------------- export

@@ -13,6 +13,8 @@ const api = {
   setConfig: inv('set-config'),
   macMic: inv('mac-mic'),
   quit: inv('quit'),
+  latency: inv('latency:run'),
+  onLatencyProgress: (cb) => ipcRenderer.on('latency:progress', (_e, m) => cb(m)),
 };
 if (process.contextIsolated) contextBridge.exposeInMainWorld('spike', api);
 else window.spike = api;
