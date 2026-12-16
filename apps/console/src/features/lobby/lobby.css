@@ -1,0 +1,23 @@
+.lobby { min-height: 100vh; background: var(--bg); color: var(--text); display: flex; flex-direction: column; }
+.lobby-top { display: flex; align-items: center; justify-content: space-between; padding: 14px 24px; border-bottom: 1px solid var(--border); }
+.lobby-top h1 { margin: 0; font-size: 18px; }
+.lobby-tabs { display: flex; gap: 6px; }
+.lobby-tabs button { background: transparent; color: var(--text-dim); border: 1px solid transparent; padding: 6px 14px; border-radius: var(--radius-pill); cursor: pointer; }
+.lobby-tabs button.active { color: var(--text); border-color: var(--border-strong); background: var(--panel-raised); }
+.lobby-stage, .lobby-panel { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 20px; padding: 24px; }
+.lobby-panel { justify-content: flex-start; max-width: 560px; width: 100%; margin: 0 auto; align-items: stretch; }
+.lobby-card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 28px 40px; text-align: center; }
+.lobby-card h2 { margin: 12px 0 4px; }
+.lobby-avatar { width: 96px; height: 96px; margin: 0 auto; border-radius: 50%; display: grid; place-items: center; font-size: 32px; background: var(--panel-raised); border: 1px solid var(--border-strong); }
+.lobby-status { color: var(--text-dim); margin: 0; text-transform: capitalize; }
+.lobby-progress { color: var(--text-dim); margin: 10px 0 0; }
+.lobby-play { background: var(--accent); color: #060812; border: 0; border-radius: var(--radius); padding: 14px 56px; font-size: 18px; font-weight: 600; cursor: pointer; }
+.lobby-play:hover:not(:disabled) { background: var(--accent-hover); }
+.lobby-play:disabled { opacity: 0.4; cursor: not-allowed; }
+.lobby-bodies { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.lobby-bodies li { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); }
+.lobby-bodies li.selected { border-color: var(--accent); }
+.lobby-create { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
+.lobby-create label, .lobby-slider { display: flex; flex-direction: column; gap: 4px; color: var(--text-dim); font-size: 13px; }
+.lobby-create .error { flex-basis: 100%; margin: 0; color: var(--danger); }
+.lobby button:focus-visible, .lobby input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

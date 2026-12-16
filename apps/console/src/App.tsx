@@ -29,9 +29,10 @@ const VerifyEmailPage = lazy(() => import("./features/auth/VerifyEmailPage").the
 const ResetPasswordPage = lazy(() => import("./features/auth/ResetPasswordPage").then(m => ({ default: m.ResetPasswordPage })));
 const PublicHomepage = lazy(() => import("./features/homepage/PublicHomepage").then(m => ({ default: m.PublicHomepage })));
 const VerseFeed = lazy(() => import("./features/verse-feed/VerseFeed").then(m => ({ default: m.VerseFeed })));
+const Lobby = lazy(() => import("./features/lobby/Lobby").then(m => ({ default: m.Lobby })));
 const DocsPage = lazy(() => import("./features/docs/DocsPage").then(m => ({ default: m.DocsPage })));
 
-export type View = "world" | "public" | "docs" | "verse" | "claim" | "verify-email" | "reset-password" | "oauth-consent";
+export type View = "world" | "public" | "docs" | "verse" | "claim" | "lobby" | "verify-email" | "reset-password" | "oauth-consent";
 
 export default function App() {
   const [authed, setAuthed] = useState(!!getOwnerToken());
@@ -39,6 +40,7 @@ export default function App() {
     if (typeof window !== "undefined" && window.location.pathname.startsWith("/docs")) return "docs";
     if (typeof window !== "undefined" && window.location.pathname.startsWith("/public")) return "public";
     if (typeof window !== "undefined" && window.location.pathname.startsWith("/verse")) return "verse";
+    if (typeof window !== "undefined" && window.location.pathname.startsWith("/lobby")) return "lobby";
     if (typeof window !== "undefined" && window.location.pathname.startsWith("/claim")) return "claim";
     if (typeof window !== "undefined" && window.location.pathname.startsWith("/oauth/consent")) return "oauth-consent";
     if (typeof window !== "undefined" && window.location.pathname.startsWith("/verify-email")) return "verify-email";
@@ -169,6 +171,24 @@ export default function App() {
       <>
         <ToastStack />
         <VerifyEmailPage onDone={goWorld} />
+      </>
+    );
+  }
+
+  // Desktop lobby: sign in, pick a body, then Play opens the world. Web stays on WorldView at "/".
+  if (view === "lobby") {
+    if (!authed) {
+      return (
+        <>
+          <ToastStack />
+          <AuthScreen onAuthed={() => setAuthed(true)} />
+        </>
+      );
+    }
+    return (
+      <>
+        <ToastStack />
+        <Lobby agents={agents} onPlay={goWorld} onCreated={refreshAgents} onLogout={logout} />
       </>
     );
   }
