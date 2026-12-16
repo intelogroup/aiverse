@@ -842,7 +842,7 @@ export async function ensureHouseBuyOrders(): Promise<number> {
       const perAgent = "perAgent" in pickup && pickup.perAgent;
       if (!perAgent) {
         const claims = rowsOf(await tx.execute(sql`
-          SELECT 1 FROM verse_pickup_claims WHERE pickup_id = ${pickup.id} LIMIT 1
+          SELECT 1 FROM verse_pickup_claims WHERE pickup_id = ${claimKey("", pickup)} LIMIT 1
         `));
         if (claims.length) continue;
       }

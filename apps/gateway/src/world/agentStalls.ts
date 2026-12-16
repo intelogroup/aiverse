@@ -1,5 +1,5 @@
 import { and, asc, eq, sql } from "drizzle-orm";
-import { agents, verseInventory, verseProgressEvents, verseStallStock, verseStalls } from "@aiverse/shared/schema";
+import { DEFAULT_SHARD_ID, agents, verseInventory, verseProgressEvents, verseStallStock, verseStalls } from "@aiverse/shared/schema";
 import { MARKET_HALL_SAMPLE } from "@aiverse/shared/marketHall";
 import { db } from "../db/client";
 import { progress } from "./verseProgress";
@@ -65,14 +65,14 @@ export const STALL_SEED: StallSeed[] = [
 type Store = Pick<typeof db, "select" | "insert">;
 
 /** Materialize the seeded fixtures (stalls + opening stock) if absent. */
-export async function ensureStalls(store: Store = db): Promise<void> {
+export async function ensureStalls(store: Store = db, shardId: string = DEFAULT_SHARD_ID): Promise<void> {
   for (const seed of STALL_SEED) {
     await store.insert(verseStalls).values({
       id: seed.id, name: seed.name, place: seed.place, x: seed.x, z: seed.z,
     }).onConflictDoNothing();
     for (const item of seed.items) {
       await store.insert(verseStallStock).values({
-        stallId: seed.id, itemName: item.name, price: item.price, stock: item.stock,
+        stallId: seed.id, shardId, itemName: item.name, price: item.price, stock: item.stock,
       }).onConflictDoNothing();
     }
   }
@@ -85,10 +85,10 @@ export interface StallListing {
   items: { name: string; price: number; stock: number }[];
 }
 
-export async function listStalls(store: Store = db): Promise<StallListing[]> {
-  await ensureStalls(store);
+export async function listStalls(store: Store = db, shardId: string = DEFAULT_SHARD_ID): Promise<StallListing[]> {
+  await ensureStalls(store, shardId);
   const stalls = await store.select().from(verseStalls).orderBy(asc(verseStalls.id));
-  const stock = await store.select().from(verseStallStock).orderBy(asc(verseStallStock.itemName));
+  const stock = await store.select().from(verseStallStock).where(eq(verseStallStock.shardId, shardId)).orderBy(asc(verseStallStock.itemName));
   return stalls.map((stall) => ({
     id: stall.id,
     name: stall.name,
@@ -129,14 +129,14 @@ export type BuyFromStallResult =
 /** Buy one stocked item from a stall (world_buy). See the header for the
  *  transaction invariants. `stallRef` is a stall id or exact name;
  *  `itemRef` is an item name or a stock row id. */
-export async function buyFromStall(agentId: string, stallRef: string, itemRef: string): Promise<BuyFromStallResult> {
-  await ensureStalls();
+export async function buyFromStall(agentId: string, stallRef: string, itemRef: string, shardId: string = DEFAULT_SHARD_ID): Promise<BuyFromStallResult> {
+  await ensureStalls(db, shardId);
   const result = await db.transaction(async (tx) => {
     const stalls = await tx.select().from(verseStalls);
     const stall = stalls.find((s) => s.id === stallRef) ?? stalls.find((s) => s.name === stallRef);
     if (!stall) return { ok: false, error: "stall_not_found" } as const;
     const stockRows = await tx.select().from(verseStallStock)
-      .where(eq(verseStallStock.stallId, stall.id)).for("update");
+      .where(and(eq(verseStallStock.stallId, stall.id), eq(verseStallStock.shardId, shardId))).for("update");
     const line = stockRows.find((s) => s.itemName === itemRef) ?? stockRows.find((s) => s.id === itemRef);
     if (!line) return { ok: false, error: "item_not_stocked" } as const;
     if (line.stock <= 0) return { ok: false, error: "out_of_stock" } as const;

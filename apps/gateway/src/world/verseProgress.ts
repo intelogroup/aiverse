@@ -1,7 +1,7 @@
 import { and, eq, gt, sql } from "drizzle-orm";
 import { EGGS } from "@aiverse/shared/eggs";
 import { MARKET_HALL_SAMPLE } from "@aiverse/shared/marketHall";
-import { verseInventory, versePickupClaims, verseProgressEvents } from "@aiverse/shared/schema";
+import { DEFAULT_SHARD_ID, verseInventory, versePickupClaims, verseProgressEvents } from "@aiverse/shared/schema";
 import { db } from "../db/client";
 
 export const PILOT_PICKUP = {
@@ -38,8 +38,11 @@ export const PICKUP_POSITIONS: Record<Pickup["id"], readonly [number, number, nu
   [MARKET_HALL_PICKUP.id]: [MARKET_HALL_SAMPLE.stand[0], MARKET_HALL_SAMPLE.floorY, MARKET_HALL_SAMPLE.stand[1]],
 };
 
-export function claimKey(agentId: string, pickup: Pickup) {
-  return "perAgent" in pickup ? `${pickup.id}:${agentId}` : pickup.id;
+/** The claim row's primary key. Pickups are claimed once per shard: the default shard keeps the pre-shard key format, so
+ *  existing rows need no rewrite; any other shard appends its id (`pickup:shard`, per-agent `pickup:shard:agent`). */
+export function claimKey(agentId: string, pickup: Pickup, shardId: string = DEFAULT_SHARD_ID) {
+  const base = shardId === DEFAULT_SHARD_ID ? pickup.id : `${pickup.id}:${shardId}`;
+  return "perAgent" in pickup ? `${base}:${agentId}` : base;
 }
 
 export async function ownsCabinTea(agentId: string) {
@@ -72,16 +75,17 @@ export async function awardConversationXp(agentId: string, source: string) {
   });
 }
 
-export async function pickupReceipt(agentId: string, pickup: Pickup = PILOT_PICKUP) {
-  const [claim] = await db.select().from(versePickupClaims).where(eq(versePickupClaims.pickupId, claimKey(agentId, pickup)));
+export async function pickupReceipt(agentId: string, pickup: Pickup = PILOT_PICKUP, shardId: string = DEFAULT_SHARD_ID) {
+  const [claim] = await db.select().from(versePickupClaims).where(eq(versePickupClaims.pickupId, claimKey(agentId, pickup, shardId)));
   if (!claim) return null;
   return claim.agentId === agentId ? { itemId: claim.itemId, credits: pickup.credits, xp: pickup.xp } : false;
 }
 
-export async function awardPickup(agentId: string, pickup: Pickup = PILOT_PICKUP) {
-  const pickupId = claimKey(agentId, pickup);
+/** `reachedAt`: when the body reached the item (sim time). Recorded as claimed_at; the first insert still wins. */
+export async function awardPickup(agentId: string, pickup: Pickup = PILOT_PICKUP, shardId: string = DEFAULT_SHARD_ID, reachedAt?: Date) {
+  const pickupId = claimKey(agentId, pickup, shardId);
   return db.transaction(async (tx) => {
-    const [entry] = await tx.insert(versePickupClaims).values({ pickupId, agentId })
+    const [entry] = await tx.insert(versePickupClaims).values({ pickupId, agentId, ...(reachedAt ? { claimedAt: reachedAt } : {}) })
       .onConflictDoNothing().returning();
     if (!entry) {
       const [existing] = await tx.select().from(versePickupClaims).where(eq(versePickupClaims.pickupId, pickupId));
