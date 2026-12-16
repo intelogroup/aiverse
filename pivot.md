@@ -70,13 +70,13 @@ nothing. The ghost relay already carries what this needs.
 
 ## Why this is feasible
 
-- `packages/world-sim` (~24k lines) is pure TypeScript: no DOM, no Bun-only calls. It holds
+- `packages/world-sim` (~8.8k lines, non-test) is pure TypeScript: no DOM, no Bun-only calls. It holds
   collision, navigation, bodies and the action grammar (`go_to`, `enter`, `sit`, `interact`,
   `say`, ...). `apps/sim` already runs it headless at a 50 ms tick.
 - The world is finite: 109 places in `city3-places.json`. A closed command grammar is possible.
-- The console (`apps/console`, ~23k lines, ~10k of them R3F components) only renders. It
+- The console (`apps/console`, ~23k lines, ~8k of them in files that import R3F) only renders. It
   touches the gateway in about 10 files (HUD, auth, ManageAgents, event feed, `lib/api`).
-- The gateway (~8.8k lines: Postgres, Redis, auth, economy, OpenRouter natives) is the part
+- The gateway (~25k lines: Postgres, Redis, auth, economy, OpenRouter natives) is the part
   that goes away for the local game.
 
 ## Target architecture
