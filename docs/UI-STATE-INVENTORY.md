@@ -245,3 +245,26 @@ Reference: Fortnite's lobby (Play tab with party, top nav with Locker/Quests, se
 - If inventory is per body, switching bodies changes the bag; if per account, items are shared and a body is only appearance + brain. Pick before building Inventory.
 - Many bodies per account multiplies autonomous brains if all stay "online"; only the selected body should enter a world.
 - Deferred emotes/Locker: when added they need assets, a gateway message, sim sync and an ownership table; nothing here blocks that.
+
+### 8.4 Decision and schema plan: progress belongs to the account (owner)
+
+Decision (owner, 2026-12-16): XP, credits and inventory belong to the account; bodies are interchangeable (appearance, voice, model, brain). Unowned agents (resident NPCs): open question, default below is "keep their own progress".
+
+**Today (read from code):** `verse_progress_events` PK `(agent_id, kind, source)`, FK to `agents` **ON DELETE CASCADE**; `verse_inventory.agent_id` also cascades; `verse_pickup_claims` keyed by `claimKey(agentId, pickup)`; credits and XP are sums of events (`progress()`); sales, stalls and bazaar debit per agent. `agents.owner_id` is nullable.
+
+**Risks if built naively**
+1. Deleting a body (B5) would cascade-delete its XP and items from the account. Must be decoupled first.
+2. The once-per-agent pickup (`perAgent`) lets N bodies claim N times; it must key on the account.
+3. Two bodies of one owner trading with each other is a free transfer; block or no-op it.
+4. Rolling deploy: an old gateway build keeps writing rows without `owner_id` until it is replaced.
+5. A sum across all of an owner's bodies per `progress()` call is slower than a single-key sum.
+
+**Plan (expand, then contract; nothing applied to the live DB by itself)**
+1. Define the subject: `subject_id = coalesce(agents.owner_id, agents.id)`. One helper, `subjectOf(agentId)`, used by every ledger read and write.
+2. Migration A (expand, additive): add `subject_id uuid` to `verse_progress_events`, `verse_inventory` and `verse_pickup_claims`; backfill from `agents`; index `(subject_id, ...)`; add a unique index `(subject_id, kind, source)` alongside the old PK; change the agent FK from CASCADE to SET NULL (agent_id nullable). Old and new gateway builds both keep working.
+3. Code: `progress`, `awardXp`, `awardPickup`, `claimKey`, `ownsCabinTea`, stall and sale and bazaar debits all go through `subjectOf`. Self-trade between bodies of one owner is rejected. Tests first (TDD): two bodies, one owner, shared balance; delete body keeps XP; pickup once per account.
+4. Reconcile job: fill `subject_id` for rows an old build wrote during rollout, then verify no nulls.
+5. Migration B (contract), later, after one clean release: make `subject_id` NOT NULL, drop the old PK.
+6. Measure: `EXPLAIN` the new `progress()` on real data (not yet done; no read access). If slow, cache balance per subject (the deferred cached-balance step).
+
+**Open:** NPC progress; whether per-body memory/energy/wants stay per body (assumed yes); whether `agents.owner_id` can change (transfer a body to another account would move its history).
