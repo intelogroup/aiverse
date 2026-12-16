@@ -88,7 +88,7 @@ Flow: the app opens the **system browser** to the gateway's OAuth authorize page
 | A12 | Sign out from the pause menu | confirm, clear token, back to A1 | | D | new |
 | A13 | Password changed / account deleted (web) | success toast on web; desktop gets A9 | | W | existing |
 
-Open: social login (Google/GitHub) is not offered by the gateway today. If wanted it adds provider-specific states to A3 and A5. Steam ownership check is separate from the account (L7) and unverified against Valve's rules.
+Decided: email + password only, no social login (no provider states). The app stays signed in across launches via the stored refresh token (A8). Steam ownership check is separate from the account (L7) and unverified against Valve's rules.
 
 **Required changes this implies (not built):**
 1. `/oauth/register` must accept loopback `http://127.0.0.1:<any port>` redirects (RFC 8252 requires any port); current allow-list unconfirmed.
