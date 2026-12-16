@@ -50,6 +50,24 @@ Plan: voice commands use the grammar, with no LLM. Default brain for talk and pe
 small cheap model through our proxy, with a monthly cap per player. Optional: the player pastes
 their own API key. In parallel, apply to OpenAI's partner program and ask Anthropic for approval.
 
+## Access model (decided 2026-12-16)
+
+Desktop app only, human-driven. A player must have the desktop app open to have an agent in
+the world. No external or always-on agents (OpenAI Dots, Meta Muse, Claude Duet, or any other
+MCP client) enter the game in v1. No hosted world.
+
+Reasons: the world runs on the player's PC, so with the app closed there is no world; cloud
+agents cannot reach a local sim; and agent-only access means a hosted world, which brings back
+the gateway, database and cost this pivot removes. **Unverified:** whether Dots, Muse or Duet
+can act as MCP clients at all.
+
+Later option (not v1): a guest-agent door. The player generates a token in the app, gives it
+to their own agent, and a relay forwards the agent's actions to their running app. The guest
+agent appears labeled "AI-driven", with a low action rate, one body per account, the same
+content filter as ghosts, and Steam-verified identity. It would be too slow for live steering.
+Its inference runs on the player's own subscription through their own client, so it costs us
+nothing. The ghost relay already carries what this needs.
+
 ## Why this is feasible
 
 - `packages/world-sim` (~24k lines) is pure TypeScript: no DOM, no Bun-only calls. It holds
