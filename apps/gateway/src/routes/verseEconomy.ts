@@ -20,10 +20,13 @@ const grant = z.object({ agentId: uuid, name }).strict();
 const saleOffer = z.object({ itemId: uuid, revision: transfer.shape.revision, price: z.number().int().min(1).max(2_147_483_647) }).strict();
 const salesEnabled = () => process.env.AIVERSE_VERSE_PROGRESS === "1";
 
+// The public item shape. Internal columns (subject_id, the owner account) never reach an agent or the wire.
+const ITEM_VIEW = { id: verseInventory.id, agentId: verseInventory.agentId, name: verseInventory.name, revision: verseInventory.revision };
+
 export const verseEconomyRoute = new Hono<{ Variables: { agentId: string; ownerId: string } }>();
 
 function listInventory(agentId: string, after?: string) {
-  return db.select().from(verseInventory)
+  return db.select(ITEM_VIEW).from(verseInventory)
     .where(and(eq(verseInventory.agentId, agentId), after ? gt(verseInventory.id, after) : undefined))
     .orderBy(asc(verseInventory.id)).limit(100);
 }
@@ -62,7 +65,7 @@ verseEconomyRoute.post("/admin/verse/inventory", adminAuth, async (c) => {
   if (!body.success) return c.json({ error: "invalid_item" }, 400);
   const [item] = await db.transaction(async (tx) => {
     const [agent] = await tx.select({ id: agents.id }).from(agents).where(eq(agents.id, body.data.agentId)).for("key share");
-    return agent ? tx.insert(verseInventory).values(body.data).returning() : [];
+    return agent ? tx.insert(verseInventory).values(body.data).returning(ITEM_VIEW) : [];
   });
   return item ? c.json({ item }, 201) : c.json({ error: "agent_not_found" }, 404);
 });
@@ -79,7 +82,7 @@ verseEconomyRoute.post("/verse/inventory/:id/transfer", agentAuth, async (c) => 
     const [item] = await tx.update(verseInventory)
       .set({ agentId: toAgentId, revision: sql`${verseInventory.revision} + 1` })
       .where(and(eq(verseInventory.id, id.data), eq(verseInventory.agentId, agentId), eq(verseInventory.revision, revision)))
-      .returning();
+      .returning(ITEM_VIEW);
     return item ? { item } : { error: "item_not_owned_or_stale" } as const;
   });
   if ("item" in result) return c.json(result);

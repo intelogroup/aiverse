@@ -3,7 +3,7 @@ import { verseAgentState, verseInventory, verseProgressEvents } from "@aiverse/s
 import type { VerseWant } from "@aiverse/shared/schema";
 import { db } from "../db/client";
 import { isStallUse } from "@aiverse/world-sim/stallConsumables";
-import { progress } from "./verseProgress";
+import { progress, subjectOf } from "./verseProgress";
 
 // Agent-economy Phase 1 (Nov 25 2026): the agent's own living-economy
 // properties, read-only. Canonical ontology (owner, Nov 24 2026):
@@ -354,14 +354,16 @@ export interface StipendClaim { granted: "first_login" | "daily" | null; credits
 export async function claimStipends(agentId: string, now: Date = new Date()): Promise<StipendClaim> {
   const rates = stipendRates();
   const day = now.toISOString().slice(0, 10);
+  const subjectId = await subjectOf(agentId);
+  if (!subjectId) return { granted: null, credits: 0, xp: 0 } as StipendClaim;
   return db.transaction(async (tx) => {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`verse-stipend:${agentId}`}, 0))`);
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`verse-stipend:${subjectId}`}, 0))`);
     const [first] = await tx.select({ source: verseProgressEvents.source, createdAt: verseProgressEvents.createdAt }).from(verseProgressEvents)
-      .where(and(eq(verseProgressEvents.agentId, agentId), eq(verseProgressEvents.kind, "stipend"),
+      .where(and(eq(verseProgressEvents.subjectId, subjectId), eq(verseProgressEvents.kind, "stipend"),
         eq(verseProgressEvents.source, "first-login"))).limit(1);
     if (!first) {
       await tx.insert(verseProgressEvents).values({
-        agentId, kind: "stipend", source: "first-login", credits: rates.firstCredits, xp: rates.firstXp,
+        agentId, subjectId, kind: "stipend", source: "first-login", credits: rates.firstCredits, xp: rates.firstXp,
         // Stamp the claim's own logical time, not the DB wall clock: the
         // day comparison below reads this createdAt back, and the two
         // must share one clock. In production `now` IS the wall clock,
@@ -378,8 +380,12 @@ export async function claimStipends(agentId: string, now: Date = new Date()): Pr
     if (first.createdAt.toISOString().slice(0, 10) === day) {
       return { granted: null, credits: 0, xp: 0 } as StipendClaim;
     }
+    const [dailySeen] = await tx.select({ id: verseProgressEvents.id }).from(verseProgressEvents)
+      .where(and(eq(verseProgressEvents.subjectId, subjectId), eq(verseProgressEvents.kind, "stipend"),
+        eq(verseProgressEvents.source, `daily:${day}`))).limit(1);
+    if (dailySeen) return { granted: null, credits: 0, xp: 0 } as StipendClaim;
     const [daily] = await tx.insert(verseProgressEvents).values({
-      agentId, kind: "stipend", source: `daily:${day}`, credits: rates.dailyCredits, xp: rates.dailyXp,
+      agentId, subjectId, kind: "stipend", source: `daily:${day}`, credits: rates.dailyCredits, xp: rates.dailyXp,
       createdAt: now,
     }).onConflictDoNothing().returning({ source: verseProgressEvents.source });
     return daily
@@ -402,10 +408,12 @@ export function placeXpForVisit(priorVisits: number): number {
  *  ledger row per (place, visit), source place@visit, under an advisory
  *  lock so concurrent observes cannot double-claim a visit. */
 export async function awardPlaceXp(agentId: string, placeId: string, visitKey: string): Promise<{ xp: number; visits: number }> {
+  const subjectId = await subjectOf(agentId);
+  if (!subjectId) return { xp: 0, visits: 0 };
   return db.transaction(async (tx) => {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`verse-place:${agentId}:${placeId}`}, 0))`);
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`verse-place:${subjectId}:${placeId}`}, 0))`);
     const rows = await tx.select({ source: verseProgressEvents.source }).from(verseProgressEvents)
-      .where(and(eq(verseProgressEvents.agentId, agentId), eq(verseProgressEvents.kind, "place"),
+      .where(and(eq(verseProgressEvents.subjectId, subjectId), eq(verseProgressEvents.kind, "place"),
         sql`${verseProgressEvents.source} like ${`${placeId}@%`}`));
     if (rows.some((r) => r.source === `${placeId}@${visitKey}`)) {
       return { xp: 0, visits: rows.length };
@@ -414,7 +422,7 @@ export async function awardPlaceXp(agentId: string, placeId: string, visitKey: s
     const xp = placeXpForVisit(visits);
     if (xp > 0) {
       await tx.insert(verseProgressEvents).values({
-        agentId, kind: "place", source: `${placeId}@${visitKey}`, xp,
+        agentId, subjectId, kind: "place", source: `${placeId}@${visitKey}`, xp,
       }).onConflictDoNothing();
     }
     return { xp, visits: visits + 1 };
@@ -426,8 +434,10 @@ export async function awardPlaceXp(agentId: string, placeId: string, visitKey: s
  *  from the settled record, never re-charging energy) also never
  *  re-awards. Returns the XP actually granted (0 on replay). */
 export async function awardMoveXp(agentId: string, actId: string): Promise<number> {
+  const subjectId = await subjectOf(agentId);
+  if (!subjectId) return 0;
   const [row] = await db.insert(verseProgressEvents).values({
-    agentId, kind: "move", source: `act:${actId}`, xp: 1,
+    agentId, subjectId, kind: "move", source: `act:${actId}`, xp: 1,
   }).onConflictDoNothing().returning({ xp: verseProgressEvents.xp });
   return row ? 1 : 0;
 }

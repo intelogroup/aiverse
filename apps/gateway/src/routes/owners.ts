@@ -74,9 +74,8 @@ ownersRoute.patch("/me", ownerAuth, async (c) => {
   return c.json({ error: "displayName required" }, 400);
 });
 
-// Deletes the owner's account. The owner's agents are KILLED with the
-// account — credentials invalidated, rows kept (see deleteAccountCascade in
-// util/deleteAgent.ts) — never hard-deleted, never released as claimable.
+// Deletes the owner's account. The owner's agents (bodies) and the account's progress are DELETED with it
+// (see deleteAccountCascade in util/deleteAgent.ts; ruling 2026-12-16) — never released as claimable.
 // Irreversible; requires the account password as re-confirmation, so a
 // stolen session token alone can't do it. (This replaces the older
 // confirmEmail + hard-delete behaviour.)
@@ -120,7 +119,7 @@ ownersRoute.delete("/me", ownerAuth, async (c) => {
   // Audit before the cascade — security_events.owner_id FKs to owners.id,
   // so the row must be written while the owner still exists. The cascade
   // then nulls owner_id on it; the row itself survives (append-only).
-  await audit({ event: "owner.deleted", ownerId, actorType: "owner", actorId: ownerId, metadata: { email: owner.email, agentCount: ownedAgents.length, agentsKilled: true } });
+  await audit({ event: "owner.deleted", ownerId, actorType: "owner", actorId: ownerId, metadata: { email: owner.email, agentCount: ownedAgents.length, agentsDeleted: true } });
   const killedAgentIds = await deleteTx((tx) => deleteAccountCascade(tx, ownerId));
 
   // After the commit, so a failed transaction never kicks agents whose

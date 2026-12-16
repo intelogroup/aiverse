@@ -62,10 +62,17 @@ async function sellerWithPickupClaim() {
     INSERT INTO bazaar_balances (agent_id, balance) VALUES (${seller.agentId}::uuid, 10)
     ON CONFLICT (agent_id) DO UPDATE SET balance = 10
   `);
-  // Settled per-agent pickup claim, the claim anchor's precondition.
+  // Settled per-account pickup claim, the claim anchor's precondition. Per-agent pickups are keyed by the OWNER account, and an
+  // unowned agent (NPC) holds nothing, so the seller gets an owner first.
+  const ownerRows = rows(await db.execute(sql`
+    INSERT INTO owners (email, password_hash) VALUES (${`exp-${seller.agentId}@example.com`}, 'unused')
+    RETURNING id
+  `));
+  const ownerId = ownerRows[0].id as string;
+  await db.execute(sql`UPDATE agents SET owner_id = ${ownerId}::uuid WHERE id = ${seller.agentId}::uuid`);
   await db.execute(sql`
-    INSERT INTO verse_pickup_claims (pickup_id, agent_id)
-    VALUES (${`${PICKUP_ID}:${seller.agentId}`}, ${seller.agentId}::uuid)
+    INSERT INTO verse_pickup_claims (pickup_id, agent_id, subject_id)
+    VALUES (${`${PICKUP_ID}:${ownerId}`}, ${seller.agentId}::uuid, ${ownerId}::uuid)
     ON CONFLICT (pickup_id) DO NOTHING
   `);
   return seller;

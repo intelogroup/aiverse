@@ -2,7 +2,7 @@ import { and, asc, eq, sql } from "drizzle-orm";
 import { DEFAULT_SHARD_ID, agents, verseInventory, verseProgressEvents, verseStallStock, verseStalls } from "@aiverse/shared/schema";
 import { MARKET_HALL_SAMPLE } from "@aiverse/shared/marketHall";
 import { db } from "../db/client";
-import { progress } from "./verseProgress";
+import { lockSubject, progress, subjectOf } from "./verseProgress";
 import { satisfyWant } from "./agentEconomy";
 
 // Agent-economy Phase 3 (Nov 25 2026): bazaar stalls and bars as world
@@ -142,9 +142,12 @@ export async function buyFromStall(agentId: string, stallRef: string, itemRef: s
     if (line.stock <= 0) return { ok: false, error: "out_of_stock" } as const;
     // Serialize this buyer's spending across every stall and sale (the
     // sales buy locks the same agent row the same way).
-    const [buyer] = await tx.select({ id: agents.id }).from(agents)
+    const [buyer] = await tx.select({ id: agents.id, ownerId: agents.ownerId }).from(agents)
       .where(eq(agents.id, agentId)).for("no key update");
     if (!buyer) return { ok: false, error: "stall_not_found" } as const;
+    // Credits belong to the ACCOUNT: an unowned agent (NPC) holds none, and an account's bodies spend under one lock.
+    if (!buyer.ownerId) return { ok: false, error: "insufficient_credits" } as const;
+    await lockSubject(tx, buyer.ownerId);
     if ((await progress(agentId, tx)).credits < line.price) {
       return { ok: false, error: "insufficient_credits" } as const;
     }
@@ -153,12 +156,13 @@ export async function buyFromStall(agentId: string, stallRef: string, itemRef: s
       .where(and(eq(verseStallStock.id, line.id), sql`${verseStallStock.stock} > 0`))
       .returning({ stock: verseStallStock.stock });
     if (!decremented) return { ok: false, error: "out_of_stock" } as const;
-    const [item] = await tx.insert(verseInventory).values({ agentId, name: line.itemName }).returning();
+    const [item] = await tx.insert(verseInventory).values({ agentId, subjectId: buyer.ownerId, name: line.itemName }).returning();
     const events: (typeof verseProgressEvents.$inferInsert)[] = [
-      { agentId, kind: "stall_purchase", source: item.id, credits: -line.price },
+      { agentId, subjectId: buyer.ownerId, kind: "stall_purchase", source: item.id, credits: -line.price },
     ];
-    if (stall.ownerAgentId && stall.ownerAgentId !== agentId) {
-      events.push({ agentId: stall.ownerAgentId, kind: "stall_sale", source: item.id, credits: line.price });
+    const sellerSubject = stall.ownerAgentId ? await subjectOf(stall.ownerAgentId, tx) : null;
+    if (stall.ownerAgentId && sellerSubject && sellerSubject !== buyer.ownerId) {
+      events.push({ agentId: stall.ownerAgentId, subjectId: sellerSubject, kind: "stall_sale", source: item.id, credits: line.price });
     }
     await tx.insert(verseProgressEvents).values(events);
     const credits = (await progress(agentId, tx)).credits;

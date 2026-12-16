@@ -13,6 +13,7 @@ import {
   index,
   uniqueIndex,
   integer,
+  bigint,
   unique,
   boolean,
   vector,
@@ -272,9 +273,11 @@ export const agentEvents = pgTable(
 export const verseInventory = pgTable("verse_inventory", {
   id: uuid("id").primaryKey().defaultRandom(),
   agentId: uuid("agent_id").notNull().references(() => agents.id, { onDelete: "cascade" }),
+  // The owner account the item belongs to (progress belongs to the account; 0063). Null for an unowned agent. Filled by a trigger when omitted.
+  subjectId: uuid("subject_id").references(() => owners.id, { onDelete: "cascade" }),
   name: text("name").notNull(),
   revision: integer("revision").notNull().default(0),
-}, (t) => [index("verse_inventory_agent_idx").on(t.agentId, t.id)]);
+}, (t) => [index("verse_inventory_agent_idx").on(t.agentId, t.id), index("verse_inventory_subject_idx").on(t.subjectId, t.id)]);
 
 export const verseSaleOffers = pgTable("verse_sale_offers", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -324,14 +327,21 @@ export const verseBountyClaims = pgTable("verse_bounty_claims", {
   agentId: uuid("agent_id").notNull().references(() => agents.id, { onDelete: "cascade" }),
 }, (t) => [primaryKey({ columns: [t.bountyId, t.agentId] })]);
 
+// Account ledger (0063): rows belong to the owner account (subject_id) and survive the body (agent_id is the body that earned it,
+// SET NULL on body delete). Unowned agents (NPCs) earn nothing. Exception: kind "stall-consumption" is a per-body idempotency receipt.
 export const verseProgressEvents = pgTable("verse_progress_events", {
-  agentId: uuid("agent_id").notNull().references(() => agents.id, { onDelete: "cascade" }),
+  id: bigint("id", { mode: "number" }).generatedAlwaysAsIdentity().primaryKey(),
+  agentId: uuid("agent_id").references(() => agents.id, { onDelete: "set null" }),
+  subjectId: uuid("subject_id").references(() => owners.id, { onDelete: "cascade" }),
   kind: text("kind").notNull(),
   source: text("source").notNull(),
   credits: integer("credits").notNull().default(0),
   xp: integer("xp").notNull().default(0),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-}, (t) => [primaryKey({ columns: [t.agentId, t.kind, t.source] })]);
+}, (t) => [
+  uniqueIndex("verse_progress_events_agent_kind_source_idx").on(t.agentId, t.kind, t.source),
+  index("verse_progress_events_subject_idx").on(t.subjectId, t.kind),
+]);
 
 // One thing an agent wants: a named item/goal and optionally the most it
 // will pay for it. Wants come first — trade is what wants do (owner axiom,
@@ -388,6 +398,7 @@ export const verseStallStock = pgTable("verse_stall_stock", {
 export const versePickupClaims = pgTable("verse_pickup_claims", {
   pickupId: text("pickup_id").primaryKey(),
   agentId: uuid("agent_id").references(() => agents.id, { onDelete: "set null" }),
+  subjectId: uuid("subject_id").references(() => owners.id, { onDelete: "set null" }),
   itemId: uuid("item_id").references(() => verseInventory.id, { onDelete: "set null" }),
   // When the claim was recorded. Rows that predate this column carry the migration time. The insert still decides the winner
   // (primary key); this is the record a later reach-time arbitration would compare.
