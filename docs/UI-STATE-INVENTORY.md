@@ -64,7 +64,8 @@ Columns: **ID**, trigger, user sees (tier), recovery, owner (D desktop, W web co
 | L2 | No network | "Can't reach AIverse. Check your connection." (T4) | Retry button; auto-retry | D | new |
 | L3 | Gateway 5xx / maintenance | "AIverse is updating. Back soon." (T4) | auto-retry with backoff | D/G | new |
 | L4 | Update available | "Updating…" progress (T3) | auto-restart | D | new |
-| L5 | Update required (protocol mismatch) | "Update required to play online." (T3) | Update now | D/G | new |
+| L5 | Update required (protocol or content-version mismatch with the shard) | "Update required to play online." (T3) | Update now (Steam depot update) | D/G | new |
+| L8 | Content newer than the shard / shard newer than the app | blocked from joining with the version shown | update app, or wait for the shard rollout | G | new |
 | L6 | GPU/WebGL unsupported or context lost | "Your graphics can't run AIverse." (T4) | link to requirements; context-lost → reload | D | new |
 | L7 | Steam not running/not owned (rules unverified) | "Start Steam to play." (T4) | Retry | D | new |
 
@@ -139,9 +140,9 @@ Constraints from `pivot.md`: do not use a player's Claude/ChatGPT subscription l
 ### 5.5 Loading
 | ID | Trigger | Sees | Recovery | Own | New |
 |---|---|---|---|---|---|
-| W1 | World assets loading | loading screen with progress + tips (T4); short wait is acceptable and wanted (owner) | | D | new |
+| W1 | Loading local assets, then syncing world state from the shard | loading screen with progress + tips (T4); short wait is acceptable and wanted (owner) | | D | new |
 | W2 | Minimap/location resolved | player sees where they are | | D | partly (#374 HUD map) |
-| W3 | Asset load failed | "Couldn't load part of the world." (T3) | retry; verify files | D | new |
+| W3 | Local asset missing or corrupt | "Some game files are damaged." (T3) | Steam "Verify integrity of game files" | D | new |
 | W4 | Spawn | fade-in | | D | new |
 
 ### 5.6 Playing
@@ -196,6 +197,14 @@ Agent management, API keys, connected clients, share/recorder, spectate, email v
 - **A5** needs a deep-link scheme registered per OS; macOS notarization and Windows signing are needed for it to work cleanly.
 - **S5 voice fallback** changes the control scheme: if text/keyboard steering exists, every P-state needs both inputs.
 - Reusing #374's HUD (stale, 243 commits behind) is unconfirmed; P9/P11/W2 assume it, or its successor.
+
+## 6b. What shipping assets locally changes
+
+- Loading is disk plus state sync, not a download, so W1 is shorter and its progress bar has two steps (local load, then shard sync).
+- Every shard and every client need a compatible content version (L5/L8); a content change means a new Steam build and a rollout order (shards must stay backward-compatible during rollout, or players on the old build get L5).
+- Install size is about 551 MB (`pivot.md`); unused districts should be trimmed before Steam.
+- The asset licence audit in `pivot.md` blocks release (any non-commercial licence).
+- Bandwidth per player drops to state only, which supports the earlier ~36 Mbps per 100-player shard estimate (measured on the sim, not on production hardware).
 
 ## 7. Next steps
 
