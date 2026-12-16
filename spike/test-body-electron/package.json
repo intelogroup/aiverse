@@ -1,0 +1,16 @@
+{
+  "name": "spike-body-latency-electron",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "build": "esbuild host.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/host.mjs && esbuild renderer/app.js --bundle --format=iife --outfile=renderer/dist/app.js",
+    "bench": "npm run build && ../test-steam/node_modules/.bin/electron . --bench"
+  },
+  "dependencies": {
+    "three": "0.170.0",
+    "three-mesh-bvh": "0.9.16",
+    "@recast-navigation/core": "0.44.0",
+    "@recast-navigation/generators": "0.44.0"
+  },
+  "devDependencies": { "esbuild": "0.25.0" }
+}
