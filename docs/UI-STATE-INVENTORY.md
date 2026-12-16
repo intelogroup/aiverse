@@ -11,7 +11,9 @@ Status: DRAFT for owner review. Written 2026-12-16 from the code on `main` (1c8c
 | Global inventory/credits/XP in Postgres, stall stock per shard | owner / SHARD-DESIGN.md | Out-of-stock is shard-local; credits errors are global. |
 | Voice steers the body | pivot.md | Mic and ASR states are core, not edge cases. |
 
-**Still open (they change this doc):** sign-in model (own account vs Steam-only), where models come from (BYO keys vs hosted), Windows-only vs Windows+Mac for v1, controller/Steam Deck support. States marked `[Q]` depend on these.
+**Decided:** sign-in is an own account (email + password) through the system browser with OAuth PKCE and a loopback redirect (see 5.2).
+
+**Still open (they change this doc):** where models come from (BYO keys vs hosted), Windows-only vs Windows+Mac for v1, controller/Steam Deck support. States marked `[Q]` depend on these.
 
 ## 2. What exists today (apps/console)
 
@@ -27,7 +29,7 @@ Status: DRAFT for owner review. Written 2026-12-16 from the code on `main` (1c8c
 3. **No microphone code at all** (only the recorder comment saying no mic is needed). Permission, device and ASR states are entirely new.
 4. **4 s toasts are too short and non-actionable** for errors that need a choice (reconnect, retry, open settings).
 5. **Raw server messages** reach users for non-mapped errors (`return { message: err.message }`), e.g. snake_case codes.
-6. **Browser-only assumptions** in auth: email links and OAuth consent are web URLs; the desktop app needs a hand-off (deep link / system browser) `[Q: sign-in model]`.
+6. **Browser-only assumptions** in auth: email links and OAuth consent are web URLs; the desktop app needs a hand-off (deep link / system browser) (decided: own account, see 5.2).
 
 ## 3. Alert tiers (proposal)
 
@@ -64,17 +66,35 @@ Columns: **ID**, trigger, user sees (tier), recovery, owner (D desktop, W web co
 | L4 | Update available | "Updating…" progress (T3) | auto-restart | D | new |
 | L5 | Update required (protocol mismatch) | "Update required to play online." (T3) | Update now | D/G | new |
 | L6 | GPU/WebGL unsupported or context lost | "Your graphics can't run AIverse." (T4) | link to requirements; context-lost → reload | D | new |
-| L7 | Steam not running/not owned `[Q]` | "Start Steam to play." (T4) | Retry | D | new |
+| L7 | Steam not running/not owned (rules unverified) | "Start Steam to play." (T4) | Retry | D | new |
 
-### 5.2 Sign-in and account `[Q: sign-in model]`
+### 5.2 Sign-in and account (decided: own account, email + password)
+
+Flow: the app opens the **system browser** to the gateway's OAuth authorize page (OAuth 2.1, PKCE S256, public client, RFC 8252 loopback redirect on `127.0.0.1:<random port>`). The gateway returns a single-use code (60 s), the app exchanges it for access and refresh tokens, and stores only the refresh token with Electron `safeStorage`. The console WebSocket keeps using the existing 60 s one-time ticket. Sources: RFC 8252 and secondary write-ups (not yet checked against the RFC text).
+
 | ID | Trigger | Sees | Recovery | Own | New |
 |---|---|---|---|---|---|
-| A1 | First launch | Sign in / create account (T4) | | D | adapt AuthScreen |
-| A2 | Wrong credentials | inline field error | retry, reset link | D | existing copy |
-| A3 | Email not verified | attention: verify first | resend link; open system browser | D/W | existing (403) |
-| A4 | Session ended | "Your session ended, please sign in again." (T3) | sign in | D | existing message |
-| A5 | OAuth/verify hand-off | "Continue in your browser…" (T2) | cancel / paste code | D | new |
-| A6 | Password changed/deleted | success toast | | W | existing |
+| A1 | First launch / no stored refresh token | "Sign in to play" screen with one button (T4) | opens browser | D | new |
+| A2 | Browser open, waiting for the callback | "Finish signing in in your browser…" with Cancel (T2/T4) | Cancel; Reopen browser; 5-minute timeout | D | new |
+| A3 | Wrong credentials | shown on the web login page, not in the app | retry, reset link (web) | W | existing |
+| A4 | Email not verified | web page: verify first; app stays at A2 | resend link (web); app retries | W | existing copy |
+| A5 | Loopback port busy / redirect blocked | "Couldn't finish sign-in. Try again." (T3) | retry picks a new port | D | new |
+| A6 | Callback code expired/reused/state mismatch | "Sign-in expired. Try again." (T3) | restart flow | D/G | new |
+| A7 | Browser closed / user cancelled | back to A1 with attention toast | retry | D | new |
+| A8 | Returning launch, refresh token valid | silent sign-in, brief splash | none | D | new |
+| A9 | Refresh token revoked / expired (logout-all, password change) | "Your session ended, please sign in again." (T3) | back to A1 | D/G | message existing |
+| A10 | OS keyring unavailable (`safeStorage`) | "Can't store sign-in securely on this device." (T3) | sign in each launch, never write plaintext | D | new |
+| A11 | Account deleted/banned while playing | T4 "Account unavailable" | contact support link | G | new |
+| A12 | Sign out from the pause menu | confirm, clear token, back to A1 | | D | new |
+| A13 | Password changed / account deleted (web) | success toast on web; desktop gets A9 | | W | existing |
+
+Open: social login (Google/GitHub) is not offered by the gateway today. If wanted it adds provider-specific states to A3 and A5. Steam ownership check is separate from the account (L7) and unverified against Valve's rules.
+
+**Required changes this implies (not built):**
+1. `/oauth/register` must accept loopback `http://127.0.0.1:<any port>` redirects (RFC 8252 requires any port); current allow-list unconfirmed.
+2. Auth middleware (REST and the WS ticket exchange) must accept both the web owner token and desktop access tokens.
+3. The authorize and consent pages need a desktop-aware copy ("Return to the AIverse app").
+4. Revocation (`logout-all`, password change) must also invalidate desktop refresh-token families.
 
 ### 5.3 First-run setup
 | ID | Trigger | Sees | Recovery | Own | New |
@@ -153,7 +173,7 @@ Agent management, API keys, connected clients, share/recorder, spectate, email v
 
 ## 7. Next steps
 
-1. Owner answers the four open questions (sign-in, models, platforms, controller).
+1. Owner answers the three open questions (models, platforms, controller); sign-in is decided.
 2. Check Valve/Steamworks rules on account creation and purchases outside Steam (not yet verified).
 3. Prototype C1: reconnect + banner in the Electron spike, measure rejoin time.
 4. Wireframe the T3/T4 screens (loading, shard-full, reconnect) after steps 1–2.
