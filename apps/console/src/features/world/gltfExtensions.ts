@@ -19,6 +19,7 @@ import { deferTextures } from "./deferTextures";
 type GltfLoaderLike = {
   setKTX2Loader(loader: KTX2Loader): unknown;
   setMeshoptDecoder(decoder: typeof MeshoptDecoder): unknown;
+  register?(cb: (parser: unknown) => object): unknown;
 };
 let ktx2: KTX2Loader | null = null;
 let primed = false;
@@ -34,6 +35,7 @@ export function configureGltfLoader(loader: GltfLoaderLike, renderer?: THREE.Web
   }
   loader.setKTX2Loader(ktx2);
   loader.setMeshoptDecoder(MeshoptDecoder);
+  loader.register?.(() => ({ name: "release_parser", afterRoot(r: { parser?: unknown }) { delete r.parser; } }));
   if (TILES) deferTextures(loader, ktx2); // tile mode: textures stream in after the geometry has mounted (deferTextures.ts)
 }
 
