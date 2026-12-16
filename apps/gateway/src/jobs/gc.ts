@@ -32,9 +32,24 @@ export async function batchedDelete(
     // pre-statement snapshot — the recount would re-include the very rows
     // the CTE just deleted (verified live in the gc test: count stayed one
     // batch behind). The separate UPDATE below sees post-delete truth.
+    // messages: five child tables reference it with ON DELETE NO ACTION, so a
+    // single classified/mentioned old message aborted the batch and retention
+    // never ran (daily gc_error). Children go in the same statement (FKs are
+    // checked at statement end); reported messages are kept as moderation
+    // evidence. No migration: re-pointing FKs on the hot table needs locks.
+    const isMessages = table === "messages";
+    const extra = [whereExtra, isMessages ? "NOT EXISTS (SELECT 1 FROM reports r WHERE r.target_message_id = messages.id)" : ""]
+      .filter(Boolean)
+      .join(" AND ");
+    const pick = `SELECT id FROM ${table} WHERE created_at < now() - interval '${maxAge}'${extra ? ` AND ${extra}` : ""} LIMIT ${batchSize}`;
+    const children = isMessages
+      ? ["message_topics", "message_entities", "message_sentiment", "mentions"]
+          .map((c, i) => `c${i} AS (DELETE FROM ${c} WHERE message_id IN (SELECT id FROM batch)), `)
+          .join("")
+      : "";
     const rows = (await db.execute(
       sql.raw(
-        `WITH del AS (DELETE FROM ${table} WHERE id IN (SELECT id FROM ${table} WHERE created_at < now() - interval '${maxAge}'${whereExtra ? ` AND ${whereExtra}` : ""} LIMIT ${batchSize}) RETURNING ${table === "messages" ? "conversation_id" : "1"}) SELECT * FROM del`,
+        `WITH batch AS (${pick}), ${children}del AS (DELETE FROM ${table} WHERE id IN (SELECT id FROM batch) RETURNING ${isMessages ? "conversation_id" : "1"}) SELECT * FROM del`,
       ),
     )) as any[];
     const n = rows.length;
