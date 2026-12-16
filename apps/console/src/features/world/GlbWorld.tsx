@@ -25,9 +25,10 @@ import { InteractHighlight, TouchTapPicker, TouchWalkLayer, useTouchUi, type Tap
 import { ScoutAgent } from "./ScoutAgent";
 import { RemoteCast } from "./RemoteCast";
 import { OwnerFollowCam } from "./OwnerFollowCam";
-import { pickOwnBody, type RosterBody } from "./ownerFollow";
+import { type RosterBody } from "./ownerFollow";
 import { RemoteBodies } from "./remoteFrames";
 import { hudBridge } from "./hud/hudBridge";
+import { hop, resolveTarget, spectatable } from "./spectate";
 import { WalkClipOverride, type WalkFrameInfo } from "./walkOverride";
 import { SoundDirector } from "./soundDirector";
 import { VOICE_BARTENDER, benchPhonon, phononWarmth, synthLine, warmPhonon } from "./phononTts";
@@ -201,27 +202,48 @@ export function GlbWorld({ ownerAgentNames, hud = false }: { /** Names of the si
   // An owner with agents always gets the stream (nothing to land on otherwise); visitors keep the flag-only default.
   const ownerKey = (ownerAgentNames ?? []).join("\u0000");
   const ownerNames = useMemo(() => (ownerKey ? ownerKey.split("\u0000") : []), [ownerKey]);
-  const streamOn = streamParam === "1" || (!agentOn && streamParam !== "0" && (import.meta.env.VITE_WORLD_STREAM === "1" || ownerNames.length > 0));
+  // A guest opts in with "Watch" (lazy: passive visitors never open the stream or take a spectator seat).
+  const [watchOn, setWatchOn] = useState(false);
+  const streamOn = streamParam === "1" || (!agentOn && streamParam !== "0" && (import.meta.env.VITE_WORLD_STREAM === "1" || ownerNames.length > 0 || watchOn));
   // The stream's state lives here (RemoteCast draws from it, OwnerFollowCam reads it) so the owner's body can be found by name.
   const remoteBodies = useMemo(() => new RemoteBodies(), []);
   const [ownBody, setOwnBody] = useState<RosterBody | null>(null);
   // The owned agent picked from the HUD party list; null (or gone from the stream) falls back to the newest.
   const [followName, setFollowName] = useState<string | null>(null);
+  // Names present now (spectator picker); refreshed by the same poll.
+  const [present, setPresent] = useState<string[]>([]);
   useEffect(() => {
-    if (!streamOn || ownerNames.length === 0) {
+    if (!streamOn) {
       setOwnBody(null);
+      setPresent([]);
       return;
     }
+    let goneAt = 0;
     const look = () => {
       const bodies = remoteBodies.list();
-      const picked = followName && ownerNames.includes(followName) ? pickOwnBody(bodies, [followName]) : null;
-      const b = picked ?? pickOwnBody(bodies, ownerNames);
-      setOwnBody((prev) => (prev?.n === b?.n && prev?.name === b?.name ? prev : b));
+      const b = resolveTarget(bodies, followName, ownerNames);
+      const names = spectatable(bodies).map((x) => x.name);
+      setPresent((prev) => (prev.length === names.length && prev.every((x, i) => x === names[i]) ? prev : names));
+      setOwnBody((prev) => {
+        // A body that climbs into a car leaves the roster; OwnerFollowCam trails the car by position, so hold the target a few seconds.
+        if (!b && prev) {
+          goneAt ||= Date.now();
+          if (Date.now() - goneAt < 4000) return prev;
+        } else goneAt = 0;
+        return prev?.n === b?.n && prev?.name === b?.name ? prev : b;
+      });
     };
     look();
     const id = window.setInterval(look, 400);
     return () => window.clearInterval(id);
   }, [streamOn, ownerNames, remoteBodies, followName]);
+  const hopTo = useCallback((dir: 1 | -1) => {
+    const b = hop(remoteBodies.list(), ownBody?.name ?? followName, dir);
+    if (!b) return;
+    followAuto.current = false;
+    setFollowName(b.name);
+    setFollowing(true);
+  }, [remoteBodies, ownBody, followName]);
   // Follow the owner's agent (third person). Lands there once per visit, unless the user already moved the camera or came by a
   // walk/agent deep link; any drag/pinch/wheel on the world hands the camera back (OwnerFollowCam fires onTakeOver).
   const [following, setFollowing] = useState(false);
@@ -353,7 +375,7 @@ export function GlbWorld({ ownerAgentNames, hud = false }: { /** Names of the si
         walking,
         following,
         followName: ownBody?.name ?? null,
-        present: remoteBodies.list().map((b) => b.name),
+        present: spectatable(remoteBodies.list()).map((b) => b.name),
         says: remoteBodies.says,
       });
     publish();
@@ -656,6 +678,26 @@ export function GlbWorld({ ownerAgentNames, hud = false }: { /** Names of the si
       onPointerDownCapture={(e) => { if (e.target instanceof HTMLCanvasElement) followAuto.current = false; }}
       onWheelCapture={(e) => { if (e.target instanceof HTMLCanvasElement) followAuto.current = false; }}
     >
+      {!hud && !agentOn && !walking && !streamOn ? (
+        <button type="button" className="w-follow-chip" data-testid="watch-chip" onClick={() => setWatchOn(true)}>
+          Watch the verse
+        </button>
+      ) : null}
+      {!hud && streamOn && present.length > 0 && !agentOn && !walking ? (
+        <div className="w-spectate" data-testid="spectate-bar">
+          <button type="button" aria-label="Previous body" data-testid="hop-prev" onClick={() => hopTo(-1)}>‹</button>
+          <select
+            aria-label="Follow a body"
+            data-testid="spectate-select"
+            value={ownBody?.name ?? ""}
+            onChange={(e) => { if (e.target.value) { followAuto.current = false; setFollowName(e.target.value); setFollowing(true); } }}
+          >
+            <option value="">Pick a body…</option>
+            {present.map((n) => <option key={n} value={n}>{n}</option>)}
+          </select>
+          <button type="button" aria-label="Next body" data-testid="hop-next" onClick={() => hopTo(1)}>›</button>
+        </div>
+      ) : null}
       {!hud && ownBody && !agentOn && !walking ? (
         <button
           type="button"
