@@ -23,3 +23,17 @@ describe("hotkeyFor", () => {
       expect(hotkeyFor(key("KeyR", over), idle)).toBeNull();
   });
 });
+
+describe("spectator keys", () => {
+  it("arrows hop prev/next while not walking", () => {
+    expect(hotkeyFor(key("ArrowLeft"), idle)).toBe("prev");
+    expect(hotkeyFor(key("ArrowRight"), idle)).toBe("next");
+  });
+  it("Escape stops a followed body, and stays the menu key otherwise", () => {
+    expect(hotkeyFor(key("Escape"), { ...idle, following: true })).toBe("stop");
+    expect(hotkeyFor(key("Escape"), idle)).toBe("menu");
+  });
+  it("arrows are off while walking", () => {
+    expect(hotkeyFor(key("ArrowLeft"), { ...idle, walking: true })).toBeNull();
+  });
+});

@@ -13,6 +13,14 @@ export function resolveTarget(list: readonly RosterBody[], chosen: string | null
   return picked ?? pickOwnBody(bodies, ownerNames);
 }
 
+/** Spectator keys: arrows hop, Escape stops watching, but only while a body is followed (otherwise Escape stays the HUD menu key). */
+export function spectateKey(code: string, following: boolean): "prev" | "next" | "stop" | null {
+  if (code === "ArrowLeft") return "prev";
+  if (code === "ArrowRight") return "next";
+  if (code === "Escape" && following) return "stop";
+  return null;
+}
+
 /** Next (+1) or previous (-1) body in roster order, wrapping. With nothing (or a gone body) followed, +1 starts at the first, -1 at the last. */
 export function hop(list: readonly RosterBody[], current: string | null, dir: 1 | -1): RosterBody | null {
   const bodies = spectatable(list);

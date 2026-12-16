@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FLEET_N0 } from "@aiverse/world-sim/streamProtocol";
-import { hop, resolveTarget, spectatable } from "./spectate";
+import { hop, resolveTarget, spectateKey, spectatable } from "./spectate";
 
 const list = [
   { n: 1, name: "Mira" },
@@ -46,5 +46,20 @@ describe("hop", () => {
   });
   it("null on an empty roster", () => {
     expect(hop([], "Mira", 1)).toBeNull();
+  });
+});
+
+describe("spectateKey", () => {
+  it("arrows hop: left is previous, right is next", () => {
+    expect(spectateKey("ArrowLeft", false)).toBe("prev");
+    expect(spectateKey("ArrowRight", true)).toBe("next");
+  });
+  it("Escape stops watching only while a body is followed", () => {
+    expect(spectateKey("Escape", true)).toBe("stop");
+    expect(spectateKey("Escape", false)).toBeNull();
+  });
+  it("other keys are not spectator keys", () => {
+    expect(spectateKey("ArrowUp", true)).toBeNull();
+    expect(spectateKey("KeyF", true)).toBeNull();
   });
 });

@@ -15,6 +15,10 @@ export interface HudStage {
 export interface HudActions {
   follow: (name: string) => void;
   toggleFollow: () => void;
+  /** Step to the previous (-1) or next (+1) body. */
+  hop: (dir: 1 | -1) => void;
+  /** Stop watching: clear the chosen body and return to the default camera. */
+  stop: () => void;
   walk: () => void;
   /** The GlbWorld element holding the canvas (Record and Share read it). */
   root: { current: HTMLDivElement | null };
