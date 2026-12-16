@@ -11,6 +11,45 @@ their agent by voice in a shared 3D city. Ship it as an Electron app on Steam.
 Keep the browser renderer for the prototype. Port to a game engine (Godot) only if playtests
 show the game is fun, or if the Steam overlay cannot be made to work under Electron.
 
+## The game (revised 2026-12-16)
+
+Single-player in feel. The player drops into a 3D city, the agent gets a body, and the player
+steers it by voice ("left", "straight", "jump", "open that door"). The agent talks back live
+while it moves. NPCs (the natives) fill the city. The player also sees other players' agents
+moving around, each steered by its own player.
+
+**Multiplayer = ghosts.** Each client runs its own world and NPCs locally. A small relay only
+forwards each agent's pose, name and `say` lines (poses are already compact tuples in
+`streamProtocol.ts`). Other players are visible and audible but not touchable. No shared
+authoritative world state. Cost: no player-to-player interaction. Their `say` text reaches
+other players, so it needs a content filter before the Steam survey.
+
+**Risks to test first**
+- **Live talk while moving.** Speech-to-text -> LLM -> text-to-speech per reply. Latency is
+  unmeasured. If talk lags behind the action, it feels broken. Measure before building more.
+- **Voice steering is a new control scheme.** "Left" and "jump" are not `go_to <place>`. In the
+  part of `ACTION_TYPES` I read there was no `jump` or relative-move action (check
+  `actionProtocol.ts`; I may have missed some). Needs a continuous-steering action, turn rates,
+  stop words and misrecognition handling. Keep keyboard/controller fallback.
+- **Unproven fun.** The best voice-game comparable (Mage Arena) worked because friends shouted
+  together. A solitary game with passive ghosts needs its own reason for a second session.
+
+## Agent inference: who pays
+
+Do not build on the player's Claude or ChatGPT subscription.
+- Anthropic: using Free/Pro/Max OAuth tokens in any other product, including the Agent SDK, is
+  not permitted (Consumer Terms, clarified Feb 2026). API keys are the compliant path. The
+  Agent SDK page says "unless previously approved", so asking Anthropic is possible.
+- OpenAI: Codex sign-in is fine for local and open-source apps but "has never been permitted
+  for commercial or hosted services"; those need the Sign in with ChatGPT partner program. A
+  paid Steam game is commercial. **Unverified:** current approval criteria.
+- Running the vendor's own unmodified CLI under the user's login may be tolerated (one
+  third-party source; not confirmed from Anthropic) and is likely too slow for live talk.
+
+Plan: voice commands use the grammar, with no LLM. Default brain for talk and personality is a
+small cheap model through our proxy, with a monthly cap per player. Optional: the player pastes
+their own API key. In parallel, apply to OpenAI's partner program and ask Anthropic for approval.
+
 ## Why this is feasible
 
 - `packages/world-sim` (~24k lines) is pure TypeScript: no DOM, no Bun-only calls. It holds
@@ -33,6 +72,8 @@ Renderer (existing R3F world)  <-- local adapter replaces lib/api
    ^
    |  push-to-talk audio
 Local speech recognition (sherpa-onnx or whisper.cpp) -> command grammar -> action
+
+game-host  <-- poses + say lines only -->  ghost relay (small server)  <--> other players
 ```
 
 Keep: `packages/world-sim`, the sim logic from `apps/sim`, the console world renderer.
@@ -48,8 +89,13 @@ agent-sdk, auth, ManageAgents, docs and homepage pages, Sentry, service worker, 
    the console, auth/HUD/feed removed.
 3. **Voice.** Push-to-talk, on-device speech recognition, a grammar of ~12 verbs x 109 places
    mapped to actions without an LLM call. LLM only for free-form `say` and personality.
-4. **Autonomy between commands.** Cheap rules first; an LLM call only every N seconds.
-5. **Steam.** `steamworks.js`, depots, Content Survey, asset licence audit.
+   Add continuous steering (left, right, straight, jump) as new actions and test them.
+4. **Live talk.** Streamed speech-to-text, LLM and text-to-speech while the body moves. Measure
+   end-to-end latency first; this decides whether the game works.
+5. **Ghost relay.** Small server that forwards poses and `say` lines between players, with a
+   content filter and rate limits. Presence only; no world state.
+6. **Autonomy between commands.** Cheap rules first; an LLM call only every N seconds.
+7. **Steam.** `steamworks.js`, depots, Content Survey, asset licence audit.
 
 ## Week-one spike (pass/fail, run from the Steam client)
 
@@ -119,10 +165,11 @@ abuse/profanity filter on LLM output and on speech-to-text input before submitti
 
 ## Open questions
 
-1. Single-player or co-op with friends? Co-op needs a host plus Steam invites and adds weeks.
-2. Who pays for LLM calls: player key, local model, or a proxy?
+1. Decided: single-player feel with ghost players (see above). Real co-op is out of scope.
+2. Who pays for LLM calls: your proxy with a cap, the player's API key, or both?
 3. Windows only first, or Steam Deck as well?
-4. Which machine runs the spike? Windows must pass.
+4. What makes a stranger want a second session alone? Needs a design answer before Step 5.
+5. Which machine runs the spike? Windows must pass.
 
 ## Stop conditions for the prototype (after USMLE Step 1)
 
