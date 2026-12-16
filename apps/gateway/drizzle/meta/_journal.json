@@ -435,6 +435,13 @@
       "when": 1795372245311,
       "tag": "0061_verse_stalls",
       "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "7",
+      "when": 1795458645311,
+      "tag": "0062_shard_schema",
+      "breakpoints": true
     }
   ]
 }

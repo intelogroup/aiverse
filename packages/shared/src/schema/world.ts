@@ -22,6 +22,9 @@ import { sql } from "drizzle-orm";
 import { goals } from "./economy";
 import { agents, owners } from "./identity";
 
+/** The shard every row that predates sharding belongs to; also the single shard until a shard host exists. */
+export const DEFAULT_SHARD_ID = "default";
+
 // Native-agent experiment run — the immutable-ish lifecycle/header record for
 // a single experiment (one gateway boot, or a resumed one). Deliberately NOT
 // a counter store: cost/message totals are DERIVED by querying the artifacts
@@ -258,7 +261,12 @@ export const agentEvents = pgTable(
     visibility: text("visibility").notNull().default("public"),
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
-  (t) => [index("agent_events_agent_created_idx").on(t.agentId, t.createdAt)],
+  (t) => [
+    index("agent_events_agent_created_idx").on(t.agentId, t.createdAt),
+    // Retention (jobs/gc.ts batchedDelete filters on created_at alone, which the (agent_id, created_at) index cannot serve).
+    // BRIN: append-only timestamp, tiny, and quick to build on a live table.
+    index("agent_events_created_brin_idx").using("brin", t.createdAt),
+  ],
 );
 
 export const verseInventory = pgTable("verse_inventory", {
@@ -367,16 +375,31 @@ export const verseStalls = pgTable("verse_stalls", {
 export const verseStallStock = pgTable("verse_stall_stock", {
   id: uuid("id").primaryKey().defaultRandom(),
   stallId: text("stall_id").notNull().references(() => verseStalls.id, { onDelete: "cascade" }),
+  // Stock is per shard (docs/SHARD-DESIGN.md); price stays global. Rows that predate shards belong to DEFAULT_SHARD_ID.
+  shardId: text("shard_id").notNull().default(DEFAULT_SHARD_ID),
   itemName: text("item_name").notNull(),
   price: integer("price").notNull(),
   stock: integer("stock").notNull().default(0),
 }, (t) => [
-  uniqueIndex("verse_stall_stock_stall_item_idx").on(t.stallId, t.itemName),
-  index("verse_stall_stock_stall_idx").on(t.stallId),
+  uniqueIndex("verse_stall_stock_stall_shard_item_idx").on(t.stallId, t.shardId, t.itemName),
+  index("verse_stall_stock_stall_shard_idx").on(t.stallId, t.shardId),
 ]);
 
 export const versePickupClaims = pgTable("verse_pickup_claims", {
   pickupId: text("pickup_id").primaryKey(),
   agentId: uuid("agent_id").references(() => agents.id, { onDelete: "set null" }),
   itemId: uuid("item_id").references(() => verseInventory.id, { onDelete: "set null" }),
+  // When the claim was recorded. Rows that predate this column carry the migration time. The insert still decides the winner
+  // (primary key); this is the record a later reach-time arbitration would compare.
+  claimedAt: timestamp("claimed_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+// Where a body last was, so a rejoin can return to the same shard (docs/SHARD-DESIGN.md). Presence and the one-shard-per-body
+// lease live in Redis, never here. Written on leave and at most every 30 s, not per action.
+export const playerShard = pgTable("player_shard", {
+  agentId: uuid("agent_id").primaryKey().references(() => agents.id, { onDelete: "cascade" }),
+  shardId: text("shard_id").notNull(),
+  x: doublePrecision("x"),
+  z: doublePrecision("z"),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("player_shard_shard_idx").on(t.shardId)]);

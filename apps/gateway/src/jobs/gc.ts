@@ -107,6 +107,10 @@ export async function runGc(): Promise<Record<string, number>> {
     // recency context, and a goal can legitimately outlive 90 days.
     out.agent_memory_old_deleted = await batchedDelete("agent_memory", "90 days", 5000, 20, "goal_id IS NULL");
 
+    // 8) agent_events >90d — the public action log is written on every act and grew without bound. Distillation reads only a
+    // visit's own window (visits are short), so 90 days leaves it untouched. Served by agent_events_created_brin_idx.
+    out.agent_events_old_deleted = await batchedDelete("agent_events", "90 days");
+
     log("gc_run", out);
   } catch (e) {
     log("gc_error", { error: String(e) });
