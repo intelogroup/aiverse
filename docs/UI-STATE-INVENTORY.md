@@ -248,7 +248,7 @@ Reference: Fortnite's lobby (Play tab with party, top nav with Locker/Quests, se
 
 ### 8.4 Decision and schema plan: progress belongs to the account (owner)
 
-Decision (owner, 2026-12-16): XP, credits and inventory belong to the account; bodies are interchangeable (appearance, voice, model, brain). Unowned agents (resident NPCs): open question, default below is "keep their own progress".
+Decision (owner, 2026-12-16): XP, credits and inventory belong to the account; bodies are interchangeable (appearance, voice, model, brain). Resident NPCs (unowned agents) have **no credits, XP or inventory at all**: they are loops with their own LLMs, not players.
 
 **Today (read from code):** `verse_progress_events` PK `(agent_id, kind, source)`, FK to `agents` **ON DELETE CASCADE**; `verse_inventory.agent_id` also cascades; `verse_pickup_claims` keyed by `claimKey(agentId, pickup)`; credits and XP are sums of events (`progress()`); sales, stalls and bazaar debit per agent. `agents.owner_id` is nullable.
 
@@ -260,11 +260,11 @@ Decision (owner, 2026-12-16): XP, credits and inventory belong to the account; b
 5. A sum across all of an owner's bodies per `progress()` call is slower than a single-key sum.
 
 **Plan (expand, then contract; nothing applied to the live DB by itself)**
-1. Define the subject: `subject_id = coalesce(agents.owner_id, agents.id)`. One helper, `subjectOf(agentId)`, used by every ledger read and write.
+1. Define the subject: `subject_id = agents.owner_id`. One helper, `subjectOf(agentId)`, used by every ledger read and write; it returns null for an unowned agent, and then awards are no-ops and debits are refused (NPCs hold nothing). Unclaimed agents are unowned too, so they would also earn nothing until claimed; check this against the claim flow.
 2. Migration A (expand, additive): add `subject_id uuid` to `verse_progress_events`, `verse_inventory` and `verse_pickup_claims`; backfill from `agents`; index `(subject_id, ...)`; add a unique index `(subject_id, kind, source)` alongside the old PK; change the agent FK from CASCADE to SET NULL (agent_id nullable). Old and new gateway builds both keep working.
 3. Code: `progress`, `awardXp`, `awardPickup`, `claimKey`, `ownsCabinTea`, stall and sale and bazaar debits all go through `subjectOf`. Self-trade between bodies of one owner is rejected. Tests first (TDD): two bodies, one owner, shared balance; delete body keeps XP; pickup once per account.
 4. Reconcile job: fill `subject_id` for rows an old build wrote during rollout, then verify no nulls.
 5. Migration B (contract), later, after one clean release: make `subject_id` NOT NULL, drop the old PK.
 6. Measure: `EXPLAIN` the new `progress()` on real data (not yet done; no read access). If slow, cache balance per subject (the deferred cached-balance step).
 
-**Open:** NPC progress; whether per-body memory/energy/wants stay per body (assumed yes); whether `agents.owner_id` can change (transfer a body to another account would move its history).
+**Also breaks:** anything where an NPC buys, sells or earns (stalls, bazaar, pickups) needs an explicit no-wallet path; today those code paths assume every agent has a balance. **Open:** whether per-body memory/energy/wants stay per body (assumed yes); whether `agents.owner_id` can change (transfer a body to another account would move its history).
