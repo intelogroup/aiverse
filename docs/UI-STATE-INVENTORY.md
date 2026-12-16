@@ -158,6 +158,10 @@ Constraints from `pivot.md`: do not use a player's Claude/ChatGPT subscription l
 | P9 | Purchase/pickup/level-up success | success toast; XP/credit gain toasts | | G | partly (#374 gains) |
 | P10 | Rate limited | existing attention copy | auto | G | existing |
 | P11 | Another player interaction/chat | chat ticker | | D | partly (#374) |
+| P13 | Reaching a contested item (pickup, stall stock, bazaar item) | item highlights; "reaching…" while the body walks to it | | D | new |
+| P14 | Won the item (body reached it first, server position) | success toast + item added to bag | | G | new |
+| P15 | Someone else reached it first | attention toast: "Someone got there first." item disappears or shows as taken | pick another; no penalty | G | new |
+| P16 | Claim in the 50-100 ms tie window | same as P13 until the server resolves; never shows win before the server confirms | | G | new |
 | P12 | Kicked/idle timeout | "Removed for inactivity." (T3) | rejoin | G | new |
 
 ### 5.7 Connection
@@ -183,6 +187,8 @@ Constraints from `pivot.md`: do not use a player's Claude/ChatGPT subscription l
 Agent management, API keys, connected clients, share/recorder, spectate, email verify/reset, OAuth consent: all existing screens. Changes needed: deep-link back into the desktop app; "Open in app" on share pages; spectate must not take a body slot.
 
 ## 6. What would break if we add these
+
+- **P13-P16 fair contested pickups (decided: winner = body physically reaching it first, judged on server positions).** The shard sim collects claims in a short tick window (50-100 ms, tuning unmeasured), resolves ties deterministically, then writes the winner to `verse_pickup_claims` (the database stays the final arbiter). The client never shows a win before the server confirms. Bazaar delivery currently has no proximity check, so it needs the same server-side reach check. Lag compensation (rewinding positions) is not adopted: it costs memory/CPU on top of the tick limit and is unnecessary when winning is by physical arrival. Sources: Gambetta's netcode series, Edgegap lag-compensation overview; no published standard found for pickup fairness, so the window design is our own and needs playtesting.
 
 - **C1/C4 reconnect** needs the gateway to accept a rejoin with the same identity and put the player in the same shard, and the console WS ticket is single-use (60 s), so each reconnect needs a fresh ticket.
 - **J3/J4** need the shard allocator to expose "full" explicitly; the soft cap of 80 vs hard cap of 100 must be consistent in the client message.
