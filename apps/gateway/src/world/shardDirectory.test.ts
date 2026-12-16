@@ -60,6 +60,46 @@ describe("candidateOrder (pure)", () => {
 const sid = () => `t-${randomUUID().slice(0, 8)}`;
 const ids = () => ({ agentId: randomUUID(), ownerId: randomUUID() });
 
+describe("join margin policy (seeded churn over candidateOrder)", () => {
+  // Pure model of the policy: new players only take seats below SOFT_CAP, returners may use up to HARD_CAP.
+  function rng(seed: number) { let t = seed; return () => { t = (t + 0x6d2b79f5) | 0; let r = Math.imul(t ^ (t >>> 15), 1 | t); r = (r + Math.imul(r ^ (r >>> 7), 61 | r)) ^ r; return ((r ^ (r >>> 14)) >>> 0) / 4294967296; }; }
+  test("new players never push a shard past the soft cap, and a returner always finds their seat", () => {
+    for (const seed of [1, 2, 3, 7, 42]) {
+      const rand = rng(seed);
+      const count = new Map<string, number>([["a", 0], ["b", 0], ["c", 0]]);
+      const away = new Map<string, string>(); // player -> shard they left (seat freed)
+      const at = new Map<string, string>(); // player -> shard they sit in
+      let n = 0;
+      const shards = () => [...count].map(([id, c]) => live(id, c));
+      for (let step = 0; step < 2000; step++) {
+        const roll = rand();
+        if (roll < 0.5) { // brand-new player
+          const q = candidateOrder({ leaseShard: null, lastShard: null, shards: shards(), forceNew: false });
+          const c = q.find((x) => (count.get(x.id) ?? 0) < x.cap);
+          if (c) { count.set(c.id, count.get(c.id)! + 1); at.set(`p${n++}`, c.id); expect(count.get(c.id)!).toBeLessThanOrEqual(SOFT_CAP); }
+        } else if (roll < 0.8 && at.size > 0) { // disconnect
+          const p = [...at.keys()][Math.floor(rand() * at.size)];
+          const sh = at.get(p)!; at.delete(p); count.set(sh, count.get(sh)! - 1); away.set(p, sh);
+        } else if (away.size > 0) { // return to the last shard
+          const p = [...away.keys()][Math.floor(rand() * away.size)];
+          const last = away.get(p)!; away.delete(p);
+          const c = candidateOrder({ leaseShard: null, lastShard: last, shards: shards(), forceNew: false })[0];
+          expect(c).toMatchObject({ id: last, cap: HARD_CAP, returning: true });
+          if ((count.get(last) ?? 0) < c.cap) { count.set(last, count.get(last)! + 1); at.set(p, last); }
+        }
+        for (const v of count.values()) expect(v).toBeLessThanOrEqual(HARD_CAP);
+      }
+    }
+  });
+  test("with only new players arriving, the 20 seats above the soft cap are always free for returners", () => {
+    const q = candidateOrder({ leaseShard: null, lastShard: null, shards: [live("a", SOFT_CAP)], forceNew: false });
+    expect(q).toEqual([]); // a new player is turned away at 80...
+    const r = candidateOrder({ leaseShard: null, lastShard: "a", shards: [live("a", SOFT_CAP)], forceNew: false });
+    expect(r).toEqual([{ id: "a", cap: HARD_CAP, returning: true }]); // ...while a returner is still admitted up to 100
+    expect(HARD_CAP - SOFT_CAP).toBe(20);
+  });
+});
+
 describe("admit (atomic seat + leases)", () => {
   test("seats a body, leases agent and owner, and is idempotent for the same body", async () => {
     const s = sid(); const { agentId, ownerId } = ids();
