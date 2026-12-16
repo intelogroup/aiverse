@@ -244,6 +244,20 @@ export function GlbWorld({ ownerAgentNames, hud = false }: { /** Names of the si
     setFollowName(b.name);
     setFollowing(true);
   }, [remoteBodies, ownBody, followName]);
+  // Stop watching: drop the chosen body and the follow camera; the default spectator camera stays. followAuto stays off so
+  // the owner's auto-landing does not pull the camera straight back.
+  // Clearing ownBody too: the poll's grace hold would otherwise keep the stopped body for a few seconds.
+  const stopWatching = useCallback(() => {
+    followAuto.current = false;
+    setFollowName(null);
+    setOwnBody(null);
+    setFollowing(false);
+  }, []);
+  // The HUD registers once (its effect has [hud] deps), so it reaches the latest hop through a ref.
+  const hopRef = useRef(hopTo);
+  useEffect(() => {
+    hopRef.current = hopTo;
+  });
   // Follow the owner's agent (third person). Lands there once per visit, unless the user already moved the camera or came by a
   // walk/agent deep link; any drag/pinch/wheel on the world hands the camera back (OwnerFollowCam fires onTakeOver).
   const [following, setFollowing] = useState(false);
@@ -364,6 +378,8 @@ export function GlbWorld({ ownerAgentNames, hud = false }: { /** Names of the si
         followAuto.current = false;
         setFollowing((f) => !f);
       },
+      hop: (dir) => hopRef.current(dir),
+      stop: stopWatching,
       walk: () => setCamMode("ride"),
       root: rootRef,
     });
@@ -697,6 +713,9 @@ export function GlbWorld({ ownerAgentNames, hud = false }: { /** Names of the si
             {present.map((n) => <option key={n} value={n}>{n}</option>)}
           </select>
           <button type="button" aria-label="Next body" data-testid="hop-next" onClick={() => hopTo(1)}>›</button>
+          {followName ? (
+            <button type="button" aria-label="Stop watching" data-testid="spectate-stop" onClick={stopWatching}>Stop watching</button>
+          ) : null}
         </div>
       ) : null}
       {!hud && ownBody && !agentOn && !walking ? (

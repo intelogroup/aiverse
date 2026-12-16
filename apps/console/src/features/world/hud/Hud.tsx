@@ -38,6 +38,9 @@ export function Hud({ agents, authed, liveEvents, online, feedDown, onRetry, onS
   const run = (action: HudAction) => {
     if (action === "follow") actions?.toggleFollow();
     else if (action === "walk") actions?.walk();
+    else if (action === "prev") actions?.hop(-1);
+    else if (action === "next") actions?.hop(1);
+    else if (action === "stop") actions?.stop();
     else if (action === "agents") manage();
     else if (action === "record") recordRef.current?.querySelector("button")?.click();
     else if (action === "hide") setHidden((h) => !h);
@@ -56,7 +59,8 @@ export function Hud({ agents, authed, liveEvents, online, feedDown, onRetry, onS
         if (e.code === "Escape") setMenu(false);
         return;
       }
-      const action = hotkeyFor(e, { walking: hudBridge.getSnapshot().stage.walking, modalOpen: s.modalOpen });
+      const { walking, following } = hudBridge.getSnapshot().stage;
+      const action = hotkeyFor(e, { walking, modalOpen: s.modalOpen, following });
       if (!action) return;
       e.preventDefault();
       s.run(action);
