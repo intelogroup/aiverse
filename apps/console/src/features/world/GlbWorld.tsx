@@ -641,14 +641,15 @@ export function GlbWorld({ ownerAgentNames, hud = false }: { /** Names of the si
   // where it stands; heroFocus (a UI fly-to) also ends it.
   useEffect(() => {
     if (!ownBody) {
-      setFollowing(false);
+      // A spectator's chosen body that left the roster (car ride, visit over): keep the follow armed, the camera resumes when it is back.
+      if (!followName) setFollowing(false);
       return;
     }
     if (followAuto.current && worldPresented && !walkLink && !agentOn && camMode === "wide" && !heroFocus) {
       followAuto.current = false;
       setFollowing(true);
     }
-  }, [ownBody, worldPresented, walkLink, agentOn, camMode, heroFocus]);
+  }, [ownBody, followName, worldPresented, walkLink, agentOn, camMode, heroFocus]);
   useEffect(() => {
     if (heroFocus || camMode !== "wide") setFollowing(false);
   }, [heroFocus, camMode]);
@@ -678,7 +679,7 @@ export function GlbWorld({ ownerAgentNames, hud = false }: { /** Names of the si
       onPointerDownCapture={(e) => { if (e.target instanceof HTMLCanvasElement) followAuto.current = false; }}
       onWheelCapture={(e) => { if (e.target instanceof HTMLCanvasElement) followAuto.current = false; }}
     >
-      {!hud && !agentOn && !walking && !streamOn ? (
+      {!hud && !agentOn && !walking && !streamOn && streamParam !== "0" ? (
         <button type="button" className="w-follow-chip" data-testid="watch-chip" onClick={() => setWatchOn(true)}>
           Watch the verse
         </button>
