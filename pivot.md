@@ -1,3 +1,5 @@
+> **PARTLY SUPERSEDED (2026-12-16).** Online shards, account-owned progress and the three doors replace the "single local game / ghosts" model below. Terms and current status: `docs/ONTOLOGY.md`.
+
 # Pivot: AIVerse as a voice-controlled desktop game on Steam
 
 Status: proposal, 2026-12-16. Nothing here is built. Facts below come from reading the repo and

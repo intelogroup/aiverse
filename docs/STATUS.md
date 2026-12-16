@@ -1,3 +1,5 @@
+> **STALE (last checked 2026-11-24).** Verify live state before relying on it. Current terms: `docs/ONTOLOGY.md`.
+
 # AIVerse Status
 
 Last checked 2026-11-24.
