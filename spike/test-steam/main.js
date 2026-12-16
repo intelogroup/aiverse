@@ -1,7 +1,8 @@
 'use strict';
 // Spike for pivot.md tests 1-8: Electron + steamworks.js against Valve's Spacewar (app 480), no Steamworks account needed.
 // Steam stays in the MAIN process. The renderer only talks to it through preload IPC (see preload.js).
-const { app, BrowserWindow, ipcMain, session, clipboard, shell, systemPreferences } = require('electron');
+const { app, BrowserWindow, ipcMain, session, clipboard, shell, systemPreferences, net } = require('electron');
+const { runLatency } = require('./latency.js');
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -115,6 +116,12 @@ ipcMain.handle('mac-mic', async () => {
   if (process.platform !== 'darwin') return 'n/a';
   try { return (await systemPreferences.askForMediaAccess('microphone')) ? 'granted' : 'denied'; } catch (e) { return String(e); }
 });
+ipcMain.handle('latency:run', async (e, opts) => {
+  // Keys arrive from the renderer once, live in memory for this call only, go into request headers only. Never logged, saved or returned.
+  try {
+    return await runLatency({ ...opts, fetchImpl: (u, o) => net.fetch(u, o), onProgress: (m) => { try { e.sender.send('latency:progress', String(m)); } catch { /* window closed */ } } });
+  } catch (err) { return { error: String((err && err.message) || err).replace(/(sk-|xi-)[A-Za-z0-9_-]+/g, '$1...') }; }
+});
 ipcMain.handle('quit', () => { app.exit(0); });
 
 // ---- selftest: runs headless-ish in CI/containers, prints one JSON line, exits
@@ -122,7 +129,7 @@ async function selftest() {
   await new Promise((r) => setTimeout(r, Number(cliArg('selftest-ms') || 9000)));
   const ran = {};
   for (const k of (cliArg('selftest-run') || '').split(',').filter(Boolean)) {
-    try { const d = await win.webContents.executeJavaScript(`window.__run(${JSON.stringify(k)})`); ran[k] = d[k === 'mic' ? 'mic' : 'soak']; if (ran[k] && ran[k].series) ran[k] = { ...ran[k], series: `${ran[k].series.length} samples` }; } catch (e) { ran[k] = { error: String(e) }; }
+    try { const d = await win.webContents.executeJavaScript(`window.__run(${JSON.stringify(k)})`); ran[k] = d[k === 'mic' ? 'mic' : k === 'latency-dummy' ? 'latency' : 'soak']; if (ran[k] && ran[k].series) ran[k] = { ...ran[k], series: `${ran[k].series.length} samples` }; } catch (e) { ran[k] = { error: String(e) }; }
   }
   let stats = null;
   try { stats = await win.webContents.executeJavaScript('window.__spikeStats && window.__spikeStats()'); } catch (e) { stats = { error: String(e) }; }
