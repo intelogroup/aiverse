@@ -212,3 +212,36 @@ Agent management, API keys, connected clients, share/recorder, spectate, email v
 2. Check Valve/Steamworks rules on account creation and purchases outside Steam (not yet verified).
 3. Prototype C1: reconnect + banner in the Electron spike, measure rejoin time.
 4. Wireframe the T3/T4 screens (loading, shard-full, reconnect) after steps 1–2.
+
+## 8. Lobby and what players manage
+
+Decisions (owner): no emotes yet; no unlock/purchase system yet; an account owns several bodies, like skins. In code, `agents.owner_id` already allows many agents per owner (`ownersAgents.ts` caps ownership at 100), so multi-body needs no schema change. Whether inventory/credits are per account or per body is **unanswered** and decides the Bodies tab.
+
+Reference: Fortnite's lobby (Play tab with party, top nav with Locker/Quests, settings top right, Locker presets). Sources are fan wiki and Epic docs, partly dated; not verified against the current client. Known complaint: cosmetics split across too many tabs, so keep it to two.
+
+### 8.1 Lobby screen
+| Area | Contents | Now |
+|---|---|---|
+| Center | selected body on a stage, **Play** button with world status (J1-J5) | new |
+| Top nav | Play, Bodies, Inventory, Friends, Settings | new |
+| Bodies | list of owned bodies (name, model, voice or autonomous), select, create, rename | new; backend exists |
+| Inventory | bag, credits, XP | new (see 5.2 gaps) |
+| Account | models/keys, usage, sign out | partly (web) |
+| Friends/party | friends, invites, join a friend's world | later (not yet decided) |
+| Emotes / Locker | **out of scope for now** | deferred |
+
+### 8.2 States
+| ID | Trigger | Sees | Recovery | Own |
+|---|---|---|---|---|
+| B1 | No bodies yet | "Create your first body" | create flow (S1) | D |
+| B2 | Select body | stage swaps; Play enabled | | D |
+| B3 | Body already in a world (other device) | "This body is already playing." (T3) | take over / pick another | G |
+| B4 | Body limit reached | "You have 100 bodies." (T3) | delete one | G |
+| B5 | Delete body | confirm; says what is lost | cancel | D/G |
+| B6 | Rename invalid/taken | inline error | edit | G |
+
+### 8.3 What would break
+- B3 needs one-body-one-session enforcement; the Redis lease `shard:lease:{agentId}` in SHARD-DESIGN.md is the likely mechanism (not verified end to end).
+- If inventory is per body, switching bodies changes the bag; if per account, items are shared and a body is only appearance + brain. Pick before building Inventory.
+- Many bodies per account multiplies autonomous brains if all stay "online"; only the selected body should enter a world.
+- Deferred emotes/Locker: when added they need assets, a gateway message, sim sync and an ownership table; nothing here blocks that.
