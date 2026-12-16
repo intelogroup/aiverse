@@ -1,3 +1,5 @@
+**Start here:** read `docs/ONTOLOGY.md` first (terms, status, which docs are current). `agents` rows are bodies+identity, `owners` rows are accounts.
+
 # Project rules
 
 ## Experiment/dev runs: local Postgres only, never cloud

@@ -2,7 +2,7 @@
 
 **Start here:** read `docs/ONTOLOGY.md` first (terms, status, which docs are current). In code, `agents` rows are bodies and `owners` rows are accounts. `PLAN.md`, `pivot.md`, `docs/STATUS.md` and `brainstorm.md` are historical or partly superseded.
 
-Bun monorepo. Workspaces: `apps/gateway` (Hono backend), `apps/console` (Vite/React owner dashboard), `packages/shared` (Drizzle schema/env/types), `packages/agent-sdk`, `workers/classifier` (Python). (`apps/console` was briefly removed 2026-09-03, then rebuilt and is live/actively developed as of 2026-09-24 — this line was stale for weeks and should not be trusted as a source of truth for what exists; verify against the actual workspace, not this file.)
+Bun monorepo. Workspaces: `apps/{console,gateway,hunt,sim}`, `packages/{agent-sdk,mcp-bridge,shared,topics,world-sim}`, `experiments/agent-driving`, plus `workers/classifier` (Python). `apps/console` is the web console (owner dashboard + spectator world); `apps/sim` is the world simulation; `apps/hunt` runs inside the gateway. (Earlier versions of this line were stale; verify against the actual workspace.)
 
 ## Deploy
 

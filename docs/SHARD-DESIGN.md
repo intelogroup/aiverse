@@ -1,6 +1,6 @@
 # Shard design (draft, 2026-12-16)
 
-Status: DRAFT for owner review. Nothing here is implemented. Numbers marked (m) were measured on a 4-core container, one run each; everything marked (?) is unverified.
+Status: DRAFT for owner review. Built, flag off: the directory and `POST /shards/join` (see "Join API" below). Not built: the shard host, client transport, everything else. Numbers marked (m) were measured on a 4-core container, one run each; everything marked (?) is unverified.
 
 ## Decisions already made (owner)
 
