@@ -31,3 +31,11 @@ is the ASR cost alone; add the 150 ms of real ticks plus one render frame). 35/3
     # piper:   .../tts-models/vits-piper-en_US-amy-low.tar.bz2 -> models/
     # clips: gen-tts.cjs needs sherpa-onnx-node@1.13.8 (>=2.0 dropped dataDir); then pad 0.4 s lead-in with ffmpeg adelay
     npm run build && ASSETS_DIR=../../apps/console/public/assets/ NAVMESH_BIN=../../packages/world-sim/data/world-city3-navmesh.bin node dist/bench.mjs
+
+## Addendum 2026-12-16: Phonon-2.5 English (FermionResearch/Phonon-2.5-English, CC-BY-4.0, 158 MB, CPU)
+Run through `fermion serve phonon-2.5-en` (pip `fermion-research` 0.2.22, CPU torch 2.16), requests over localhost HTTP, same 7 synthetic clips x 5:
+- Warm latency, request to text: **median 70 ms, p95 103 ms, max 115 ms** (n=35) vs Whisper tiny.en 164 ms in-process.
+- Real-speech sample (LibriSpeech, from the Whisper model package): transcribed correctly in 162 ms (the 20M streaming zipformer garbled it).
+- Output keeps punctuation ("Go to stall three,") and mixes words/digits ("stall 12"): the grammar must strip punctuation and accept both.
+- Not covered: not streaming; Windows CPU; cold start (first run compiles the runtime: ~7 s incl. model unpack); real mic audio; CPU competition with the renderer;
+  CC-BY-4.0 attribution is required for a Steam release; the CLI pulls PyTorch (CPU) so shipping needs a different runtime (the model card says the same .fsq file runs on Linux/Windows CPUs, but I did not find a non-Python runtime).
