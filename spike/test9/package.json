@@ -1,0 +1,13 @@
+{
+  "name": "spike-test9",
+  "private": true,
+  "type": "module",
+  "scripts": { "build": "esbuild host.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/host.mjs", "test": "npm run build && node main.mjs" },
+  "dependencies": {
+    "three": "^0.170.0",
+    "three-mesh-bvh": "0.9.16",
+    "@recast-navigation/core": "0.44.0",
+    "@recast-navigation/generators": "0.44.0"
+  },
+  "devDependencies": { "esbuild": "0.25.0" }
+}
