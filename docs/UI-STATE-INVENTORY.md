@@ -215,7 +215,7 @@ Agent management, API keys, connected clients, share/recorder, spectate, email v
 
 ## 8. Lobby and what players manage
 
-Decisions (owner): no emotes yet; no unlock/purchase system yet; an account owns several bodies, like skins. In code, `agents.owner_id` already allows many agents per owner (`ownersAgents.ts` caps ownership at 100), so multi-body needs no schema change. Whether inventory/credits are per account or per body is **unanswered** and decides the Bodies tab.
+Decisions (owner): no emotes yet; no unlock/purchase system yet; an account owns several bodies, like skins. In code, `agents.owner_id` already allows many agents per owner (`ownersAgents.ts` caps ownership at 100), so multi-body needs no schema change. Decided: XP, credits and inventory belong to the account (§8.4); a body is appearance + brain. Unclaimed agents earn nothing (owner ruling 2026-12-16; shipped in #466).
 
 Reference: Fortnite's lobby (Play tab with party, top nav with Locker/Quests, settings top right, Locker presets). Sources are fan wiki and Epic docs, partly dated; not verified against the current client. Known complaint: cosmetics split across too many tabs, so keep it to two.
 
@@ -275,3 +275,6 @@ Decision (owner, 2026-12-16): XP, credits and inventory belong to the account; b
 - Per-agent pickup claims are re-keyed from body id to owner id (earliest claim kept). **Balances are grandfathered:** an account that already collected N per-body stipends keeps all N.
 - Unowned agents (NPCs, and unclaimed external agents) read 0, earn nothing, and are refused at stalls, sales and pickups (`account_required`). **Open question for the owner: should unclaimed external agents earn and spend?** Not ruled.
 - Still deferred: inventory reads and transfers by subject (deleting a single body still deletes its bag items), cached balances, `content_version` handshake, real-data `EXPLAIN`. Bazaar house-order delivery stays per body (the item sits in that body's bag).
+
+### 8.5 Lobby v1 (built on `feat/lobby`, route `/lobby`)
+Play, Bodies (select, create with inline errors) and Settings (volumes, sign out). Not built: rename (no gateway route), B3/B4/B5, shard join J1-J5 (no join API yet), Friends, emotes. Play opens the world; the world has no concept of an embodied body yet, so the selection is only stored (`aiverse.lobby.body`). Nothing sends the desktop app to `/lobby` yet.
