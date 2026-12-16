@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'">
+<title>AIVerse Steam Spike</title>
+<style>
+  :root { --bg:#0e1216; --panel:#151b21; --line:#26303a; --text:#dbe4ec; --dim:#8a98a6; --ok:#4cc38a; --bad:#ef6b6b; --warn:#e6b450; --acc:#5aa9ff; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--text); font:13px/1.45 system-ui, "Segoe UI", sans-serif; overflow:hidden; }
+  #app { display:grid; grid-template-columns: 1fr 440px; height:100%; }
+  #stage { position:relative; min-width:0; }
+  canvas { display:block; width:100%; height:100%; }
+  #hud { position:absolute; left:10px; top:10px; padding:8px 10px; background:rgba(8,12,16,.72); border:1px solid var(--line); border-radius:6px; font:12px/1.5 ui-monospace, Consolas, monospace; pointer-events:none; white-space:pre; }
+  #panel { background:var(--panel); border-left:1px solid var(--line); overflow:auto; padding:12px 14px 40px; }
+  h1 { font-size:15px; margin:0 0 2px; } h2 { font-size:13px; margin:14px 0 6px; color:var(--acc); }
+  .dim { color:var(--dim); } .ok { color:var(--ok); } .bad { color:var(--bad); } .warn { color:var(--warn); }
+  .row { border:1px solid var(--line); border-radius:6px; padding:8px 10px; margin:8px 0; background:#10161b; }
+  .row h3 { margin:0 0 4px; font-size:13px; } .row p { margin:2px 0 6px; color:var(--dim); }
+  .tools { display:flex; flex-wrap:wrap; gap:6px; margin:6px 0; align-items:center; }
+  button, select, input[type=text] { background:#1c252d; color:var(--text); border:1px solid #33414d; border-radius:5px; padding:4px 9px; font:inherit; }
+  button { cursor:pointer; } button:hover { border-color:var(--acc); } button.primary { background:#1d3a57; border-color:#2f6aa3; }
+  input[type=text] { width:100%; margin-top:4px; }
+  pre { margin:6px 0 0; padding:6px 8px; background:#0b0f13; border:1px solid var(--line); border-radius:5px; white-space:pre-wrap; word-break:break-word; font:11.5px/1.45 ui-monospace, Consolas, monospace; max-height:150px; overflow:auto; }
+  .status { margin-left:auto; }
+  .pass { border-left:3px solid var(--ok); } .fail { border-left:3px solid var(--bad); } .na { border-left:3px solid var(--dim); }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="stage"><canvas id="c"></canvas><div id="hud">starting…</div></div>
+  <div id="panel">
+    <h1>AIVerse Steam spike <span class="dim" id="ver"></span></h1>
+    <div class="dim">pivot.md tests 1-8. Results save to a JSON file you can paste back. F11 = fullscreen, F10 = hide this panel.</div>
+    <div id="env"></div>
+    <h2>Settings (apply after you restart <u>from Steam</u>)</h2>
+    <div class="tools">
+      <label>overlay hook <select id="s-overlay"><option>default</option><option>noinval</option><option>off</option></select></label>
+      <label>quality <select id="s-quality"><option>low</option><option selected>med</option><option>high</option></select></label>
+      <label><input type="checkbox" id="s-legacy"> legacy prefs (contextIsolation off)</label>
+      <button id="s-save">Save settings</button>
+    </div>
+    <pre id="s-out" hidden></pre>
+    <h2>Checklist</h2>
+    <div id="rows"></div>
+    <div class="tools"><button class="primary" id="export">Export results</button><button id="copy">Copy JSON</button><button id="reveal">Show results folder</button></div>
+    <pre id="export-out" hidden></pre>
+  </div>
+</div>
+<script src="dist/app.js"></script>
+</body>
+</html>
