@@ -100,12 +100,32 @@ Decided: email + password only, no social login (no provider states). The app st
 | ID | Trigger | Sees | Recovery | Own | New |
 |---|---|---|---|---|---|
 | S1 | Pick/customize character | setup screen | skip → default | D | new |
-| S2 | Pick model(s) | model list `[Q: BYO vs hosted]` | | D | new |
-| S3 | Key invalid / quota exhausted `[Q]` | error with provider name and next step | fix key, switch model | D | new |
+| S2 | Choose model source | "Hosted (included)" default, or "Use my own API key" (see 5.3b) | change later in settings | D | new |
 | S4 | Mic permission prompt | explain-why screen before OS prompt (T3) | Allow | D | new |
 | S5 | Mic denied | "Voice is off. Enable it in system settings." with Open settings (T2) | open OS settings; push-to-type fallback `[Q]` | D | new |
 | S6 | No mic device / device lost | "No microphone found." (T2) | pick device, retry | D | new |
 | S7 | Mic test passed | success toast with level meter | | D | new |
+
+### 5.3b Models: hosted and bring-your-own key
+
+Constraints from `pivot.md`: do not use a player's Claude/ChatGPT subscription logins (Anthropic Consumer Terms; OpenAI needs a partner program), so BYO means a **paid API key**. Voice commands use the grammar with no LLM, so a model outage or empty quota **must not stop steering**; it only affects talk and personality. Gateway rule 15 limits hosted calls to the owner-approved cheap OpenRouter list; expensive models are forbidden without the owner's word.
+
+| ID | Trigger | Sees | Recovery | Own | New |
+|---|---|---|---|---|---|
+| M1 | Hosted selected (default) | usage meter in settings ("62% of this month") | switch to own key | D/G | new |
+| M2 | Hosted usage at 80% | attention banner (T2), once per day | add own key | G | new |
+| M3 | Hosted cap reached | T3: "You've used this month's included talk. Commands still work." | add key / wait for reset date | G | new |
+| M4 | Paste own key | validating spinner, then "Key works" (success) | | D | new |
+| M5 | Key invalid / revoked (401) | "That key was rejected by <provider>." | re-enter | D | new |
+| M6 | Key out of credit / quota (402/429) | "<provider> says this key is out of credit." | top up; switch to hosted | D | new |
+| M7 | Provider unreachable / timeout | attention: "Talk is slow right now." grammar steering continues | auto-retry; fallback model | D/G | new |
+| M8 | Hosted provider outage | gateway falls back through its model list; if all fail, same as M7 | | G | new, fallback chain exists |
+| M9 | Key storage unavailable (no keyring) | same as A10: key kept for this session only | | D | new |
+| M10 | Switch source mid-game | applies on next utterance; toast "Now using your key" | | D | new |
+
+**Proposal (needs your call): keep the player's key on their PC.** Store it with `safeStorage` and call the provider directly from the app, so the gateway never sees BYO keys (no secret-storage liability, lower latency). Cost: the agent brain for a body must then run in the app; autonomous resident NPCs (server-side) keep using hosted. If instead BYO calls go through our proxy, we hold secrets and must show M5/M6 from server errors.
+
+**What would break:** a hosted per-player cap needs metering tied to the account (the existing wallet tracks token use for native agents, not per-owner monthly caps, to be confirmed); M3 needs the per-player counter to be global across shards; paid top-ups would raise the Steam payments question (unverified).
 
 ### 5.4 Lobby and shard join
 | ID | Trigger | Sees | Recovery | Own | New |
@@ -173,7 +193,7 @@ Agent management, API keys, connected clients, share/recorder, spectate, email v
 
 ## 7. Next steps
 
-1. Owner answers the three open questions (models, platforms, controller); sign-in is decided.
+1. Owner answers the three open questions (platforms, controller, and where the agent brain runs); sign-in and model source are decided.
 2. Check Valve/Steamworks rules on account creation and purchases outside Steam (not yet verified).
 3. Prototype C1: reconnect + banner in the Electron spike, measure rejoin time.
 4. Wireframe the T3/T4 screens (loading, shard-full, reconnect) after steps 1–2.
