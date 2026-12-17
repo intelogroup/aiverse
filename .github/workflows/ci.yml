@@ -112,8 +112,17 @@ jobs:
 
       # The sim and the world-sim package carry the drive contract (signals, lanes, corner waypoints, the parked cars) against the real
       # City 3 collision; neither needs a database. Without these steps a change to them merged with no test run at all.
+      # The shard-host tests (registration, player sockets) need the Redis service above; they use random shard ids.
       - name: Sim tests
+        env:
+          REDIS_URL: redis://localhost:6379
         run: bun run --cwd apps/sim test
+
+      - name: Shard directory tests
+        working-directory: packages/shard-directory
+        env:
+          REDIS_URL: redis://localhost:6379
+        run: bun test
 
       - name: World-sim tests
         working-directory: packages/world-sim
