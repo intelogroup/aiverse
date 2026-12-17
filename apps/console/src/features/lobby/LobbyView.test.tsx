@@ -128,3 +128,14 @@ describe("hero body", () => {
     expect(screen.queryByTestId("lobby-figure")).toBeNull();
   });
 });
+
+describe("map card", () => {
+  it("always offers the map and fills the shard bar", async () => {
+    vi.spyOn(api, "shards").mockResolvedValue({ shards: [{ id: "s1", population: 20, softCap: 80, hardCap: 100, open: true }] });
+    const onMap = vi.fn();
+    render(<LobbyView {...props} onMap={onMap} agents={[agent()]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Open map" }));
+    expect(onMap).toHaveBeenCalled();
+    expect(await screen.findByRole("progressbar", { name: "s1 fill" })).toBeTruthy();
+  });
+});
