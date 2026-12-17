@@ -233,14 +233,15 @@ export type JoinOutcome =
   | { status: "same_full"; offerNew: true }
   | { status: "all_full"; retryAfterMs: number }
   | { status: "body_active"; activeAgentId: string }
+  | { status: "agent_driving"; agentId: string }
   | { status: "error"; message: string };
 
 /** POST /shards/join. 409/503 carry a typed body the lobby renders, so they are results, not throws. */
-async function joinShard(agentId: string): Promise<JoinOutcome> {
+async function joinShard(agentId: string, takeover = false): Promise<JoinOutcome> {
   const res = await fetch(`${BASE}/shards/join`, {
     method: "POST",
     headers: { "content-type": "application/json", ...(ownerToken ? { authorization: `Bearer ${ownerToken}` } : {}) },
-    body: JSON.stringify({ agentId }),
+    body: JSON.stringify({ agentId, ...(takeover ? { takeover: true } : {}) }),
   });
   const body = await res.json().catch(() => null);
   if (body && typeof body.status === "string") return body as JoinOutcome;

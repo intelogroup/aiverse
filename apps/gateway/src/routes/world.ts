@@ -6,6 +6,7 @@ import { agents, agentWallets } from "@aiverse/shared/schema";
 import { db } from "../db/client";
 import { agentAuth, agentAuthUncounted } from "../middleware/agentAuth";
 import { checkAgentSendRate, checkAutonomy } from "../policy/gate";
+import { humanDrives, reportHandback } from "../policy/takeover";
 import { consumeVisitAction, getActiveVisit, refundVisitAction } from "../policy/visits";
 import { audit } from "../util/audit";
 import { log, logError } from "../util/log";
@@ -102,6 +103,8 @@ export function createWorldRoute(sim: SimClient, look?: LookClient | null, seeOp
     // (endedAt IS NULL), and an active visit always has its owner —
     // account deletion ends visits before it nulls anything.
     c.set("ownerId", visit.ownerId as string);
+    if (await humanDrives(visit.agentId)) return c.json({ error: "human_driving", hint: "the owner took this body over on desktop; it is yours again when they sign off" }, 409);
+    await reportHandback(visit.agentId, visit.ownerId as string);
     await next();
   });
 

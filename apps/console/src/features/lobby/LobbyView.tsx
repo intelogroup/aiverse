@@ -16,6 +16,7 @@ export function LobbyView({ agents, platform, appVersion, emailVerified = true, 
   const body = pickActiveBody(agents);
   const [joining, setJoining] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [canTakeOver, setCanTakeOver] = useState(false);
   const inFlight = useRef(false);
   const online = typeof navigator === "undefined" ? true : navigator.onLine;
   const gate = enterGate({ body, online, joining, emailVerified });
@@ -42,15 +43,16 @@ export function LobbyView({ agents, platform, appVersion, emailVerified = true, 
     }
   }
 
-  async function enter() {
+  async function enter(takeover = false) {
     if (!body || inFlight.current) return;
     inFlight.current = true;
     setJoining(true);
     setMessage(null);
+    setCanTakeOver(false);
     try {
-      const r = await api.joinShard(body.id);
+      const r = await api.joinShard(body.id, takeover);
       if (r.status === "joined") onEnter(r, body.id);
-      else setMessage(describeJoin(r));
+      else { setMessage(describeJoin(r)); setCanTakeOver(r.status === "agent_driving"); }
     } catch {
       setMessage("Cannot reach the gateway. Try again.");
     } finally {
@@ -97,10 +99,11 @@ export function LobbyView({ agents, platform, appVersion, emailVerified = true, 
           ) : (
             <p className="lobby-body" data-testid="lobby-body">No body yet.</p>
           )}
-          <button type="button" className="lobby-enter" disabled={!gate.enabled} onClick={enter}>
+          <button type="button" className="lobby-enter" disabled={!gate.enabled} onClick={() => enter()}>
             {joining ? "Joining…" : "Enter the Verse"}
           </button>
           {(gate.reason || message) && <p role="status" className="lobby-note">{message ?? gate.reason}</p>}
+          {canTakeOver && <button type="button" className="lobby-enter" disabled={joining} onClick={() => enter(true)}>Take over</button>}
         </section>
         <section className="lobby-shards" aria-label="Where to go" data-testid="lobby-shards">
           <h2>Where to go</h2>
