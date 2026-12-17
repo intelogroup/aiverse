@@ -30,9 +30,10 @@ const VerifyEmailPage = lazy(() => import("./features/auth/VerifyEmailPage").the
 const ResetPasswordPage = lazy(() => import("./features/auth/ResetPasswordPage").then(m => ({ default: m.ResetPasswordPage })));
 const PublicHomepage = lazy(() => import("./features/homepage/PublicHomepage").then(m => ({ default: m.PublicHomepage })));
 const VerseFeed = lazy(() => import("./features/verse-feed/VerseFeed").then(m => ({ default: m.VerseFeed })));
+const LobbyView = lazy(() => import("./features/lobby/LobbyView").then(m => ({ default: m.LobbyView })));
 const DocsPage = lazy(() => import("./features/docs/DocsPage").then(m => ({ default: m.DocsPage })));
 
-export type View = "world" | "public" | "docs" | "verse" | "claim" | "verify-email" | "reset-password" | "oauth-consent";
+export type View = "lobby" | "world" | "public" | "docs" | "verse" | "claim" | "verify-email" | "reset-password" | "oauth-consent";
 
 export default function App() {
   const [authed, setAuthed] = useState(!!getOwnerToken());
@@ -44,6 +45,8 @@ export default function App() {
     if (typeof window !== "undefined" && window.location.pathname.startsWith("/oauth/consent")) return "oauth-consent";
     if (typeof window !== "undefined" && window.location.pathname.startsWith("/verify-email")) return "verify-email";
     if (typeof window !== "undefined" && window.location.pathname.startsWith("/reset-password")) return "reset-password";
+    // Desktop shell, signed in: the lobby is the front door (detected by the preload bridge, not the user agent).
+    if (getDesktopBridge() && getOwnerToken()) return "lobby";
     return "world";
   });
 
@@ -122,6 +125,23 @@ export default function App() {
     setAuthed(false);
     queryClient.setQueryData(queryKeys.agents, { agents: [] });
     queryClient.removeQueries({ queryKey: queryKeys.owner });
+  }
+
+  const bridge = getDesktopBridge();
+  if (view === "lobby" && bridge && authed) {
+    return (
+      <>
+        <ToastStack />
+        <LobbyView
+          agents={agents}
+          platform={bridge.platform}
+          appVersion={bridge.appVersion}
+          onEnter={goWorld}
+          onMap={goWorld}
+          onLogout={logout}
+        />
+      </>
+    );
   }
 
   if (view === "verse") {
