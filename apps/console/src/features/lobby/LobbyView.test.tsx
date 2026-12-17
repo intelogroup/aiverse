@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LobbyView } from "./LobbyView";
 import { api, type Agent } from "../../lib/api";
+vi.mock("./LobbyHeroBody", () => ({ default: ({ bodyId }: { bodyId?: string | null }) => <div data-testid="lobby-figure">{bodyId ?? "default"}</div> }));
 import { describeJoin, enterGate, pickActiveBody } from "./lobbyState";
 
 const agent = (o: Partial<Agent> = {}): Agent => ({ id: "a1", name: "Nova", agentCard: { capabilities: [] }, status: "online", ...o });
@@ -115,5 +116,15 @@ describe("LobbyView", () => {
     fireEvent.click(screen.getByTestId("lobby-bell"));
     expect(screen.getByTestId("lobby-notes").textContent).toMatch(/nothing new/i);
     expect((screen.getByRole("button", { name: "Enter the Verse" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+});
+
+describe("hero body", () => {
+  it("shows the active body's figure, none without a body", async () => {
+    render(<LobbyView {...props} agents={[agent({ body: "knight" })]} />);
+    expect((await screen.findByTestId("lobby-figure")).textContent).toBe("knight");
+    cleanup();
+    render(<LobbyView {...props} agents={[]} />);
+    expect(screen.queryByTestId("lobby-figure")).toBeNull();
   });
 });
