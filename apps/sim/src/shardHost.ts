@@ -24,8 +24,8 @@ export async function startShardHost(env: Record<string, string | undefined>, se
   const host = createShardHost(redis, { id, wsUrl });
   const sessions = createPlayerSessions({
     dir: createShardDirectory(redis), shardId: id,
-    // Default figure and no display name for now: the ticket carries neither (see docs/SHARD-HOST-DESIGN.md, step 4).
-    world: service && { has: (a) => service.has(a), attach: (a) => service.attach(a), detach: (a) => service.detach(a), act: (a, m) => runAct(service, a, m) },
+    // Figure and speaker name come from the ticket (gateway-vouched), never from the client.
+    world: service && { has: (a) => service.has(a), attach: (a, figure) => service.attach(a, undefined, figure), detach: (a) => service.detach(a), act: (a, m) => runAct(service, a, m) },
   });
   await host.start();
   console.log(JSON.stringify({ event: "shard_registered", id, wsUrl }));

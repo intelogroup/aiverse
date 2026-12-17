@@ -16,33 +16,33 @@ function fakeSocket() {
 }
 class BadAction extends Error { code = "invalid_action"; }
 function fakeWorld() {
-  const bodies = new Set<string>(), log: string[] = [], seen = new Map<string, unknown>();
+  const bodies = new Set<string>(), log: string[] = [], seen = new Map<string, unknown>(), calls: any[] = [];
   const world: PlayerWorld = {
     has: (id) => bodies.has(id),
-    attach: (id) => { log.push(`attach:${id}`); bodies.add(id); },
+    attach: (id, figure) => { log.push(`attach:${id}`); calls.push({ attach: figure }); bodies.add(id); },
     detach: (id) => { log.push(`detach:${id}`); bodies.delete(id); },
     act: async (id, m) => {
       if (m.action === "bad") throw new BadAction("bad action");
       const replay = seen.has(`${id}:${m.id}`);
       seen.set(`${id}:${m.id}`, m.action);
-      log.push(`act:${id}:${m.id}`);
+      log.push(`act:${id}:${m.id}`); calls.push({ act: m.name });
       return { replay, act: { id: m.id, state: "running" } };
     },
   };
-  return { world, bodies, log };
+  return { world, bodies, log, calls };
 }
 async function setup(opts: { graceMs?: number; actPerS?: number; now?: () => number } = {}) {
   const shardId = uid(), w = fakeWorld();
   const host = createShardHost(redis, { id: shardId, wsUrl: "wss://s/ws", heartbeatMs: 50 });
   await host.start();
   const sessions = createPlayerSessions({ dir, shardId, world: w.world, refreshMs: 30, ...opts });
-  const join = async (agentId = uid(), ownerId = uid()) => {
-    const r = await dir.joinShard({ agentId, ownerId, lastShard: shardId, forceNew: false });
+  const join = async (agentId = uid(), ownerId = uid(), extra: { figure?: string; name?: string } = {}) => {
+    const r = await dir.joinShard({ agentId, ownerId, lastShard: shardId, forceNew: false, ...extra });
     if (r.status !== "joined" || r.shardId !== shardId) throw new Error("join failed");
     return { agentId, ownerId, ticket: r.ticket };
   };
-  const seat = async (agentId?: string) => {
-    const p = await join(agentId), c = fakeSocket(), h = sessions.open(c.sock);
+  const seat = async (agentId?: string, extra: { figure?: string; name?: string } = {}) => {
+    const p = await join(agentId, undefined, extra), c = fakeSocket(), h = sessions.open(c.sock);
     await h.message(JSON.stringify({ type: "hello", ticket: p.ticket }));
     return { p, c, h };
   };
@@ -159,6 +159,15 @@ describe("player commands", () => {
     expect(c.sent.at(-1)).toEqual({ type: "error", code: "world_full" });
     expect(c.closed()?.code).toBe(1013);
     expect(t.sessions.count()).toBe(0);
+    await t.done();
+  });
+
+  test("the ticket's figure is used on attach and its name on every act; the client cannot override either", async () => {
+    const t = await setup();
+    const { c, h } = await t.seat(undefined, { figure: "remy", name: "Ada" });
+    await t.send(h, { type: "act", id: "s1", action: { type: "say", text: "hi" }, name: "Mallory", figure: "evil" });
+    expect(c.sent.at(-1).type).toBe("ack");
+    expect(t.w.calls).toEqual([{ attach: "remy" }, { act: "Ada" }]);
     await t.done();
   });
 });

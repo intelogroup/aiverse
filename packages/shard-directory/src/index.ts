@@ -11,7 +11,7 @@ import type { Redis } from "ioredis";
 //   shard:lease:{agentId}   shardId, TTL LEASE_TTL_S
 //   shard:owner:{ownerId}   agentId, TTL LEASE_TTL_S. One active body per account: XP/credits belong to the account, so two bodies
 //                           in two shards would earn twice. (Owner ruling pending; reversible by dropping the owner check in ADMIT.)
-//   shard:ticket:{token}    JSON {agentId, ownerId, shardId}, TTL TICKET_TTL_S, redeemed once (GETDEL).
+//   shard:ticket:{token}    JSON {agentId, ownerId, shardId, figure?, name?}, TTL TICKET_TTL_S, redeemed once (GETDEL).
 
 export const HARD_CAP = 100; // returning players
 export const SOFT_CAP = 80; // new players
@@ -57,6 +57,9 @@ export type AdmitResult =
   | { ok: false; reason: "full" }
   | { ok: false; reason: "body_active"; activeAgentId: string }
   | { ok: false; reason: "elsewhere"; shardId: string };
+
+/** What the gateway vouches for at join time: identity, and the figure (skin) and display name the shard must use, so the client cannot pick its own. */
+export type Ticket = { agentId: string; ownerId: string; shardId: string; figure?: string; name?: string };
 
 export type JoinResult =
   | { status: "joined"; shardId: string; wsUrl: string; ticket: string; rejoined: boolean }
@@ -125,7 +128,7 @@ export function createShardDirectory(redis: Redis) {
     return out;
   }
 
-  async function joinShard(i: { agentId: string; ownerId: string; lastShard: string | null; forceNew: boolean }): Promise<JoinResult> {
+  async function joinShard(i: { agentId: string; ownerId: string; lastShard: string | null; forceNew: boolean; figure?: string; name?: string }): Promise<JoinResult> {
     const shards = await listLiveShards();
     let leaseShard = await redis.get(`shard:lease:${i.agentId}`);
     if (leaseShard && !shards.some((s) => s.id === leaseShard)) {
@@ -142,7 +145,7 @@ export function createShardDirectory(redis: Redis) {
       if (r.ok) {
         const shard = shards.find((s) => s.id === c.id)!;
         const ticket = randomBytes(24).toString("base64url");
-        await redis.set(`shard:ticket:${ticket}`, JSON.stringify({ agentId: i.agentId, ownerId: i.ownerId, shardId: c.id }), "EX", TICKET_TTL_S);
+        await redis.set(`shard:ticket:${ticket}`, JSON.stringify({ agentId: i.agentId, ownerId: i.ownerId, shardId: c.id, ...(i.figure ? { figure: i.figure } : {}), ...(i.name ? { name: i.name } : {}) }), "EX", TICKET_TTL_S);
         return { status: "joined", shardId: c.id, wsUrl: shard.wsUrl, ticket, rejoined: c.returning };
       }
       if (r.reason === "body_active") return { status: "body_active", activeAgentId: r.activeAgentId };
@@ -156,10 +159,10 @@ export function createShardDirectory(redis: Redis) {
   }
 
   // Called by the shard host when a client connects. Single use.
-  async function redeemTicket(ticket: string): Promise<{ agentId: string; ownerId: string; shardId: string } | null> {
+  async function redeemTicket(ticket: string): Promise<Ticket | null> {
     const raw = await redis.getdel(`shard:ticket:${ticket}`);
     if (!raw) return null;
-    try { return JSON.parse(raw) as { agentId: string; ownerId: string; shardId: string }; } catch { return null; }
+    try { return JSON.parse(raw) as Ticket; } catch { return null; }
   }
 
   return { admit, refreshSeat, releaseSeat, listLiveShards, joinShard, redeemTicket };

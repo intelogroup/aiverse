@@ -15,12 +15,12 @@ type Dir = Pick<ShardDirectory, "redeemTicket" | "refreshSeat">;
 /** What a seated player may do to the world: attach its body, act, detach. The real WorldService is wired in shardHost.ts. */
 export type PlayerWorld = {
   has(agentId: string): boolean;
-  attach(agentId: string): unknown;
+  attach(agentId: string, figure?: string): unknown;
   detach(agentId: string): unknown;
-  act(agentId: string, msg: { id: string; action: unknown }): Promise<{ act: unknown; replay: boolean }>;
+  act(agentId: string, msg: { id: string; action: unknown; name?: string }): Promise<{ act: unknown; replay: boolean }>;
 };
 type Opts = { dir: Dir; shardId: string; world?: PlayerWorld; refreshMs?: number; helloTimeoutMs?: number; graceMs?: number; actPerS?: number; now?: () => number };
-type Seated = { sock: PlayerSocket; agentId: string; ownerId: string; timer: ReturnType<typeof setInterval>; acts: Bucket };
+type Seated = { sock: PlayerSocket; agentId: string; ownerId: string; name?: string; timer: ReturnType<typeof setInterval>; acts: Bucket };
 
 // A disconnected player keeps the seat for 45 s (directory grace). The body lives as long as the seat can: if nobody rejoins in
 // graceMs the body is detached, because Redis seat expiry never reaches the sim. A new hello cancels the timer.
@@ -46,7 +46,7 @@ export function createPlayerSessions({ dir, shardId, world, refreshMs = 15_000, 
     if (!world || m?.type !== "act" || typeof m.id !== "string" || !m.id || m.id.length > 64 || m.action === undefined) return err("bad_message");
     if (!s.acts.take(now())) return err("rate_limited", m.id);
     try {
-      const r = await world.act(s.agentId, { id: m.id, action: m.action });
+      const r = await world.act(s.agentId, { id: m.id, action: m.action, name: s.name });
       s.sock.send(JSON.stringify({ type: "ack", id: m.id, status: r.replay ? "replay" : "accepted", act: r.act }));
     } catch (e) { err(errCode(e), m.id); }
   }
@@ -86,10 +86,10 @@ export function createPlayerSessions({ dir, shardId, world, refreshMs = 15_000, 
           if (prev) drop(prev, 4410, "replaced");
           cancelGrace(t.agentId);
           if (world && !world.has(t.agentId)) {
-            try { world.attach(t.agentId); } catch (e) { return reject(1013, errCode(e)); } // world_full and friends: the client may retry
+            try { world.attach(t.agentId, t.figure); } catch (e) { return reject(1013, errCode(e)); } // world_full and friends: the client may retry
           }
           const s: Seated = {
-            sock, agentId: t.agentId, ownerId: t.ownerId, acts: new Bucket(actPerS, Math.max(2, actPerS * 2), now()),
+            sock, agentId: t.agentId, ownerId: t.ownerId, name: t.name, acts: new Bucket(actPerS, Math.max(2, actPerS * 2), now()),
             timer: setInterval(() => {
               dir.refreshSeat(shardId, s.agentId, s.ownerId).then(
                 (ok) => { if (!ok && byAgent.get(s.agentId) === s) drop(s, 4409, "seat_lost", "seat_lost"); },

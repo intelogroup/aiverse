@@ -3,6 +3,7 @@ import { and, eq } from "drizzle-orm";
 import { agents, playerShard } from "@aiverse/shared/schema";
 import { db } from "../db/client";
 import { ownerAuth } from "../middleware/ownerAuth";
+import { isAgentBody } from "@aiverse/world-sim/bodies";
 import { joinShard } from "../world/shardDirectory";
 
 // Matchmaker (docs/SHARD-DESIGN.md). Mounted only when AIVERSE_SHARDS_MODE=1; nothing registers shard hosts yet.
@@ -14,12 +15,14 @@ shardsRoute.post("/shards/join", ownerAuth, async (c) => {
   const ownerId = c.get("ownerId");
   const body = await c.req.json<{ agentId?: unknown; forceNew?: unknown }>().catch(() => null);
   if (!body || typeof body.agentId !== "string" || !UUID.test(body.agentId)) return c.json({ error: "agentId required" }, 400);
-  const [agent] = await db.select({ id: agents.id, killedAt: agents.killedAt }).from(agents)
+  const [agent] = await db.select({ id: agents.id, killedAt: agents.killedAt, name: agents.name, body: agents.body }).from(agents)
     .where(and(eq(agents.id, body.agentId), eq(agents.ownerId, ownerId))).limit(1);
   if (!agent) return c.json({ error: "not found" }, 404);
   if (agent.killedAt) return c.json({ error: "body retired" }, 409);
   const [last] = await db.select({ shardId: playerShard.shardId }).from(playerShard).where(eq(playerShard.agentId, agent.id)).limit(1);
-  const r = await joinShard({ agentId: agent.id, ownerId, lastShard: last?.shardId ?? null, forceNew: body.forceNew === true });
+  const r = await joinShard({ agentId: agent.id, ownerId, lastShard: last?.shardId ?? null, forceNew: body.forceNew === true,
+    // The ticket, not the client, decides the skin and the speaker name. A saved figure that is no longer pickable falls back to the default (as POST /body does).
+    ...(isAgentBody(agent.body) ? { figure: agent.body } : {}), name: agent.name });
   if (r.status === "joined") {
     // Remember where the body is now, so a crash before the shard's first flush still rejoins the same world. Position is left alone.
     await db.insert(playerShard).values({ agentId: agent.id, shardId: r.shardId })
