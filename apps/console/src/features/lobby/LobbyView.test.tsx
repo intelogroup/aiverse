@@ -38,6 +38,18 @@ describe("lobbyState", () => {
 });
 
 describe("LobbyView", () => {
+  it("an agent-driven body needs an explicit Take over, which joins with takeover", async () => {
+    const join = vi.spyOn(api, "joinShard").mockResolvedValueOnce({ status: "agent_driving", agentId: "a1" })
+      .mockResolvedValueOnce({ status: "joined", shardId: "s", wsUrl: "w", ticket: "t", rejoined: false });
+    render(<LobbyView {...props} agents={[agent()]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Enter the Verse" }));
+    const take = await screen.findByRole("button", { name: "Take over" });
+    expect(screen.getByRole("status").textContent).toMatch(/agent is driving/i);
+    expect(props.onEnter).not.toHaveBeenCalled();
+    fireEvent.click(take);
+    await waitFor(() => expect(props.onEnter).toHaveBeenCalled());
+    expect(join).toHaveBeenLastCalledWith("a1", true);
+  });
   it("disables Enter with a reason when there is no body", () => {
     render(<LobbyView {...props} agents={[]} />);
     expect((screen.getByRole("button", { name: "Enter the Verse" }) as HTMLButtonElement).disabled).toBe(true);
@@ -50,7 +62,7 @@ describe("LobbyView", () => {
     const btn = screen.getByRole("button", { name: "Enter the Verse" });
     fireEvent.click(btn); fireEvent.click(btn);
     expect(join).toHaveBeenCalledTimes(1);
-    expect(join).toHaveBeenCalledWith("a1");
+    expect(join).toHaveBeenCalledWith("a1", false);
     resolve({ status: "joined", shardId: "s", wsUrl: "w", ticket: "t", rejoined: false });
     await waitFor(() => expect(props.onEnter).toHaveBeenCalled());
   });

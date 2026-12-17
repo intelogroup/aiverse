@@ -25,6 +25,7 @@ export function describeJoin(r: JoinOutcome): string | null {
     case "all_full": return `Every world is full. Try again in ${Math.max(1, Math.ceil(r.retryAfterMs / 1000))} s.`;
     case "same_full": return "Your last world is full.";
     case "body_active": return "This body is already in the Verse.";
+    case "agent_driving": return "Your agent is driving this body in the Verse. Take over to play; it returns to auto mode when you sign off.";
     case "error": return r.message === "body retired" ? "This body was retired." : r.message;
   }
 }

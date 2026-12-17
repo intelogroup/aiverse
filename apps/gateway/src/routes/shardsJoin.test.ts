@@ -1,12 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { agents, playerShard } from "@aiverse/shared/schema";
+import { agents, consoleEvents, playerShard } from "@aiverse/shared/schema";
 import { db } from "../db/client";
 import { redis } from "../redis/client";
 import { registerTestAgent } from "../testUtils/registerAgent";
 import { agentBodies } from "@aiverse/world-sim/bodies";
 import { createApp } from "../app";
+import { startVisitIfNoneActive } from "../policy/visits";
+import { humanDrives, reportHandback } from "../policy/takeover";
 
 process.env.AIVERSE_SHARDS_MODE = "1";
 const app = createApp();
@@ -78,6 +80,42 @@ describe("POST /shards/join", () => {
     const res = await join(o.ownerToken, { agentId: second });
     expect(res.status).toBe(409);
     expect(await res.json()).toMatchObject({ status: "body_active", activeAgentId: o.agentId });
+  });
+});
+
+describe("desktop takeover of an agent-driven body", () => {
+  async function drivenBody(name: string) {
+    await liveShard();
+    const o = await registerTestAgent(app, name);
+    const [row] = await db.select({ ownerId: agents.ownerId }).from(agents).where(eq(agents.id, o.agentId));
+    await startVisitIfNoneActive(o.agentId, row!.ownerId!, 60, 100);
+    return { ...o, ownerId: row!.ownerId! };
+  }
+  test("no takeover flag while an agent drives → 409 agent_driving, no seat taken", async () => {
+    const o = await drivenBody("TakeGate");
+    const res = await join(o.ownerToken, { agentId: o.agentId });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ status: "agent_driving", agentId: o.agentId });
+    expect(await humanDrives(o.agentId)).toBe(false);
+  });
+  test("takeover seats the human, blocks the agent's world calls, then hands back with one notice", async () => {
+    const o = await drivenBody("TakeOver");
+    expect(((await (await join(o.ownerToken, { agentId: o.agentId, takeover: true })).json()) as { status: string }).status).toBe("joined");
+    expect(await humanDrives(o.agentId)).toBe(true);
+    // a rejoin (crash, reconnect) is not a second takeover
+    expect((await join(o.ownerToken, { agentId: o.agentId })).status).toBe(200);
+    // the gate runs before any sim call, so a stub sim is enough
+    const worldApp = createApp({ sim: { call: async () => ({ ok: true, status: 200, json: {} }) } as never });
+    const blocked = await worldApp.request("/world/observe", { headers: { authorization: `Bearer ${o.agentToken}` } });
+    expect(blocked.status).toBe(409);
+    expect(await blocked.json()).toMatchObject({ error: "human_driving" });
+    await redis.del(`shard:lease:${o.agentId}`); // sign-off: the seat is gone
+    expect(await humanDrives(o.agentId)).toBe(false);
+    await reportHandback(o.agentId, o.ownerId);
+    await reportHandback(o.agentId, o.ownerId);
+    const notes = await db.select().from(consoleEvents).where(eq(consoleEvents.agentId, o.agentId));
+    expect(notes).toHaveLength(1);
+    expect(notes[0]!.summary).toContain("auto mode");
   });
 });
 
