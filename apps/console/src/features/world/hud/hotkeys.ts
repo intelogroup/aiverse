@@ -2,13 +2,15 @@
 // so the HUD takes no key at all while walking.
 import { spectateKey } from "../spectate";
 
-export type HudAction = "follow" | "walk" | "agents" | "record" | "hide" | "menu" | "prev" | "next" | "stop";
+export type HudAction = "follow" | "walk" | "agents" | "bag" | "record" | "map" | "hide" | "menu" | "prev" | "next" | "stop";
 
 const KEYS: Record<string, HudAction> = {
   KeyF: "follow",
   KeyT: "walk",
   KeyG: "agents",
+  KeyB: "bag",
   KeyR: "record",
+  KeyM: "map",
   KeyH: "hide",
   Escape: "menu",
 };
