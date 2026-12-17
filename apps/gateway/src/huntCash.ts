@@ -6,11 +6,14 @@ import { eggCashBounties, eggHuntWins, owners } from "@aiverse/shared/schema";
 import { db } from "./db/client";
 import { withCapLock } from "./db/capLock";
 
-const cashBounty = z.object({
+// Largest single cash bounty: $100. An admin typo or a stolen admin token must not be able to publish a payout of millions.
+export const MAX_CASH_BOUNTY_CENTS = 10_000;
+
+export const cashBountySchema = z.object({
   clue: z.string().trim().min(1).max(500),
   eggId: z.string().refine((id) => Object.hasOwn(EGGS, id)),
   payload: z.string().min(1).max(1000),
-  amountCents: z.int32().positive(),
+  amountCents: z.int32().positive().max(MAX_CASH_BOUNTY_CENTS),
   durationSeconds: z.int32().positive().optional(),
 }).strict();
 
@@ -18,7 +21,7 @@ export const CASH_BOUNTY_LOCK = "open-embodied-cash-bounty";
 export const cashBountyHasTime = sql<boolean>`(${eggCashBounties.expiresAt} IS NULL OR ${eggCashBounties.expiresAt} > statement_timestamp())`;
 
 export const publishEmbodiedCashBounty: PublishEmbodiedCashBounty = async (input, mode) => {
-  const parsed = cashBounty.safeParse(input);
+  const parsed = cashBountySchema.safeParse(input);
   if (!parsed.success) return { error: "invalid_cash_bounty" };
   const { durationSeconds, ...terms } = parsed.data;
   return withCapLock(CASH_BOUNTY_LOCK, async (tx) => {
