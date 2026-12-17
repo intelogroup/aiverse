@@ -6,6 +6,19 @@ services:
     dockerContext: .
     plan: starter
     healthCheckPath: /health
+    # The hunt custody store is one SQLite file (HUNT_DB_PATH, default
+    # /data/hunt.db; see apps/hunt/GATEWAY-INTEGRATION.md). The live service
+    # already has this 1 GB disk; it is declared here so a Blueprint sync
+    # cannot drop it and leave the store on ephemeral storage.
+    # A disk pins the service to ONE instance and turns off zero-downtime
+    # deploys: Render stops the old process before starting the new one, about
+    # 30 s of downtime per deploy with every WebSocket dropped. Do not raise
+    # numInstances while hunt uses SQLite.
+    numInstances: 1
+    disk:
+      name: hunt-data
+      mountPath: /data
+      sizeGB: 1
     # This service has not been confirmed Blueprint-synced — NODE_ENV below
     # sat unset on prod for over a day despite being declared here with a
     # literal value (found + fixed 2026-09-03). Treat every var in this
