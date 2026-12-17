@@ -1,12 +1,13 @@
 import Redis from "ioredis";
-import { createShardHost } from "@aiverse/shard-directory";
+import { createShardDirectory, createShardHost } from "@aiverse/shard-directory";
+import { createPlayerSessions } from "./playerSessions";
 
 // Opt-in shard-host mode (docs/SHARD-HOST-DESIGN.md). Without SHARD_ID the sim runs exactly as before: no Redis, no registration.
 //   SHARD_ID        this world copy's id (e.g. "s01")
 //   SHARD_WS_URL    public WebSocket URL players are sent to
 //   REDIS_URL       the directory's Redis (same one the gateway uses)
 //   SHARD_DRAIN_MS  grace between "stop admitting" and deregistering on SIGTERM (default 5000)
-export type RunningShardHost = { shutdown: () => Promise<void> };
+export type RunningShardHost = { id: string; sessions: ReturnType<typeof createPlayerSessions>; shutdown: () => Promise<void> };
 
 export async function startShardHost(env: Record<string, string | undefined>): Promise<RunningShardHost | null> {
   const id = env.SHARD_ID?.trim();
@@ -19,15 +20,19 @@ export async function startShardHost(env: Record<string, string | undefined>): P
 
   const redis = new Redis(redisUrl);
   const host = createShardHost(redis, { id, wsUrl });
+  const sessions = createPlayerSessions({ dir: createShardDirectory(redis), shardId: id });
   await host.start();
   console.log(JSON.stringify({ event: "shard_registered", id, wsUrl }));
 
   let closing: Promise<void> | null = null;
   return {
+    id,
+    sessions,
     shutdown: () => (closing ??= (async () => {
       await host.drain();
       await Bun.sleep(drainMs);
       await host.stop();
+      await sessions.closeAll(1012, "shard_restarting"); // clients rejoin through /shards/join and land on another shard
       await redis.quit();
       console.log(JSON.stringify({ event: "shard_deregistered", id }));
     })()),
