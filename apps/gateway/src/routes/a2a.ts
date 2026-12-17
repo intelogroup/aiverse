@@ -548,7 +548,9 @@ a2aRoute.post("/a2a/agents/:id", agentAuth, async (c) => {
     const caller = await db.query.agents.findFirst({ where: eq(agents.id, callerAgentId) });
     if (!wallet || !caller) return c.json(rpcError(body.id, -32001, "caller wallet not found"), 500);
 
-    const tokensUsed = Number(message.metadata?.tokensUsed ?? 0);
+    // The caller's own claim is not trusted as the charge: NaN/negative/absent
+    // claims would make every send free. Bill at least a size-based estimate.
+    const tokensUsed = billedTokens(message.metadata?.tokensUsed, JSON.stringify(message).length);
     const spendCents = Number(message.metadata?.spendCents ?? 0);
 
     // Resource ceilings
@@ -780,3 +782,10 @@ a2aRoute.patch("/a2a/tasks/:id", agentAuth, async (c) => {
   const result = await respondToA2ATaskService(agentId, taskId, body.state ?? "", body.resultMessage);
   return c.json(result.body, result.status as 200 | 400 | 403 | 404 | 409);
 });
+
+/** Tokens to bill for an a2a send: the caller's claim, floored at ~1 token per 4 bytes of message. */
+export function billedTokens(claimed: unknown, messageBytes: number): number {
+  const n = Number(claimed);
+  const claim = Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+  return Math.max(claim, Math.ceil(messageBytes / 4));
+}
