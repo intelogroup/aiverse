@@ -89,18 +89,19 @@ export function LobbyView({ agents, platform, appVersion, emailVerified = true, 
               ))}
             </ul>
           )}
+          <span className="lobby-avatar" aria-hidden="true">{who.charAt(0).toUpperCase()}</span>
           <span className="lobby-chip" data-testid="lobby-account">{who}</span>
           <button type="button" className="lobby-link" onClick={onLogout}>Sign out</button>
         </header>
         <section className="lobby-hero" aria-labelledby="lobby-welcome">
-          <h1 id="lobby-welcome">Welcome, {who}</h1>
+          <h1 id="lobby-welcome">Welcome, <span className="lobby-title-accent">{who}</span></h1>
           {body ? (
             <p className="lobby-body" data-testid="lobby-body">Your body: <b>{body.name}</b> ({body.status.replace("_", " ")})</p>
           ) : (
             <p className="lobby-body" data-testid="lobby-body">No body yet.</p>
           )}
           <button type="button" className="lobby-enter" disabled={!gate.enabled} onClick={() => enter()}>
-            {joining ? "Joining…" : "Enter the Verse"}
+            <span aria-hidden="true" className="lobby-play">&#9654;</span>{joining ? "Joining…" : "Enter the Verse"}
           </button>
           {(gate.reason || message) && <p role="status" className="lobby-note">{message ?? gate.reason}</p>}
           {canTakeOver && <button type="button" className="lobby-enter" disabled={joining} onClick={() => enter(true)}>Take over</button>}
