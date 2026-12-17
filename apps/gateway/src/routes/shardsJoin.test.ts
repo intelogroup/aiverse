@@ -9,6 +9,7 @@ import { agentBodies } from "@aiverse/world-sim/bodies";
 import { createApp } from "../app";
 import { startVisitIfNoneActive } from "../policy/visits";
 import { humanDrives, reportHandback } from "../policy/takeover";
+import { sweepVisits } from "../jobs/visits";
 
 process.env.AIVERSE_SHARDS_MODE = "1";
 const app = createApp();
@@ -97,6 +98,16 @@ describe("desktop takeover of an agent-driven body", () => {
     expect(res.status).toBe(409);
     expect(await res.json()).toMatchObject({ status: "agent_driving", agentId: o.agentId });
     expect(await humanDrives(o.agentId)).toBe(false);
+  });
+  test("the visit sweep raises the handback notice once the seat is gone, and not while the human is seated", async () => {
+    const o = await drivenBody("TakeSweep");
+    await join(o.ownerToken, { agentId: o.agentId, takeover: true });
+    await sweepVisits();
+    expect(await db.select().from(consoleEvents).where(eq(consoleEvents.agentId, o.agentId))).toHaveLength(0);
+    await redis.del(`shard:lease:${o.agentId}`);
+    await sweepVisits();
+    await sweepVisits();
+    expect(await db.select().from(consoleEvents).where(eq(consoleEvents.agentId, o.agentId))).toHaveLength(1);
   });
   test("takeover seats the human, blocks the agent's world calls, then hands back with one notice", async () => {
     const o = await drivenBody("TakeOver");

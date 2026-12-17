@@ -4,6 +4,7 @@ import { agentVisits } from "@aiverse/shared/schema";
 import { isAgentOnline, wasRecentlyActive } from "../presence";
 import { announceVisitEnded } from "../ws/gateway";
 import { endVisitRecord } from "../policy/visits";
+import { humanDrives, reportHandback } from "../policy/takeover";
 import { log, logError } from "../util/log";
 
 // Belt-and-braces sweep for the one way a visit can need ending without any
@@ -40,6 +41,9 @@ export async function sweepVisits(): Promise<{ endedByDeadlineOrCap: number }> {
         }
         continue;
       }
+
+      // A human who took this body over has left (their seat lease is gone): tell the owner now, not at the agent's next call.
+      if (visit.ownerId && !(await humanDrives(visit.agentId))) await reportHandback(visit.agentId, visit.ownerId);
 
       // Marker only: track how long the agent has been quiet (and clear
       // the marker when it is back), never end the visit for it.
