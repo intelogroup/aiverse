@@ -116,4 +116,52 @@ describe("shard host registration", () => {
     await dir.releaseSeat(id, agentId, ownerId);
     await host.stop();
   });
+  test("two instances with one id: the old one's stop() leaves the new one's registration and seats alone", async () => {
+    const id = uid();
+    const dir = createShardDirectory(client);
+    const oldHost = createShardHost(client, { id, wsUrl: "wss://old/ws", heartbeatMs: 30 });
+    await oldHost.start();
+    const newHost = createShardHost(client, { id, wsUrl: "wss://new/ws", heartbeatMs: 30 });
+    await newHost.start(); // takes over the id
+    const r = await dir.joinShard({ agentId: uid(), ownerId: uid(), lastShard: id, forceNew: false });
+    expect(r.status).toBe("joined"); // a player now seated on the new instance
+    await oldHost.stop();
+    const live = (await dir.listLiveShards()).find((s) => s.id === id);
+    expect(live).toMatchObject({ wsUrl: "wss://new/ws", count: 1 });
+    expect(await client.sismember("shard:ids", id)).toBe(1);
+    await newHost.stop();
+    expect(await client.exists(`shard:host:${id}`)).toBe(0);
+  });
+
+  test("two instances with one id: the old instance's heartbeat and drain do not overwrite the new one", async () => {
+    const id = uid();
+    const dir = createShardDirectory(client);
+    const oldHost = createShardHost(client, { id, wsUrl: "wss://old/ws", heartbeatMs: 30 });
+    await oldHost.start();
+    const newHost = createShardHost(client, { id, wsUrl: "wss://new/ws", heartbeatMs: 30 });
+    await newHost.start();
+    await oldHost.drain(); // old instance drains during its shutdown
+    expect((await dir.listLiveShards()).find((s) => s.id === id)).toMatchObject({ wsUrl: "wss://new/ws", draining: false }); // read before the new beat can mask a write
+    await Bun.sleep(120); // several beats from both
+    expect((await dir.listLiveShards()).find((s) => s.id === id)).toMatchObject({ wsUrl: "wss://new/ws", draining: false });
+    await oldHost.stop();
+    await newHost.stop();
+  });
+
+  test("a superseded instance never re-registers when the new instance's key expires, and its stop() keeps the seats", async () => {
+    const id = uid();
+    const dir = createShardDirectory(client);
+    const oldHost = createShardHost(client, { id, wsUrl: "wss://old/ws", heartbeatMs: 30 });
+    await oldHost.start();
+    const newHost = createShardHost(client, { id, wsUrl: "wss://new/ws", heartbeatMs: 1_000_000 }); // stalled: never beats again
+    await newHost.start();
+    expect((await dir.joinShard({ agentId: uid(), ownerId: uid(), lastShard: id, forceNew: false })).status).toBe("joined");
+    await oldHost.drain(); // the old instance learns it lost the id
+    await client.del(`shard:host:${id}`); // the new instance stalls past its TTL
+    await Bun.sleep(120); // several old beats
+    expect(await client.exists(`shard:host:${id}`)).toBe(0);
+    await oldHost.stop();
+    expect(await client.zcard(`shard:seats:${id}`)).toBe(1);
+    await newHost.stop();
+  });
 });

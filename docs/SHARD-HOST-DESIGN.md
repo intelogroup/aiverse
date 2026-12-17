@@ -57,7 +57,8 @@ Why this is cheap: `world-sim` already has no Postgres or Redis dependency. Reus
 
 ## Known risks before staging (step 7)
 
-- **Two processes with one `SHARD_ID`** (an old and a new instance overlapping during a deploy) share `shard:host:{id}` and `shard:seats:{id}`. The old instance's drain flag can be flipped back by the new one's heartbeat, and its `stop()` deletes seats that belong to players already on the new instance. Fix before staging: a per-process instance id in the host key value, and a compare-and-delete `stop()` in Lua. Whether Render overlaps instances on deploy is unverified.
+- **FIXED (instance-owned host record): two processes with one `SHARD_ID`** (an old and a new instance overlapping during a deploy) share `shard:host:{id}` and `shard:seats:{id}`. The old instance's drain flag can be flipped back by the new one's heartbeat, and its `stop()` deletes seats that belong to players already on the new instance. Fix before staging: a per-process instance id in the host key value, and a compare-and-delete `stop()` in Lua. Whether Render overlaps instances on deploy is unverified.
+  Fix: each process stamps the host record with its own instance id. `start()` takes the id over; heartbeats never overwrite another instance's record and latch off once they see one; `stop()` is a Lua compare-and-delete. Old-code hosts still stop unconditionally, so the first deploy of this change is unprotected. Whether Render overlaps `aiverse-sim` instances on deploy is still unverified.
 - **`/shard/ws` shares a listener with the internal sim API** (bearer secret only). If the sim ever gets a public URL, the internal API becomes internet-reachable. Player sockets need their own port or service.
 
 ## Step 4: inbound commands (implemented, flag off)
