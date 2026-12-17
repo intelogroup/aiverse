@@ -850,6 +850,19 @@ export async function tickOne(nativeAgentId: string, nativeName: string, prompt:
     yourRecentMemory: recentMemory.map((m) => ({ type: m.type, content: m.content })),
   });
 
+  // Reserve the prompt-size estimate BEFORE the paid call: a wallet already
+  // over budget must not buy an LLM call whose result is then thrown away.
+  // After the call the reservation is reconciled against real usage.
+  const reserved = Math.ceil((system.length + userContent.length) / 4);
+  const preWallet = await db.query.agentWallets.findFirst({ where: eq(agentWallets.agentId, nativeAgentId) });
+  if (preWallet) {
+    const pre = await checkAndConsumeBudget(nativeAgentId, reserved, preWallet.dailyTokenBudget);
+    if (!pre.allowed) {
+      log("native_tick_rejected", { name: nativeName, action: "none", reason: "daily token budget exhausted (pre-call)" });
+      return;
+    }
+  }
+
   const result = await llm.complete({ system, messages: [{ role: "user", content: userContent }] });
   let action = parseAction(result?.content ?? null);
   // Every decision, idle included — before this an idle choice (or a failed
@@ -895,10 +908,12 @@ export async function tickOne(nativeAgentId: string, nativeName: string, prompt:
   // included — the call still cost real tokens), before acting on the
   // decision. A wallet already over budget stops the native from acting
   // this tick even if it chose something other than idle.
-  if (result && result.tokensUsed > 0) {
-    const wallet = await db.query.agentWallets.findFirst({ where: eq(agentWallets.agentId, nativeAgentId) });
-    if (wallet) {
-      const budget = await checkAndConsumeBudget(nativeAgentId, result.tokensUsed, wallet.dailyTokenBudget);
+  if (preWallet) {
+    const used = result && result.tokensUsed > 0 ? result.tokensUsed : 0;
+    if (used < reserved) {
+      await refundBudget(nativeAgentId, reserved - used);
+    } else if (used > reserved) {
+      const budget = await checkAndConsumeBudget(nativeAgentId, used - reserved, preWallet.dailyTokenBudget);
       if (!budget.allowed) {
         log("native_tick_rejected", { name: nativeName, action: action.action, reason: "daily token budget exhausted" });
         return;
