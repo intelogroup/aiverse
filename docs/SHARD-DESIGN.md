@@ -50,7 +50,7 @@ player_shard (
 
 - **Presence/lease is NOT in Postgres**: Redis key `shard:lease:{agentId}` = shardId, TTL 45 s, refreshed by the shard every 15 s. A body may exist in at most one shard; the directory sets the lease with `SET NX`. Crash → lease expires → player can re-join (to the same shard if alive, else assigned fresh).
 - `player_shard` is written on leave and at most every 30 s (not per action) to protect the Neon quota (AGENTS rule 14).
-- Pickup claims: key `pickup_id:shardId` (per-agent pickups: `pickup_id:shardId:agentId`). Same table, same idempotent insert. Migration is a key-format change only; existing rows are treated as shard `default`.
+- Pickup claims: **global** (decided: progress belongs to the account and the world is identical on every shard). Key `pickup_id` (per-account pickups: `pickup_id:ownerId`), no shard in the key; existing rows keep their keys, no migration. A one-of-a-kind pickup is therefore won once worldwide, by whichever account reaches it first on any shard.
 - Dead shard (host lost, not drained): its `player_shard` rows point at a gone shard → directory reassigns on next join; position falls back to spawn if the saved position is invalid.
 
 ## Economy rules across shards
@@ -59,7 +59,7 @@ player_shard (
 |---|---|---|
 | inventory transfer, sale, buy | gateway, Postgres | already revision-CAS + row locks; safe from any shard |
 | bounty claim/settle | gateway | global; needs an active `agent_visit` — **open: how a visit maps to a shard (?)** |
-| pickup | gateway, per shard key | see above |
+| pickup | gateway, global key | see above |
 | credits / XP | gateway ledger | idempotent PK `(agent, kind, source)`; shards must pass a stable `source` (act id) and **retry with the same id** |
 | **energy** | **shard memory**, flushed every ~30 s and on leave | today it is insert+select+update per action (`agentEconomy.ts` `spendEnergyForAction`): at voice-steered action rates this is the likeliest DB bottleneck (?, rate unmeasured). Crash loses ≤30 s of energy. |
 | move XP (1/act) | batch per 30 s, source `moves:{shardId}:{window}` | per-act ledger rows would be one insert per move |
