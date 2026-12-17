@@ -46,6 +46,7 @@ import type { NarrationDeps } from "./routes/worldNarration";
 import { createResidentsRoute, residentsSecretFromEnv, residentsState, RESIDENTS_BEAT_KEY } from "./routes/residents";
 import { createOwnerWorldRoute } from "./routes/ownerWorld";
 import { simClientFromEnv, worldEnabled, type SimClient } from "./world/simClient";
+import { shardRoutedSim } from "./world/simRouter";
 import { lookClientFromEnv, type LookClient } from "./world/lookClient";
 import { createWorldStream, setWorldStream } from "./world/frames";
 import { worldDocText } from "./world/docs";
@@ -313,7 +314,9 @@ export function createApp(opts: CreateAppOpts = {}) {
   }
   // World (apps/sim): same conditional-mount idiom. AIVERSE_WORLD_MODE=1 AND a configured sim (SIM_URL, SIM_INTERNAL_SECRET >= 32
   // chars) mounts /world/*; otherwise the routes are absent (404) and the rest of the gateway is unaffected (fail closed, host open).
-  const sim = opts.sim ?? (worldEnabled() ? simClientFromEnv() : null);
+  const defaultSim = opts.sim ?? (worldEnabled() ? simClientFromEnv() : null);
+  // Shards mode: per-body calls follow the body's shard lease; everything else (attach, /frames) stays on the default sim.
+  const sim = defaultSim && !opts.sim && process.env.AIVERSE_SHARDS_MODE === "1" ? shardRoutedSim(defaultSim, process.env.SIM_INTERNAL_SECRET ?? "") : defaultSim;
   app.route("/admin", createAdminMetricsRoute(sim));
   if (sim) {
     const look = opts.look ?? (worldEnabled() ? lookClientFromEnv() : null);

@@ -75,3 +75,7 @@ Body lifetime: disconnect starts a 45 s timer (`graceMs`); a new hello for the s
 Figure and name: `POST /shards/join` puts the owner-verified display name and the agent's saved figure (only if still pickable, else the default) in the ticket (`{agentId, ownerId, shardId, figure?, name?}`). The host attaches with that figure and passes the name on every act (only `say` uses it). Anything a client sends for either is ignored.
 
 `say` is refused on the socket (`say_unsupported`, socket stays open): the autonomy gate and send-rate limit run in the gateway's `POST /act`, which the shard host cannot reach. Step 6 (economy bridge) routes `say` through that gate and lifts the refusal.
+
+## Step 6a: gateway routes per-body calls to the lease's shard
+
+`apps/gateway/src/world/simRouter.ts` wraps the gateway's `SimClient` when `AIVERSE_SHARDS_MODE=1`. A call to `/bodies/{agentId}/…` reads `shard:lease:{agentId}`, then `shard:host:{shardId}`, and goes to that host's HTTP origin (derived from its `wsUrl`; the internal API shares the player-socket listener, see open risk b) with the shared internal secret. Attach (`POST /bodies`), world-wide reads (`/frames`, `/roster`, `/places`) and any body without a live lease stay on the default sim, as does any call whose Redis lookup fails. Callers are unchanged. Cost: two Redis GETs per per-body call (no cache yet). Not done: `/frames` fan-in across shards (spectators still see only the default sim), idempotency key on stall buys (6b), economy decisions for pickup claims across shards.
