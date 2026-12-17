@@ -40,6 +40,8 @@ server.listen(0, "127.0.0.1", async () => {
     assert.strictEqual(f.bridge, "object", "bridge missing");
     assert.deepStrictEqual(f.keys, ["appVersion", "platform", "signOut"], "bridge exposes more than steps 1-2 allow");
     assert.strictEqual(f.frozen, true);
+    assert.notStrictEqual(f.camera, "granted", "camera was granted");
+    assert.notStrictEqual(f.screen, "granted", "screen capture was granted");
     assert.deepStrictEqual(f.signOut, { had: true, ok: true, tokenAfter: null, cookieAfter: "" }, "signOut did not wipe storage");
     assert.strictEqual(f.platform, process.platform);
     assert.match(f.appVersion, /^\d+\.\d+\.\d+/);

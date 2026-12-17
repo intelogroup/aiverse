@@ -24,6 +24,8 @@ exports.run = (win, app) => {
         const ok = await window.aiverseDesktop.signOut();
         return { had, ok, tokenAfter: localStorage.getItem("aiverse_owner_token"), cookieAfter: document.cookie };
       })()`);
+      facts.camera = await wc.executeJavaScript(`navigator.mediaDevices.getUserMedia({ video: true }).then(() => "granted", (e) => e.name)`);
+      facts.screen = await wc.executeJavaScript(`navigator.mediaDevices.getDisplayMedia({ video: true }).then(() => "granted", (e) => e.name)`);
       const before = wc.getURL();
       await wc.executeJavaScript(`location.href = "http://evil.invalid/"; 0`);
       await new Promise((r) => setTimeout(r, 1500));

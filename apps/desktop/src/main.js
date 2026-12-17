@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, session, shell } = require("electron");
+const { app, BrowserWindow, ipcMain, session, shell, systemPreferences } = require("electron");
 const path = require("node:path");
 const sec = require("./security");
 
@@ -48,8 +48,20 @@ function createWindow() {
 
 function hardenSession() {
   const ses = session.fromPartition(PARTITION);
-  ses.setPermissionRequestHandler((_wc, permission, cb) => cb(sec.isPermissionGranted(permission)));
-  ses.setPermissionCheckHandler((_wc, permission) => sec.isPermissionGranted(permission));
+  ses.setPermissionRequestHandler(async (_wc, permission, cb, details) => {
+    const ctx = { url: details && details.requestingUrl, mediaTypes: details && details.mediaTypes };
+    if (!sec.isPermissionGranted(permission, ctx, origins)) return cb(false);
+    // macOS asks the user itself; a denied or restricted state must read as denied.
+    if (permission === "media" && process.platform === "darwin") {
+      try { return cb(await systemPreferences.askForMediaAccess("microphone")); } catch { return cb(false); }
+    }
+    cb(true);
+  });
+  ses.setPermissionCheckHandler((_wc, permission, requestingOrigin, details) =>
+    sec.isPermissionGranted(permission, {
+      url: (details && details.requestingUrl) || requestingOrigin,
+      mediaTypes: details && details.mediaType ? [details.mediaType] : undefined,
+    }, origins));
 }
 
 // Sign-out wipes everything the app origin stored (token, cookies, caches).

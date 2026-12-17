@@ -31,9 +31,21 @@ describe("navigationDecision", () => {
 });
 
 describe("isPermissionGranted", () => {
-  test("only fullscreen in step 1; microphone, camera, geolocation, notifications denied", () => {
-    expect(sec.isPermissionGranted("fullscreen")).toBe(true);
-    for (const p of ["media", "audioCapture", "videoCapture", "geolocation", "notifications", "clipboard-read"])
-      expect(sec.isPermissionGranted(p)).toBe(false);
+  const app = "https://aiverse.network/";
+  test("fullscreen on the app origin only", () => {
+    expect(sec.isPermissionGranted("fullscreen", { url: app }, origins)).toBe(true);
+    expect(sec.isPermissionGranted("fullscreen", { url: "https://evil.com/" }, origins)).toBe(false);
+  });
+  test("microphone: audio only, app origin only", () => {
+    expect(sec.isPermissionGranted("media", { url: app, mediaTypes: ["audio"] }, origins)).toBe(true);
+    for (const mediaTypes of [["video"], ["audio", "video"], [], undefined])
+      expect(sec.isPermissionGranted("media", { url: app, mediaTypes }, origins)).toBe(false);
+    expect(sec.isPermissionGranted("media", { url: "https://evil.com/", mediaTypes: ["audio"] }, origins)).toBe(false);
+    expect(sec.isPermissionGranted("media", { mediaTypes: ["audio"] }, origins)).toBe(false);
+  });
+  test("everything else denied, and no context denies", () => {
+    for (const p of ["geolocation", "notifications", "clipboard-read", "display-capture", "midi"])
+      expect(sec.isPermissionGranted(p, { url: app }, origins)).toBe(false);
+    expect(sec.isPermissionGranted("fullscreen", undefined, origins)).toBe(false);
   });
 });
