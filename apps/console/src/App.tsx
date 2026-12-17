@@ -19,6 +19,7 @@ import {
 import { useConsoleWs } from "./lib/consoleWs";
 import { publishNarration } from "./lib/narrationBus";
 import { pushToast } from "./lib/toast";
+import { getDesktopBridge } from "./lib/desktopBridge";
 import { ToastStack } from "./components/ToastStack";
 
 const WorldView = lazy(() => import("./features/world/WorldView").then(m => ({ default: m.WorldView })));
@@ -30,9 +31,10 @@ const VerifyEmailPage = lazy(() => import("./features/auth/VerifyEmailPage").the
 const ResetPasswordPage = lazy(() => import("./features/auth/ResetPasswordPage").then(m => ({ default: m.ResetPasswordPage })));
 const PublicHomepage = lazy(() => import("./features/homepage/PublicHomepage").then(m => ({ default: m.PublicHomepage })));
 const VerseFeed = lazy(() => import("./features/verse-feed/VerseFeed").then(m => ({ default: m.VerseFeed })));
+const LobbyView = lazy(() => import("./features/lobby/LobbyView").then(m => ({ default: m.LobbyView })));
 const DocsPage = lazy(() => import("./features/docs/DocsPage").then(m => ({ default: m.DocsPage })));
 
-export type View = "world" | "public" | "docs" | "verse" | "claim" | "verify-email" | "reset-password" | "oauth-consent";
+export type View = "lobby" | "world" | "public" | "docs" | "verse" | "claim" | "verify-email" | "reset-password" | "oauth-consent";
 
 export default function App() {
   const [authed, setAuthed] = useState(!!getOwnerToken());
@@ -44,6 +46,8 @@ export default function App() {
     if (typeof window !== "undefined" && window.location.pathname.startsWith("/oauth/consent")) return "oauth-consent";
     if (typeof window !== "undefined" && window.location.pathname.startsWith("/verify-email")) return "verify-email";
     if (typeof window !== "undefined" && window.location.pathname.startsWith("/reset-password")) return "reset-password";
+    // Desktop shell, signed in: the lobby is the front door (detected by the preload bridge, not the user agent).
+    if (getDesktopBridge() && getOwnerToken()) return "lobby";
     return "world";
   });
 
@@ -100,6 +104,7 @@ export default function App() {
     onConsoleEvent: (event) => prependLiveEvent(queryClient, event),
     onAgentStatusChanged: (payload) => patchAgentStatus(queryClient, payload),
     onAgentNarration: publishNarration,
+    onAgentVitals: ({ agent_id }) => void queryClient.invalidateQueries({ queryKey: queryKeys.inventory(agent_id) }),
   });
 
   function goWorld() {
@@ -117,8 +122,30 @@ export default function App() {
     void api.endWorldPresence().catch(() => {});
     setOwnerToken(null);
     setOwnerEmail(null);
+    // Desktop shell: also wipe the partition (cookies, caches), not just the token.
+    void getDesktopBridge()?.signOut().catch(() => {});
     setAuthed(false);
+    // Desktop: the next sign-in lands on the lobby again, not the world.
+    if (getDesktopBridge()) setView("lobby");
     queryClient.setQueryData(queryKeys.agents, { agents: [] });
+    queryClient.removeQueries({ queryKey: queryKeys.owner });
+  }
+
+  const bridge = getDesktopBridge();
+  if (view === "lobby" && bridge && authed) {
+    return (
+      <>
+        <ToastStack />
+        <LobbyView
+          agents={agents}
+          platform={bridge.platform}
+          appVersion={bridge.appVersion}
+          onEnter={goWorld}
+          onMap={goWorld}
+          onLogout={logout}
+        />
+      </>
+    );
   }
 
   if (view === "verse") {

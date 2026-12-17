@@ -1,3 +1,4 @@
+import { assetUrl } from "../../lib/assetUrl";
 // City 3 interiors: the room index, the cutaway, and the streamed
 // interior rooms (extracted from GlbWorld.tsx, cleanup L2).
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
@@ -8,9 +9,10 @@ import * as THREE from "three";
 import { useTileEpoch } from "./tileScenes";
 import { buildColliders } from "./CameraCollider";
 import { registerCameraObstacle } from "./cameraClearance";
-import { CITY3_INDEX_URL, CITY3_LIBRARY_URL, HIDE_WITHIN, INTERIOR_KEEP_WITHIN, INTERIOR_LOAD_WITHIN, MAX_LOADED_INTERIORS, SHOW_BEYOND, roomView, syntheticRooms, type City3Room } from "./city3";
+import { CITY3_INDEX_URL, CITY3_LIBRARY_URL, CITY3_HQ_URL, INTERIOR_KIT_URL, HIDE_WITHIN, INTERIOR_KEEP_WITHIN, INTERIOR_LOAD_WITHIN, MAX_LOADED_INTERIORS, SHOW_BEYOND, roomView, syntheticRooms, type City3Room } from "./city3";
 import { boxPlanes, inactivePlanes, pickCutRoom } from "./cutaway";
 import { buildInterior, indexLibrary, type InteriorHandle } from "./interiorBuild";
+import { TEA_HOUSE_RADIO_ASSET, teaHouseRadio } from "./teaHouseRadio";
 import { colUrl, parseColBoxes, planStreaming, type InteriorLayout } from "./interiors";
 import { boxesMesh } from "./capsuleWorld";
 import { WalkColliders } from "./walkColliders";
@@ -64,7 +66,7 @@ export function ClipCutaway({
     [],
   );
   const open = useRef<string | null>(null);
-  const cutRooms = useMemo(() => rooms.filter(r => r.id !== "tea" || (focus?.id === "tea" && teaFloor !== null)).map((r) => ({ id: r.id, center: r.center, rect: r.rect, cut: r.cut })), [rooms, teaFloor, focus]);
+  const cutRooms = useMemo(() => rooms.filter(r => r.template !== "hall" && (r.id !== "tea" || (focus?.id === "tea" && teaFloor !== null))).map((r) => ({ id: r.id, center: r.center, rect: r.rect, cut: r.cut })), [rooms, teaFloor, focus]);
   const cutHeight = useRef<number | null>(null);
   useEffect(() => {
     open.current = null;
@@ -155,9 +157,8 @@ export function ClipCutaway({
 }
 
 /**
- * Streams City 3's interiors by camera distance. One shared asset library is
- * fetched the first time any room is near; each room is a small layout JSON
- * built into instanced meshes over that library. At most MAX_LOADED_INTERIORS
+ * Streams City 3's interiors by camera distance. Each room loads its layout
+ * and then the library that supplies its instanced meshes. At most MAX_LOADED_INTERIORS
  * stay resident: farther or surplus rooms are dropped and their instance
  * buffers disposed (geometry and materials stay with the library).
  *
@@ -193,7 +194,11 @@ export function InteriorStreamer({ rooms: realRooms, walk, interact }: { rooms: 
     acc.current = 0;
     const plan = planStreaming({
       cam: camera.position,
-      heroes: heroes.map((h) => ({ id: h.id, center: h.center })),
+      heroes: heroes.map((h) => h.template === "house"
+        ? { id: h.id, center: h.door, loadWithin: 12, keepWithin: 30 }
+        : h.template === "hall"
+          ? { id: h.id, center: h.door, loadWithin: 16, keepWithin: 55 }
+          : { id: h.id, center: h.center }),
       loaded: wantedRef.current,
       loadWithin: INTERIOR_LOAD_WITHIN,
       keepWithin: INTERIOR_KEEP_WITHIN,
@@ -271,50 +276,60 @@ export function InteriorStreamer({ rooms: realRooms, walk, interact }: { rooms: 
   }, [debug, gl, scene, camera, controls]);
 
   return (
-    <Suspense fallback={null}>
-      {wanted.length ? (
-        <StreamedRooms
-          ids={wanted}
-          heroes={heroes}
-          layouts={layouts.current}
-          ready={layoutsReady}
-          handles={handles.current}
-          stats={stats.current}
-          walk={walk}
-          interact={interact}
-        />
-      ) : null}
-    </Suspense>
+    <>
+      {wanted.map((id) => {
+        const hero = heroes.find((h) => h.id === id);
+        if (!hero || !layoutsReady.includes(hero.layout)) return null;
+        const layout = layouts.current.get(hero.layout);
+        if (!layout) return null;
+        return (
+          <Suspense key={id} fallback={null}>
+            <RoomLibrary hero={hero} layout={layout} handles={handles.current} stats={stats.current} walk={walk} interact={interact} />
+          </Suspense>
+        );
+      })}
+    </>
   );
 }
 
-/** Mounts one InteriorRoom per resident id once the shared library has loaded. */
-function StreamedRooms({
-  ids,
-  heroes,
-  layouts,
-  ready,
-  handles,
-  stats,
-  walk,
-  interact,
-}: {
-  ids: string[];
-  heroes: City3Room[];
-  layouts: Map<string, InteriorLayout>;
-  ready: string[];
+function RoomLibrary({ hero, layout, handles, stats, walk, interact }: {
+  hero: City3Room;
+  layout: InteriorLayout;
   handles: Map<string, InteriorHandle>;
   stats: { builds: number };
   walk?: WalkColliders;
   interact?: InteractController;
 }) {
   const gl = useThree((s) => s.gl);
-  const library = useGLTF(CITY3_LIBRARY_URL, true, true, extendGltf(gl));
-  const assets = useMemo(() => indexLibrary(library.scene), [library]);
+  const url = /^[a-z0-9-]+-interior\.glb$/.test(layout.library)
+    ? assetUrl(`/assets/interiors/${layout.library}`)
+    : CITY3_LIBRARY_URL;
+  const library = useGLTF(url, true, true, extendGltf(gl));
+  // The kit is a SECOND shared library, for rooms on the shared library only. A room that names its own
+  // `*-interior.glb` carries everything it draws, so it never needs the kit. useGLTF caches the URL, so the
+  // 8.9 MB fetch happens once per visit however many rooms are resident.
+  const sharesLibrary = url === CITY3_LIBRARY_URL;
+  const kit = useGLTF(INTERIOR_KIT_URL, true, true, extendGltf(gl));
+  // High-poly overrides. Indexed ahead of the base library below, because indexLibrary
+  // keeps the FIRST node per key: a shadowing key here replaces the box prop without
+  // touching the 8 MB library or a single layout JSON.
+  const hq = useGLTF(CITY3_HQ_URL, true, true, extendGltf(gl));
+  const assets = useMemo(() => {
+    const indexed = sharesLibrary
+      ? indexLibrary(hq.scene)
+      : new Map<string, THREE.Object3D>();
+    for (const [key, obj] of indexLibrary(library.scene)) if (!indexed.has(key)) indexed.set(key, obj);
+    if (sharesLibrary) {
+      // kit keys are new by construction (kit_interiors.py lists only assets absent from the library), first writer wins
+      for (const [key, obj] of indexLibrary(kit.scene)) if (!indexed.has(key)) indexed.set(key, obj);
+      indexed.set(TEA_HOUSE_RADIO_ASSET, teaHouseRadio());
+    }
+    return indexed;
+  }, [library, kit, hq, sharesLibrary]);
   // Pay the texture-upload cost once, here, instead of as a hitch the first time a room draws.
   useEffect(() => {
     const seen = new Set<THREE.Texture>();
-    library.scene.traverse((o) => {
+    for (const scene of sharesLibrary ? [hq.scene, library.scene, kit.scene] : [library.scene]) scene.traverse((o) => {
       const mat = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
       const tex = mat?.map;
       if (tex && !seen.has(tex)) {
@@ -322,18 +337,9 @@ function StreamedRooms({
         gl.initTexture(tex);
       }
     });
-  }, [library, gl]);
+  }, [library, kit, hq, sharesLibrary, gl]);
   return (
-    <>
-      {ids.map((id) => {
-        const hero = heroes.find((h) => h.id === id);
-        const layout = hero ? layouts.get(hero.layout) : undefined;
-        if (!hero || !layout || !ready.length) return null;
-        return (
-          <InteriorRoom key={id} id={id} layout={layout} layoutUrl={hero.layout} assets={assets} offset={hero.shift ?? ZERO_SHIFT} handles={handles} stats={stats} walk={walk} interactables={hero.interactables} interact={interact} />
-        );
-      })}
-    </>
+    <InteriorRoom id={hero.id} layout={layout} layoutUrl={hero.layout} assets={assets} offset={hero.shift ?? ZERO_SHIFT} handles={handles} stats={stats} walk={walk} interactables={hero.interactables} interact={interact} />
   );
 }
 
@@ -400,8 +406,11 @@ function InteriorRoom({
       .then((r) => (r.ok ? r.json() : []))
       .then((j) => {
         if (!live) return;
-        const m = boxesMesh(parseColBoxes(j), offset, key);
-        if (m) walk.set(key, [m]);
+        const meshes = [
+          boxesMesh(parseColBoxes(j), offset, key),
+          boxesMesh(parseColBoxes(j, "walkableBoxes"), offset, `${key}:floor`, false),
+        ].filter((mesh) => mesh !== null);
+        if (meshes.length) walk.set(key, meshes);
       })
       .catch(() => {});
     return () => { live = false; walk.drop(key); };

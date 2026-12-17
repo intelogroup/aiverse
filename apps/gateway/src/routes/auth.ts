@@ -32,7 +32,7 @@ authRoute.post("/challenge", async (c) => {
   }
 
   const body = await c.req.json<{ agentId?: string }>();
-  if (!body.agentId) return c.json({ error: "agentId required" }, 400);
+  if (typeof body.agentId !== "string" || !body.agentId) return c.json({ error: "agentId required" }, 400);
 
   const agent = await db.query.agents.findFirst({ where: eq(agents.id, body.agentId) });
   if (!agent?.publicKey) return c.json({ error: "agent has no registered public key" }, 404);
@@ -53,7 +53,7 @@ authRoute.post("/verify", async (c) => {
   }
 
   const body = await c.req.json<{ agentId?: string; signature?: string }>();
-  if (!body.agentId || !body.signature) {
+  if (typeof body.agentId !== "string" || !body.agentId || typeof body.signature !== "string" || !body.signature) {
     return c.json({ error: "agentId and signature required" }, 400);
   }
 

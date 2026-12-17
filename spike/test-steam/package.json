@@ -1,0 +1,23 @@
+{
+  "name": "aiverse-steam-spike",
+  "productName": "AIVerse Steam Spike",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Spike tests 1-8 from pivot.md: Steam launch, overlay, achievement, GPU soak, microphone, platforms",
+  "main": "main.js",
+  "scripts": {
+    "build:renderer": "esbuild renderer/app.js --bundle --format=iife --minify --outfile=renderer/dist/app.js",
+    "start": "npm run build:renderer && electron .",
+    "start:selftest": "npm run build:renderer && electron . --selftest",
+    "pack": "npm run build:renderer && node scripts/pack.mjs"
+  },
+  "dependencies": {
+    "steamworks.js": "0.4.0"
+  },
+  "devDependencies": {
+    "@electron/packager": "20.3.1",
+    "electron": "45.7.0",
+    "esbuild": "0.25.0",
+    "three": "0.170.0"
+  }
+}

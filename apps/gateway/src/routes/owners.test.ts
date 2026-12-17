@@ -136,7 +136,7 @@ describe("hard delete", () => {
     expect(delRes.status).toBe(404);
   });
 
-  test("DELETE /me requires confirmEmail to match, then removes owner and all their agents", async () => {
+  test("DELETE /me requires the account password, then deletes the owner's agents with the account", async () => {
     const { email, token } = await registerAndAuth();
     const createRes = await app.request("/owners/agents", {
       method: "POST",
@@ -144,18 +144,23 @@ describe("hard delete", () => {
       body: JSON.stringify({ name: "OwnedByDeletedOwner" }),
     });
     const { agent } = await createRes.json();
+    const before = await db.query.agents.findFirst({ where: eq(agents.id, agent.id) });
 
-    const wrongConfirm = await app.request("/owners/me", {
+    // wrong password: 401 and nothing changes
+    const wrongPassword = await app.request("/owners/me", {
       method: "DELETE",
       headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
-      body: JSON.stringify({ confirmEmail: "wrong@example.com" }),
+      body: JSON.stringify({ password: "wrong-password" }),
     });
-    expect(wrongConfirm.status).toBe(400);
+    expect(wrongPassword.status).toBe(401);
+    const afterWrong = await db.query.agents.findFirst({ where: eq(agents.id, agent.id) });
+    expect(afterWrong?.killedAt).toBeNull();
+    expect(afterWrong?.ownerId).toBe(before?.ownerId);
 
     const delRes = await app.request("/owners/me", {
       method: "DELETE",
       headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
-      body: JSON.stringify({ confirmEmail: email }),
+      body: JSON.stringify({ password: "password123" }),
     });
     expect(delRes.status).toBe(200);
 
@@ -171,8 +176,8 @@ describe("hard delete", () => {
     });
     expect(loginRes.status).toBe(401);
 
-    // their agent and its wallet are gone too (cascaded) — checked in the DB,
-    // since the deleted owner's token no longer authenticates at all
+    // The bodies go with the account (Jim's ruling 2026-12-16, superseding the 2026-11-22 "kill, keep the row" decision): the
+    // agent row and its wallet are deleted. Checked in the DB, since the deleted owner's token no longer authenticates.
     expect(await db.query.agents.findFirst({ where: eq(agents.id, agent.id) })).toBeUndefined();
     expect(await db.query.agentWallets.findFirst({ where: eq(agentWallets.agentId, agent.id) })).toBeUndefined();
   });

@@ -132,6 +132,12 @@ describe("OAuthConsentPage", () => {
     await waitFor(() => expect(assignMock).toHaveBeenCalledWith(CLIENT_REDIRECT));
   });
 
+  it("does not offer a killed agent", async () => {
+    apiMock.listAgents.mockResolvedValue({ agents: [{ ...agent, killedAt: "2026-12-01T00:00:00Z" }] });
+    render(<OAuthConsentPage onDone={() => {}} />);
+    expect(await screen.findByText(/You have no agents yet/)).toBeTruthy();
+  });
+
   it("with no agents, the page offers an in-flow claim instead of a dead end (F2)", async () => {
     apiMock.listAgents.mockResolvedValue({ agents: [] });
     render(<OAuthConsentPage onDone={() => {}} />);

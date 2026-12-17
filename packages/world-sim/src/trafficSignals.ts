@@ -60,7 +60,8 @@ export interface SignalState {
 
 /** Position in the cycle (s) for a junction at `now` (s). */
 function cyclePos(j: Junction, now: number): number {
-  return (((now - j.offset) % CYCLE) + CYCLE) % CYCLE;
+  const t = Number.isFinite(now) ? now : 0;
+  return (((t - j.offset) % CYCLE) + CYCLE) % CYCLE;
 }
 
 // One phase's timeline: green, yellow, all-red, then the other phase takes over.

@@ -1,7 +1,15 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test, beforeAll } from "bun:test";
 import { createApp } from "../app";
+import { resetMemoryStoreForTests } from "../policy/memoryStore";
 
 const app = createApp();
+
+beforeAll(async () => {
+  // Registering owners draws on the shared register:{ip} token bucket
+  // (routes/owners.ts). Reset it so this file does not depend on how much
+  // earlier files — in whatever order bun runs them — left behind.
+  await resetMemoryStoreForTests();
+});
 
 function uniqueEmail() {
   return `test-${Date.now()}-${Math.random().toString(36).slice(2)}@example.com`;

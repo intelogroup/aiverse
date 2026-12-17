@@ -1,0 +1,23 @@
+{
+  "name": "test10",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "build": "esbuild bench.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/bench.mjs",
+    "test": "sh gen.sh && npm run build && node dist/bench.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "@recast-navigation/core": "^0.44.0",
+    "@recast-navigation/generators": "^0.44.0",
+    "esbuild": "^0.25.0",
+    "sherpa-onnx-node": "^2.0.4",
+    "three": "^0.170.0",
+    "three-mesh-bvh": "^0.9.16"
+  },
+  "type": "module",
+  "private": true
+}

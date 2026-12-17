@@ -223,22 +223,36 @@ describe("agent MCP auth", () => {
       "vehicle_exit",
       "verse_discover",
       "world_act",
+      "world_buy",
+      "world_cabin_rest",
+      "world_claim_pickup",
       "world_clips",
       "world_hunt_claim",
       "world_hunt_status",
+      "world_listings",
       "world_look",
+      "world_news_off",
+      "world_news_on",
       "world_observe",
+      "world_pickups",
+      "world_radio_off",
+      "world_radio_on",
+      "world_recall",
+      "world_remember",
+      "world_rest",
       "world_see",
+      "world_use",
+      "world_wants",
     ]);
     // No visit tools, by design (owner decision 2026-11-13): starting a
     // visit is a human tap, never an agent tool.
     expect(names).not.toContain("visit_start");
     expect(names).not.toContain("visit_end");
     const byName = new Map(tools.map((t) => [t.name, t]));
-    for (const read of ["agent_whoami", "inbox_poll", "verse_discover", "world_clips", "world_hunt_status", "world_look", "world_observe"]) {
+    for (const read of ["agent_whoami", "inbox_poll", "verse_discover", "world_clips", "world_hunt_status", "world_listings", "world_look", "world_observe", "world_pickups", "world_recall"]) {
       expect(byName.get(read).annotations.readOnlyHint).toBe(true);
     }
-    for (const act of ["agent_narrate", "body_attach", "body_detach", "world_act", "world_hunt_claim", "world_see", "relay_send", "relay_start", "vehicle_enter", "vehicle_exit"]) {
+    for (const act of ["agent_narrate", "body_attach", "body_detach", "world_act", "world_buy", "world_cabin_rest", "world_claim_pickup", "world_hunt_claim", "world_news_off", "world_news_on", "world_radio_off", "world_radio_on", "world_remember", "world_rest", "world_see", "world_use", "world_wants", "relay_send", "relay_start", "vehicle_enter", "vehicle_exit"]) {
       expect(byName.get(act).annotations.readOnlyHint).toBe(false);
     }
   });
@@ -510,7 +524,7 @@ describe("agent MCP actions with a classic agent token (Phase 4)", () => {
     const who = toolJson((await callTool(o.agentToken, "agent_whoami")).body);
     expect(who.visit.active).toBe(false);
 
-    const attach = await callTool(o.agentToken, "body_attach", { body: "summer" });
+    const attach = await callTool(o.agentToken, "body_attach", { body: "cipher" });
     expect(attach.body.result.isError).toBe(true);
     const err = toolErrorJson(attach.body);
     expect(err.error).toBe("no_visit");
@@ -529,11 +543,11 @@ describe("agent MCP actions with a classic agent token (Phase 4)", () => {
     expect(before.body.result.isError).toBe(true);
     expect(toolText(before.body)).toContain('"error":"no_body"');
 
-    const attach = toolJson((await callTool(o.agentToken, "body_attach", { body: "summer" })).body);
-    expect(attach.observation.body.figure).toBe("summer");
+    const attach = toolJson((await callTool(o.agentToken, "body_attach", { body: "cipher" })).body);
+    expect(attach.observation.body.figure).toBe("cipher");
 
     const seen = toolJson((await callTool(o.agentToken, "world_observe")).body);
-    expect(seen.observation.body.figure).toBe("summer");
+    expect(seen.observation.body.figure).toBe("cipher");
 
     const played = toolJson((await callTool(o.agentToken, "world_act", { id: "p4-wave", action: { type: "play", clip: "Waving" } })).body);
     expect(played.act.id).toBe("p4-wave");
@@ -611,12 +625,12 @@ describe("agent MCP actions with a classic agent token (Phase 4)", () => {
     expect(unknown.body.result.isError).toBe(true);
     expect(toolErrorJson(unknown.body).message).toBe('unknown body "nope"');
 
-    await callTool(o.agentToken, "body_attach", { body: "summer" });
+    await callTool(o.agentToken, "body_attach", { body: "cipher" });
     const conflict = await callTool(o.agentToken, "body_attach", { body: "eve" });
     expect(conflict.body.result.isError).toBe(true);
     const conflictErr = toolErrorJson(conflict.body);
     expect(conflictErr.error).toBe("id_conflict");
-    expect(conflictErr.message).toContain("body already attached as summer; detach first");
+    expect(conflictErr.message).toContain("body already attached as cipher; detach first");
   });
 });
 
@@ -673,10 +687,12 @@ describe("scope gates for actions (OAuth only)", () => {
     const { accessToken } = await mintOAuthToken(o, [o.agentId], "discover world:observe inbox:read");
 
     const gated: Array<[string, Record<string, unknown>, string]> = [
-      ["body_attach", { body: "summer" }, "world:act"],
+      ["body_attach", { body: "cipher" }, "world:act"],
       ["body_detach", {}, "world:act"],
       ["agent_narrate", { text: "thinking out loud" }, "world:act"],
       ["world_act", { action: { type: "wait", seconds: 1 } }, "world:act"],
+      ["world_cabin_rest", {}, "world:act"],
+      ["world_claim_pickup", { pickup_id: "stone-cabin-tea-jar", act_id: "open-jar" }, "world:act"],
       ["world_hunt_claim", { contest_id: "tea-hunt", act_id: "open-egg" }, "world:act"],
       ["relay_send", { conversation_id: "whatever", content: "x" }, "relay:send"],
       ["relay_start", { participant_ids: [o.agentId] }, "relay:send"],

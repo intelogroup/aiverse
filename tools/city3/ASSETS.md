@@ -35,6 +35,27 @@ The central upload register is `assets/user_uploads.json`; `assets/external_cand
 | Vintage Oil Lamp | Monsta3D | CC0 | https://polyhaven.com/a/vintage_oil_lamp |
 | Potted Plant 02 | Rico Cilliers | CC0 | https://polyhaven.com/a/potted_plant_02 |
 
+## Townhouses (citadel block rebuild, world-city3.glb)
+
+Ten Lost Gecko street-front buildings on Sketchfab, CC-BY 4.0, vendored in `assets/townhouses/<slug>/` (geometry plus the diffuse texture only; the normal and
+specular maps are dropped, `manifest.json` lists them). They replace the eight hollow citadel boxes (shop-148..155).
+
+| Asset | Author | Licence | Source |
+|---|---|---|---|
+| Bordeaux Flat 1 corner [France] | Lost Gecko | CC-BY 4.0 | https://sketchfab.com/3d-models/cde0ef76b4ab482bad79d29fe5fb7a88 |
+| Nivelles House 9 [Belgium] | Lost Gecko | CC-BY 4.0 | https://sketchfab.com/3d-models/9a6bbcb6da704592b368e29b87cac11d |
+| Angers Shop 2 [France] | Lost Gecko | CC-BY 4.0 | https://sketchfab.com/3d-models/bbed1d3fdae3493b8f1872c9a9e7e8d4 |
+| Troyes Shop 7 [France] | Lost Gecko | CC-BY 4.0 | https://sketchfab.com/3d-models/8fb84880b9234a8a8cbc8b92b46e38a6 |
+| Cork Corner Shop 1 [Ireland] | Lost Gecko | CC-BY 4.0 | https://sketchfab.com/3d-models/21818eaa4c1c402a82baf9031ebaa93a |
+| Mons Shop 2 [Belgium] | Lost Gecko | CC-BY 4.0 | https://sketchfab.com/3d-models/7397096856d3452fa15ae074f460ad36 |
+| Nivelles House 1 [Belgium] | Lost Gecko | CC-BY 4.0 | https://sketchfab.com/3d-models/592cc5891ef34ab98abdeaa8b9b1fba8 |
+| Angers Shop 1 [France] | Lost Gecko | CC-BY 4.0 | https://sketchfab.com/3d-models/ec891e10fe26403aa072173bb89861bb |
+| Nivelles House 2 [Belgium] | Lost Gecko | CC-BY 4.0 | https://sketchfab.com/3d-models/65523e6f1e3c46d9930aa727a457cf0f |
+| Guingamp Shop 1 [France] | Lost Gecko | CC-BY 4.0 | https://sketchfab.com/3d-models/8bf9f75a6aeb4b77b195cbc55f21edb8 |
+| Troyes Market Hall [France] (the civic hall, `Kit_hall0`) | Lost Gecko | CC-BY 4.0 | https://sketchfab.com/3d-models/704dee7fa5e54cbc88de174ea1272b60 |
+| Gazebo (the garden block centre, `Kit_garden0`) | ZareShadows | CC-BY 4.0 | https://sketchfab.com/3d-models/ab95dfb3816e4160989f26972c4c7c39 |
+| Rose Arch (four garden entrances, `Kit_garden1-4`; titled CC0 on the page, its licence file says CC-BY 4.0, so credited) | plaggy | CC-BY 4.0 | https://sketchfab.com/3d-models/5578bdc83ed743feb5f7c775197f5fbe |
+
 ## Halo Lagoon (world-halo.glb)
 
 | Asset | Author | Licence | Source |
@@ -175,3 +196,135 @@ Applied in the Bazaar by `build_city.py:water_mat`: the fused `Water` mesh is sp
 `Female+Maid+Facesless.zip`, supplied by the user for City3 placement. No author or licence document was included; this asset is not declared CC0. The source OBJ has 500,000 triangles and four 4K PBR maps. The public derivative (`/assets/residents/mira-maid.glb`) has 30,000 triangles, 1K maps and a grounded 1.68 m stature. There is no rig or animation. Source/derivative hashes and placement are recorded in `assets/mira_maid.json`; see `docs/procedural-city/16-mira-resident.md`.
 
 Restore the original archive locally, then use `blender_lock.sh -b --python prepare_mira.py -- --source /path/to/extracted/archive --output /path/to/mira-maid.glb`. The script can create 1K textures directly from the original maps and optionally save an editable scene with `--blend-output`.
+
+## Placed houses (2026-11-23)
+
+Stand-alone prebuilt houses placed by `place_house.mjs` as their own streamed districts (`districts.json` `house-*`, files under `apps/console/public/assets/houses/`). Originals are kept outside the repo in `~/Developer/city3-downloads/`.
+
+- `american-1`: "American House" by AleixoAlonso, CC-BY 4.0, https://sketchfab.com/3d-models/american-house-798ffaeadacf4e08a2665785422fb45d. Exterior only, solid collision box.
+- `cabin-1`: "House - Stone Cabin - Modern Log Cabin 03" by MarMel-Bali, CC-BY 4.0 (Sketchfab uid 9e9195dc0a6f44b2baea0def83602dc7). Furnished interior; placed at 0.02 scale, door gap on the +z facade.
+- `villa-pool-1`: "Modern luxury villa house building with pool" by zigurat architecture studio, CC-BY 4.0 (Sketchfab uid 0e858284939343cb994233d40a48a20a). Its own lot with pool and garden; solid collision over the house body.
+- `mayflower-1`: House "May-Flower" (Design 39) by AleixoAlonso, CC-BY 4.0 (Sketchfab uid 1ff9aaa72bc24037ac3e3e08c9a35e33). Exterior only, solid collision.
+- `shirakawago-1`: "Shirakawago Village Set House 1" by Lokomotto, CC-BY 4.0 (Sketchfab uid f94da738aefc4674ab2062df5c01cd43). 0.01 scale; thatch cards switched from BLEND to MASK (`--mask`); solid collision.
+- `zen-pavilion-1`: "Zen Japanese Tea House with Go Board" by winters810, CC-BY 4.0 (Sketchfab uid a1e95e5efee349a693f30eda32401aef). Walkable: tatami floor sunk to 0.28 over the walk slab, 3.1 m gap in the open side, facing the Tea House.
+- `villa-c-1`: "Modern luxury villa house building" by zigurat architecture studio, CC-BY 4.0 (Sketchfab uid d8e6be2601474f7d8cb7d06f8566f01a). Solid collision over the house body. `cabin-2` reuses the Stone Cabin (above) as "Lakeside Cabin".
+- `clock-tower-1`: "Tower" by local.yany, CC-BY 4.0 (Sketchfab uid 223588d8a21f4c72902d13d60d44df4a), sandstone arcaded tower at 1.3x (16.9 m) in the plaza fountain. Packed from the glTF archive (2k maps; the GLB archive is 1k) with its unused skin dropped. Replaced the Jubilee Clock Tower scan, whose single 1k map blurred at street level.
+- `victorian-green`: "Victorian house" by massive-graphisme, CC-BY 4.0 (Sketchfab uid dbb02bf8f5ed4851b05dd97a1784a1fb). Edge ring (ring_houses.py), solid collision.
+- `residence-wsg`: "White Silver Green Residence" by Francesco Coldesina, CC-BY 4.0 (Sketchfab uid ec516ba32f03403f97954472c5d4b2cf). Edge ring (ring_houses.py), solid collision.
+- `medieval-rx`: "Medieval house | Generic Textures | Game ready" by by__Rx, CC-BY 4.0 (Sketchfab uid 3eb9e3b600264e2f99100fc43619497e). Edge ring (ring_houses.py), solid collision.
+- `kruglov-house`: "House of Kruglov" by D.U.H, CC-BY 4.0 (Sketchfab uid 8310706a996044e7bc3d8dc29594e841). Edge ring (ring_houses.py), solid collision.
+- `suburban-bogdan`: "Suburban House" by Bogdan Strielecki, CC-BY 4.0 (Sketchfab uid efcc220c62f641d29a1480e8b221c7b3). Edge ring (ring_houses.py), solid collision.
+- `small-brick`: "Small Brick House" by jimbogies, CC-BY 4.0 (Sketchfab uid c9ef0a360eff405682015c8813eee41d). Edge ring (ring_houses.py), solid collision.
+- `cozy-cottage`: "Cozy Cottage" by SINNIK, CC-BY 4.0 (Sketchfab uid 72c05612ebbc4f5f8eac26d047d5d69c). Edge ring (ring_houses.py), solid collision.
+- `suburban-blue`: "Suburban House" by mbuannoart, CC-BY 4.0 (Sketchfab uid b8375c5e5e6b40639fc06492fbd95fcb). Edge ring (ring_houses.py), solid collision.
+- `colonial-american`: "American Colonial house" by Blue3D, CC-BY 4.0 (Sketchfab uid 3e536217e25545448762004ec55f1786). Edge ring lot ring-45-1, solid collision.
+- `scandi-hawk`: "Hawk Lane Scandinavian Style House" by Azimuth Design, CC-BY 4.0 (Sketchfab uid 8d8a31fcca314f9cb334b04468f3d926). Edge ring lot ring-35-0, simplified to 50 %, solid collision.
+- `log-cabin`: "Scandinavian Log Cabin" by rivetech, CC-BY 4.0 (Sketchfab uid e89718f746484189902162a91ae0b504). Edge ring lot ring-05-0, solid collision.
+- Lido furniture (props-lido, tools/city3/props_lido.mjs), all CC-BY 4.0: "Sun lounger 3D" by rodestrela (Sketchfab uid 974e74f55bbd4dc9a85c4a48fc987a18),
+  "White outdoor Umbrella" by Ngo.Phuoc.Truong (uid d6c9705a4f8e421ea473196ab9910088), "Sunchair" by hotdoghans (uid c2c86c8f882d46abb01d06ddf9d1d7a8).
+- `finnish-cottage`: "Modern cottage, finnish style" by SlagPerch 3D, CC-BY 4.0 (Sketchfab uid f8d052ed3e634e46b6e83c3b2c006a0f). Edge ring lot ring-25-1, scaled 2.2x, solid collision.
+- Lawn texture: "Leafy Grass" by Poly Haven, CC0 (https://polyhaven.com/a/leafy_grass), 1k colour + normal, tinted green, on every Bz*_grass lawn (bridge_lawn_texture.py).
+- Plaza paving: "Cobblestone Floor 08" by Poly Haven, CC0 (https://polyhaven.com/a/cobblestone_floor_08), 2k colour + normal on cobble.001 (bridge_texture_swap.py).
+- Sidewalk and block paving: "Pavement 03" by Poly Haven, CC0 (https://polyhaven.com/a/pavement_03), 2k colour + normal on sidewalk.001 (bridge_texture_swap.py).
+- Ground palette (Poly Haven, CC0, 1k colour + normal, bridge_texture_swap.py): "Gravel Embedded Concrete" (garden and yard paths, Bz*_gravel), "Patterned Paving 02" (garden plazas, Bz*_stone), "Stone Tiles 02" (ring house walks, BzRing_stone), "Wood Planks" (lido deck, BzOpen_deck), "Patterned Brick Floor" (lido surround, BzOpen_stone). polyhaven.com/a/<id>.
+- Block floors (Poly Haven, CC0, 1k): "Forrest Ground 01" (orchard meadow, BzOrchard_grass, tinted green), "Forest Leaves 04" (grove leaf litter, BzGrove_grass), "Wooden Planks" (lido deck, BzOpen_deck).
+- House grounds (bridge_house_grounds.py): "Wood Chips" (bed mulch, BzGround_bed), "Herringbone Pavement" (back patios, BzGround_patio), Poly Haven CC0 textures; flower drifts are Poly Haven "Flower Gazania" (CC0, model, colour + alpha maps merged to one RGBA PNG). Boxwood balls are generated icospheres in the lawn's Leafy Grass maps.
+- Sky lighting (apps/console/public/assets/env/sky_1k.hdr): Poly Haven "Kloofendal 48d Partly Cloudy (Pure Sky)" by Greg Zaal, CC0, 1k HDR; scene.environment for City 3 (glbStage.tsx StageEnvironment).
+
+## The Villa — user-uploaded estate (2026-11-23)
+
+`villa+3ds.3ds`, supplied by the owner for placement in the verse. No author or licence document was included; this asset is not declared CC0 and carries no external licence — it is the owner's own upload. The source 3DS (15,978,563 bytes, sha256 `0718f2c3f2f33c287980fc95623e99609fba3ddae9da608a9306abffe374cf0d`) references no texture images at all (0 of its 162 meshes carry UVs), so its 55 named materials are flat authored colours; the placed model's textures are procedural PBR maps generated in-workspace, keyed to those material names (see the texturing note below).
+
+The public GLB (`/assets/villa.glb`, 31,024,848 bytes, sha256 `e5cbddd66e12c391163e4d12e01a1368f2d392cc58f607683236011f69dece9b`) is an assimp → trimesh conversion of the 3DS: 286 geometries, 1,265,477 triangles, one PBR material per 3DS material (base colour from the 3DS diffuse table) plus per-vertex normals. (The first conversion carried the colours as vertex colours with no materials and no normals; three.js then applies the glTF default material — metallicFactor 1 — and the walls rendered near-black. The re-bake changed shading data only: positions + indices are hash-verified identical.) A texturing pass (2026-11-23) then added generated box-projection UVs and procedural texture maps — 19 unique images embedded (872,488 bytes), 47 of 53 materials textured, glass + pool water factor-only — with every material's authored diffuse kept as its base colour; geometry is again hash-verified identical (the size growth over the 23,654,328-byte flat re-bake is the UV attribute on ~1.5M vertices, not the maps). Full record: `~/workspace/villa-view/texturing-note.md`. Per the owner's explicit instruction it is placed at FULL FIDELITY — no decimation or compression. The GLB's numeric space is the 3DS centimetre values; the ×0.01 metre normalisation lives in the placement data (`apps/console/src/features/world/VillaEstate.tsx`), the geometry bytes are untouched.
+
+Placement: true size 54.00 m (X) × 13.38 m tall × 110.79 m (Z) — too large for any bazaar block (the street grid leaves no street-free run over ~55 m), so the estate stands on its own plot slab beyond the north rim at (0, 0.2, 252), rotated π so its forecourt faces the city. Since the dam pass (`bridge_villa_dam.py`, 2026-11-23) it is a visitable landmark place: the south link bridge deck and forecourt are in the resident collision set and baked navmesh; the house itself is one collision solid, no interior. Source/conversion details are recorded in `assets/villa.json`.
+
+### Scandi Hawk ground-floor pilot
+
+- [Hawk Lane Scandinavian Style House](https://sketchfab.com/3d-models/hawk-lane-scandinavian-style-house-8d8a31fcca314f9cb334b04468f3d926) by Azimuth Design, CC-BY 4.0. Split into a street shell and on-demand fittings, with a door opening and revised floor material.
+- [Modern Sofa](https://sketchfab.com/3d-models/modern-sofa-ac92f6e97eaa43c4ad6cb8f7c65ac43f) by 3dimentionalben, [Carpet](https://sketchfab.com/3d-models/carpet-3e861135a1b742779f14e2f1bfa43072) by Hannah Sapiee, and [Pendente Mantra 30467](https://sketchfab.com/3d-models/pendente-mantra-30467-930a3ee08ca948c2abc70764de6bb8cc) by Homak, CC-BY 4.0. Rescaled and combined into the room library.
+- Poly Haven CC0 assets [Laminate Floor 02](https://polyhaven.com/a/laminate_floor_02), [Coffee Table Round 01](https://polyhaven.com/a/coffee_table_round_01), [Side Table 01](https://polyhaven.com/a/side_table_01), [Ceramic Vase 01](https://polyhaven.com/a/ceramic_vase_01), and [Potted Plant 04](https://polyhaven.com/a/potted_plant_04). Embedded, converted for glTF, and resized for browser use.
+- [Bar Chair Round 01](https://polyhaven.com/a/bar_chair_round_01), Poly Haven CC0. Two instances furnish the Scandi Hawk breakfast counter.
+- [Vintage Day Bed](https://polyhaven.com/a/vintage_day_bed), [Painted Wooden Nightstand](https://polyhaven.com/a/painted_wooden_nightstand), and [Modern Ceiling Lamp 01](https://polyhaven.com/a/modern_ceiling_lamp_01), Poly Haven CC0. Resized and embedded in Scandi Hawk's room library for the south loft.
+
+### Market Hall interior
+
+- The hall interior reuses Poly Haven's [Wooden Crate 01](https://polyhaven.com/a/wooden_crate_01) by James Ray Cock and [Potted Plant 02](https://polyhaven.com/a/potted_plant_02) by Rico Cilliers, both CC0, from the existing City 3 library. The fitted stalls, stock, checkout terminal, tables, floor and frames are generated by `market_hall_mesh.py`.
+
+## Hawk Lane trail and waterfront
+
+| Asset | Creator | License | Source |
+|---|---|---|---|
+| Rock 09 | Jenelle van Heerden | CC0 | https://polyhaven.com/a/rock_09 |
+| Namaqualand Stones 01 | Greg Zaal (photography), Jenelle van Heerden (modeling) | CC0 | https://polyhaven.com/a/namaqualand_stones_01 |
+| Wooden Crate 01 | James Ray Cock | CC0 | https://polyhaven.com/a/wooden_crate_01 |
+
+The trail uses three fitted scan variants. The waterfront stack uses the
+full textured crate model. The streamed district retains the 1K base-color,
+normal and roughness maps for all three assets.
+
+The waterfront overlook uses [Oak Wood Planks](https://polyhaven.com/a/oak_wood_planks)
+by Dimitrios Savva and [Metal Trash Can](https://polyhaven.com/a/metal_trash_can)
+by GurJas Studios, both CC0. The clean can and handles are retained, with
+the source lid fitted over the rim.
+
+### Plaza fountain rebuild
+
+- The coping and bronze nozzles are original procedural geometry from
+  `fountain_architecture.py`. The stone finish reuses Poly Haven’s
+  [White Plaster 02](https://polyhaven.com/a/white_plaster_02) CC0 color and normal
+  maps already vendored for the Bazaar facades.
+- Clock tower island paving uses Poly Haven’s [Marble Mosaic Tiles](https://polyhaven.com/a/marble_mosaic_tiles) CC0 color and normal maps from the existing floor library.
+
+### Bazaar stalls
+
+Two market stalls replace the single low-poly stall mesh (80 instances) in the bazaar
+plaza. Both are by **Uğur Yakışık**, CC-BY 4.0, from the *Medieval Market Stall Asset*
+set; geometry is decimated (2,599 and 1,700 tris), the embedded ground plane and the
+normal/roughness maps are dropped, and base colour is capped at 256 px by
+`tools/city3/stall_assets.py`. See `docs/procedural-city/29-bazaar-stalls.md`.
+
+| variant | asset | source | licence |
+|---|---|---|---|
+| A (cloth canopy, produce trays) | Medieval Market Stall Asset Model 1/4 | https://sketchfab.com/3d-models/ee541c999b8a419ebc540d9461b2f693 | CC-BY 4.0 |
+| B (wooden counter, pottery) | Medieval Market Stall Asset 4/4 | https://sketchfab.com/3d-models/cb20f7fb78f84347a1bb3b72403c9944 | CC-BY 4.0 |
+
+## Real trees (tools/city3/assets/trees, bridge_real_trees.py)
+
+Sketchfab downloads, normalised by `trees_normalise.py`, rebuilt by `trees_kit.py` (base colour only, KTX2 512 px). CC-BY: credit kept here.
+
+| Kit file | Title | Author | License | Source |
+|---|---|---|---|---|
+| birch_11.glb | Birch | augro77 | CC Attribution | https://sketchfab.com/3d-models/b9b77a4301d4412db5182340972468e0 |
+| birch_tree_4.glb | Birch tree | evolveduk | CC Attribution | https://sketchfab.com/3d-models/aa842dffd9654d33b8b91170ce83c172 |
+| elm_tree_25.glb | Elm tree | evolveduk | CC Attribution | https://sketchfab.com/3d-models/f36443d3e59946bfa38b3f5cb90ea5fa |
+| elm_tree_29.glb | Elm Tree | mhuang97 | CC Attribution | https://sketchfab.com/3d-models/cf70c356a8a54df8a007ec74be0241ab |
+| fir_tree_99.glb | Fir tree | intice184 | CC Attribution | https://sketchfab.com/3d-models/0965de5def1342cd8b8b1a0fa5643e27 |
+| japanese_cherry_tree_low_pol_13.glb | Japanese Cherry Tree (low-Poly) | Sereib | CC Attribution | https://sketchfab.com/3d-models/7c9e7c4e971f4953b06faf300cbb1209 |
+| japanese_cherry_tree_medium__14.glb | Japanese Cherry Tree (medium-Poly) | Sereib | CC Attribution | https://sketchfab.com/3d-models/e0306a4402b44fa08f55aa58518dcb9c |
+| larch_tree_101.glb | Larch tree | intice184 | CC Attribution | https://sketchfab.com/3d-models/d027dae8c92544d79b946edcea98deca |
+| oak_tree_66.glb | Oak tree | greg-l | CC Attribution | https://sketchfab.com/3d-models/3dc59560f2d24345bdbe65c44636453b |
+| poplar_tree_hight_texture_lo_106.glb | POPLAR TREE - HIGHT TEXTURE LOW-POLY MODEL | evseevdaniil0011 | CC Attribution | https://sketchfab.com/3d-models/ec7c1d301bbc43dca5fe5f0650148d13 |
+| realistic_hd_blue_jacaranda__40.glb | Realistic HD Blue jacaranda (21/40) | PlantCatalog | CC Attribution | https://sketchfab.com/3d-models/be7c522d859a4ba4b28b64dc2715b976 |
+| realistic_hd_blue_jacaranda__41.glb | Realistic HD Blue jacaranda (6/40) | PlantCatalog | CC Attribution | https://sketchfab.com/3d-models/f2c237c1669f4af1bd32ff6986942946 |
+| realistic_hd_blue_jacaranda__44.glb | Realistic HD Blue jacaranda (26/40) | PlantCatalog | CC Attribution | https://sketchfab.com/3d-models/ed24ef4783964f62b161d765b0955375 |
+| realistic_hd_blue_jacaranda__46.glb | Realistic HD Blue jacaranda (11/40) | PlantCatalog | CC Attribution | https://sketchfab.com/3d-models/9c3af078d6c54ed4818ac11fec5b34b1 |
+| sakura_121.glb | Sakura | CubeModeller | CC Attribution | https://sketchfab.com/3d-models/1c11b84612a247d59af523ef86c96d52 |
+| sakura_tree_01_low_poly_mode_114.glb | Sakura Tree 01 - Low Poly Model | thejogoss9 | CC Attribution | https://sketchfab.com/3d-models/147ae7d0d332456a99ec6195e9b0cd4f |
+| spruce_tree_98.glb | Spruce tree | intice184 | CC Attribution | https://sketchfab.com/3d-models/7a5db417827244d98827459bce0cc944 |
+| willow_125.glb | Willow | evolveduk | CC Attribution | https://sketchfab.com/3d-models/422de2372f3d46dfb314a0cd5da512fe |
+
+### Movable apple pilot
+
+- `apps/console/public/assets/props/market-apple.glb` — [Food Apple 01](https://polyhaven.com/a/food_apple_01) by Oliver Harries, CC0. Packed from the 1k glTF with its original textures, centred at the grip model origin and sized to 44 mm on the source rig. The runtime scales it with Remy’s cast scale.
+
+### Stall bottles and fruit (scanned, CC0)
+
+Built into `tools/city3/assets/stall_scanned/kit.glb` by `tools/city3/stall_scanned_kit.py`.
+
+| Asset | Source | Licence | Used as |
+|---|---|---|---|
+| wine_bottles_01 | https://polyhaven.com/a/wine_bottles_01 | CC0 | `inst_goods_bottles_*` |
+| food_pears_asian_01 | https://polyhaven.com/a/food_pears_asian_01 | CC0 | `inst_goods_mound_pears` |
+| food_pomegranate_01 | https://polyhaven.com/a/food_pomegranate_01 | CC0 | `inst_goods_mound_plums` |
+| bananas | https://polyhaven.com/a/bananas | CC0 | `inst_goods_mound_lemons` |

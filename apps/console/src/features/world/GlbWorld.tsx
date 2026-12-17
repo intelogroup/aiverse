@@ -4,15 +4,17 @@ import { TeaElevatorController } from "./teaElevator";
 import { VerseRecorder } from "./VerseRecorder";
 import { VerseShare } from "./VerseShare";
 import { ToyProps } from "./ToyProps";
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Suspense, use, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Canvas } from "@react-three/fiber";
 import { OrbitControls, useGLTF } from "@react-three/drei";
 import * as THREE from "three";
 import { DistrictWorld } from "./DistrictWorld";
+import { meshoptReady } from "./gltfExtensions";
 import { SplatTrial } from "./SplatTrial";
 import { TILES, CORE_TILE_URL } from "./tilesMode";
 import { coreTexturesPending, subscribeCoreTextures, CORE_TEXTURES_HOLD_MS } from "./coreTextures";
 import { BazaarLife, type BazaarFigureTap } from "./BazaarLife";
+import { VillaEstate } from "./VillaEstate";
 import { MiraResident } from "./MiraResident";
 import { mobileShell, spawnRequestForPoint, spawnRequestForRoom, type WalkSpawnRequest } from "./mobileShell";
 import { TeaBartender } from "./TeaBartender";
@@ -23,8 +25,11 @@ import { InteractHighlight, TouchTapPicker, TouchWalkLayer, useTouchUi, type Tap
 import { ScoutAgent } from "./ScoutAgent";
 import { RemoteCast } from "./RemoteCast";
 import { OwnerFollowCam } from "./OwnerFollowCam";
+import { CameraFocus } from "./CameraFocus";
 import { pickOwnBody, type RosterBody } from "./ownerFollow";
 import { RemoteBodies } from "./remoteFrames";
+import { hudBridge } from "./hud/hudBridge";
+import { hop, resolveTarget, spectatable } from "./spectate";
 import { WalkClipOverride, type WalkFrameInfo } from "./walkOverride";
 import { SoundDirector } from "./soundDirector";
 import { VOICE_BARTENDER, benchPhonon, engineInfo, openSpeechStream, phononWarmth, synthLine, warmPhonon } from "./phononTts";
@@ -46,10 +51,12 @@ import { WalkColliders } from "./walkColliders";
 import { TEA_BLOCKER_BOX, TeaDoorController } from "./teaDoor";
 import { InteractController } from "./interactables";
 import { InteractTicker } from "./InteractTicker";
+import { HouseDoors } from "./HouseDoorLeaf";
 import { TeaDoorLeaf, TeaDoorTicker } from "./TeaDoorLeaf";
 import { TEA_FLOORS } from "./teaBuilding";
 import { ClipCutaway, InteriorStreamer, useCity3Rooms } from "./glbInteriors";
-import { KeyLight, ShadowTagger, StageEnvironment } from "./glbStage";
+import { KeyLight, ShadowTagger, StageEnvironment, InteriorLightRig, interiorLookWanted } from "./glbStage";
+import { PostFx, postFxWanted } from "./postFx";
 import { FpsTracker, QualityDriver, TouchFpsCap } from "./glbPerf";
 import { PresentedSignal, ShellPaBanner, WalkHudPanel, WorldLoadOverlay, soundDebugSurface } from "./glbHud";
 import { FigureFlyRig } from "./glbCamera";
@@ -91,7 +98,29 @@ function useCoreTexturesReady(mounted: boolean): boolean {
   return mounted && (!pending || expired);
 }
 
-export function GlbWorld({ ownerAgentNames }: { /** Names of the signed-in owner's agents (empty for a visitor). With one in the world, the camera lands on it. */ ownerAgentNames?: readonly string[] } = {}) {
+/** ?spawn=x,z[,faceX,faceZ] — QA/debug drop point for the walker (screenshot one interior without walking there). */
+function spawnFromUrl(): WalkSpawnRequest | null {
+  const raw = new URLSearchParams(window.location.search).get("spawn");
+  if (!raw) return null;
+  const [x, z, fx, fz] = raw.split(",").map(Number);
+  if (!Number.isFinite(x) || !Number.isFinite(z)) return null;
+  return { x, z, faceX: Number.isFinite(fx) ? fx : x, faceZ: Number.isFinite(fz) ? fz : z - 2 };
+}
+
+/** AIVERSE-2: nothing in the world subtree may start a GLB parse until the meshopt decoder's
+ *  WASM is ready — a parse inside the readiness window throws "setMeshoptDecoder must be
+ *  called before loading compressed files" even though the decoder was set (see
+ *  gltfExtensions.meshoptReady). Suspends on that one memoized promise; the enclosing
+ *  Suspense boundary already renders nothing while the resident tile loads, so the gate
+ *  adds no new visual state. Covers the resident core tile (DistrictWorld's useGLTF),
+ *  DistrictWorld's streaming loader (its loads run in effects after this mount), and the
+ *  tea-house components that load the same asset inside this boundary. */
+function MeshoptReadinessGate({ children }: { children: ReactNode }) {
+  use(meshoptReady());
+  return <>{children}</>;
+}
+
+export function GlbWorld({ ownerAgentNames, hud = false }: { /** Names of the signed-in owner's agents (empty for a visitor). With one in the world, the camera lands on it. */ ownerAgentNames?: readonly string[]; /** Field HUD on: publish to hudBridge and hide the chrome the HUD replaces. */ hud?: boolean } = {}) {
   // City 3 is the only world: the Agora was deleted 2026-11-08 (Jim's
   // order — a planned lobby will bring back world navigation later).
   // Any ?world= value, stale or current, lands here.
@@ -126,7 +155,10 @@ export function GlbWorld({ ownerAgentNames }: { /** Names of the signed-in owner
       (window as unknown as Record<string, unknown>).__quality = qualityStore;
     }
   }, []);
-  const walkSpawnRef = useRef<WalkSpawnRequest | null>(null);
+  // QA hook: ?spawn=x,z[,faceX,faceZ] drops the walker at a point on its first spawn. Initialised in the ref's
+  // constructor, not an effect: CityWalker is a child, so its effects run BEFORE this component's and would consume
+  // an empty ref and spawn at the plaza.
+  const walkSpawnRef = useRef<WalkSpawnRequest | null>(spawnFromUrl());
   const figureFlyRef = useRef<{ x: number; z: number } | null>(null);
   const [figureCard, setFigureCard] = useState<BazaarFigureTap | null>(null);
   const walkToPoint = (x: number, z: number) => {
@@ -174,23 +206,62 @@ export function GlbWorld({ ownerAgentNames }: { /** Names of the signed-in owner
   // An owner with agents always gets the stream (nothing to land on otherwise); visitors keep the flag-only default.
   const ownerKey = (ownerAgentNames ?? []).join("\u0000");
   const ownerNames = useMemo(() => (ownerKey ? ownerKey.split("\u0000") : []), [ownerKey]);
-  const streamOn = streamParam === "1" || (!agentOn && streamParam !== "0" && (import.meta.env.VITE_WORLD_STREAM === "1" || ownerNames.length > 0));
+  // A guest opts in with "Watch" (lazy: passive visitors never open the stream or take a spectator seat).
+  const [watchOn, setWatchOn] = useState(false);
+  const streamOn = streamParam === "1" || (!agentOn && streamParam !== "0" && (import.meta.env.VITE_WORLD_STREAM === "1" || ownerNames.length > 0 || watchOn));
   // The stream's state lives here (RemoteCast draws from it, OwnerFollowCam reads it) so the owner's body can be found by name.
   const remoteBodies = useMemo(() => new RemoteBodies(), []);
   const [ownBody, setOwnBody] = useState<RosterBody | null>(null);
+  // The owned agent picked from the HUD party list; null (or gone from the stream) falls back to the newest.
+  const [followName, setFollowName] = useState<string | null>(null);
+  // Names present now (spectator picker); refreshed by the same poll.
+  const [present, setPresent] = useState<string[]>([]);
   useEffect(() => {
-    if (!streamOn || ownerNames.length === 0) {
+    if (!streamOn) {
       setOwnBody(null);
+      setPresent([]);
       return;
     }
+    let goneAt = 0;
     const look = () => {
-      const b = pickOwnBody(remoteBodies.list(), ownerNames);
-      setOwnBody((prev) => (prev?.n === b?.n && prev?.name === b?.name ? prev : b));
+      const bodies = remoteBodies.list();
+      const b = resolveTarget(bodies, followName, ownerNames);
+      const names = spectatable(bodies).map((x) => x.name);
+      setPresent((prev) => (prev.length === names.length && prev.every((x, i) => x === names[i]) ? prev : names));
+      setOwnBody((prev) => {
+        // A body that climbs into a car leaves the roster; OwnerFollowCam trails the car by position, so hold the target a few seconds.
+        if (!b && prev) {
+          goneAt ||= Date.now();
+          if (Date.now() - goneAt < 4000) return prev;
+        } else goneAt = 0;
+        return prev?.n === b?.n && prev?.name === b?.name ? prev : b;
+      });
     };
     look();
     const id = window.setInterval(look, 400);
     return () => window.clearInterval(id);
-  }, [streamOn, ownerNames, remoteBodies]);
+  }, [streamOn, ownerNames, remoteBodies, followName]);
+  const hopTo = useCallback((dir: 1 | -1) => {
+    const b = hop(remoteBodies.list(), ownBody?.name ?? followName, dir);
+    if (!b) return;
+    followAuto.current = false;
+    setFollowName(b.name);
+    setFollowing(true);
+  }, [remoteBodies, ownBody, followName]);
+  // Stop watching: drop the chosen body and the follow camera; the default spectator camera stays. followAuto stays off so
+  // the owner's auto-landing does not pull the camera straight back.
+  // Clearing ownBody too: the poll's grace hold would otherwise keep the stopped body for a few seconds.
+  const stopWatching = useCallback(() => {
+    followAuto.current = false;
+    setFollowName(null);
+    setOwnBody(null);
+    setFollowing(false);
+  }, []);
+  // The HUD registers once (its effect has [hud] deps), so it reaches the latest hop through a ref.
+  const hopRef = useRef(hopTo);
+  useEffect(() => {
+    hopRef.current = hopTo;
+  });
   // Follow the owner's agent (third person). Lands there once per visit, unless the user already moved the camera or came by a
   // walk/agent deep link; any drag/pinch/wheel on the world hands the camera back (OwnerFollowCam fires onTakeOver).
   const [following, setFollowing] = useState(false);
@@ -352,6 +423,51 @@ export function GlbWorld({ ownerAgentNames }: { /** Names of the signed-in owner
     return () => window.clearInterval(id);
   }, []);
   const walking = camMode !== "wide";
+  const focusRef = useRef<{ x: number; z: number } | null>(null);
+  const setFocus = useCallback((p: { x: number; z: number }) => { focusRef.current = p; }, []);
+  const plates = useMemo(() => new Set(ownerNames), [ownerNames]);
+  useEffect(() => {
+    if (!hud) return;
+    return hudBridge.register({
+      follow: (name) => {
+        followAuto.current = false;
+        setFollowName(name);
+        setCamMode("wide");
+        setFollowing(true);
+      },
+      toggleFollow: () => {
+        followAuto.current = false;
+        setFollowing((f) => !f);
+      },
+      hop: (dir) => hopRef.current(dir),
+      stop: stopWatching,
+      walk: () => setCamMode("ride"),
+      bodies: () => {
+        const t = remoteBodies.renderTime(performance.now() / 1000);
+        if (t === null) return [];
+        return remoteBodies.list().flatMap((b) => {
+          const p = remoteBodies.sample(b.n, t);
+          return p ? [{ name: b.name, x: p.x, z: p.z }] : [];
+        });
+      },
+      focus: () => focusRef.current,
+      root: rootRef,
+    });
+  }, [hud, remoteBodies]);
+  useEffect(() => {
+    if (!hud) return;
+    const publish = () =>
+      hudBridge.publish({
+        walking,
+        following,
+        followName: ownBody?.name ?? null,
+        present: spectatable(remoteBodies.list()).map((b) => b.name),
+        says: remoteBodies.says,
+      });
+    publish();
+    const id = window.setInterval(publish, 400);
+    return () => window.clearInterval(id);
+  }, [hud, walking, following, ownBody, remoteBodies]);
   // Mobile Phase 2: register this world's Places with the shell bridge
   // while City 3 is on stage (WorldView's Places sheet reads them),
   // and tell the shell when a touch walk owns the screen so the tab
@@ -614,14 +730,15 @@ export function GlbWorld({ ownerAgentNames }: { /** Names of the signed-in owner
   // where it stands; heroFocus (a UI fly-to) also ends it.
   useEffect(() => {
     if (!ownBody) {
-      setFollowing(false);
+      // A spectator's chosen body that left the roster (car ride, visit over): keep the follow armed, the camera resumes when it is back.
+      if (!followName) setFollowing(false);
       return;
     }
     if (followAuto.current && worldPresented && !walkLink && !agentOn && camMode === "wide" && !heroFocus) {
       followAuto.current = false;
       setFollowing(true);
     }
-  }, [ownBody, worldPresented, walkLink, agentOn, camMode, heroFocus]);
+  }, [ownBody, followName, worldPresented, walkLink, agentOn, camMode, heroFocus]);
   useEffect(() => {
     if (heroFocus || camMode !== "wide") setFollowing(false);
   }, [heroFocus, camMode]);
@@ -651,7 +768,30 @@ export function GlbWorld({ ownerAgentNames }: { /** Names of the signed-in owner
       onPointerDownCapture={(e) => { if (e.target instanceof HTMLCanvasElement) followAuto.current = false; }}
       onWheelCapture={(e) => { if (e.target instanceof HTMLCanvasElement) followAuto.current = false; }}
     >
-      {ownBody && !agentOn && !walking ? (
+      {!hud && !agentOn && !walking && !streamOn && streamParam !== "0" ? (
+        <button type="button" className="w-follow-chip" data-testid="watch-chip" onClick={() => setWatchOn(true)}>
+          Watch the verse
+        </button>
+      ) : null}
+      {!hud && streamOn && present.length > 0 && !agentOn && !walking ? (
+        <div className="w-spectate" data-testid="spectate-bar">
+          <button type="button" aria-label="Previous body" data-testid="hop-prev" onClick={() => hopTo(-1)}>‹</button>
+          <select
+            aria-label="Follow a body"
+            data-testid="spectate-select"
+            value={ownBody?.name ?? ""}
+            onChange={(e) => { if (e.target.value) { followAuto.current = false; setFollowName(e.target.value); setFollowing(true); } }}
+          >
+            <option value="">Pick a body…</option>
+            {present.map((n) => <option key={n} value={n}>{n}</option>)}
+          </select>
+          <button type="button" aria-label="Next body" data-testid="hop-next" onClick={() => hopTo(1)}>›</button>
+          {followName ? (
+            <button type="button" aria-label="Stop watching" data-testid="spectate-stop" onClick={stopWatching}>Stop watching</button>
+          ) : null}
+        </div>
+      ) : null}
+      {!hud && ownBody && !agentOn && !walking ? (
         <button
           type="button"
           className={following ? "w-follow-chip active" : "w-follow-chip"}
@@ -679,13 +819,18 @@ export function GlbWorld({ ownerAgentNames }: { /** Names of the signed-in owner
         </button>
       ) : null}
       {/* One stack, top-right: Share and Record no longer sit on top of each other or the phone tab bar. */}
-      <div className="w-tools">
-        <VerseRecorder root={rootRef} />
-        <VerseShare root={rootRef} />
-        <button type="button" className="w-fullview-btn" data-testid="full-view" onClick={() => setFullView((v) => !v)}>
-          {fullView ? "Exit full view" : "Full view"}
-        </button>
-      </div>
+      {/* The desktop HUD has Record and Share in its hotbar; the phone layout keeps this stack. */}
+      {hud && !touchUi ? null : (
+        <div className="w-tools">
+          <VerseRecorder root={rootRef} />
+          <VerseShare root={rootRef} />
+          {hud ? null : (
+            <button type="button" className="w-fullview-btn" data-testid="full-view" onClick={() => setFullView((v) => !v)}>
+              {fullView ? "Exit full view" : "Full view"}
+            </button>
+          )}
+        </div>
+      )}
       {perfOn ? <PerfOverlay /> : null}
       <TeaElevatorHud controller={elevator} frame={walkFrameRef} walking={walking} walk={walkColliders} />
       {glSupported ? (
@@ -717,10 +862,12 @@ export function GlbWorld({ ownerAgentNames }: { /** Names of the signed-in owner
         <StageEnvironment />
         <KeyLight lightRef={keyLightRef} />
         <ShadowTagger />
+        {!touchUi && !agentOn && postFxWanted(window.location.search) ? <PostFx /> : null}
         {touchUi ? <FpsTracker meterRef={fpsMeterRef} /> : null}
         {touchUi && !noLimits ? <QualityDriver meterRef={fpsMeterRef} /> : null}
         {touchUi && !agentOn && !noLimits ? <TouchFpsCap /> : null}
         <Suspense fallback={null}>
+          <MeshoptReadinessGate>
           <PresentedSignal onPresented={markPresented} />
           <DistrictWorld residentUrl={CITY3_URL} light={keyLightRef} collide={camMode === "wide" && !following && !(heroFocus?.id === "tea" && teaFloor === null)} meshesRef={colliderMeshesRef} walk={walkColliders} streamCap={touchUi ? 2 : undefined} interact={interactRef.current ?? undefined} />
           {/* Splat-in-verse trial: renders nothing unless ?splat=1|1m (see SplatTrial.tsx). */}
@@ -729,10 +876,12 @@ export function GlbWorld({ ownerAgentNames }: { /** Names of the signed-in owner
               <TeaElevator controller={elevator} walk={walkColliders} url={CITY3_URL} frame={walkFrameRef} getDirector={() => soundRef.current} />
               <ClipCutaway rooms={city3Rooms} focus={heroFocus} teaFloor={teaFloor} walking={walking} />
               <InteriorStreamer rooms={city3Rooms} walk={walkColliders} interact={interactRef.current} />
+              <HouseDoors rooms={city3Rooms} walk={walkColliders} frame={walkFrameRef} walking={walking} />
               <TeaDoorLeaf controller={teaDoorRef.current} />
               {!agentOn ? <TeaDoorTicker controller={teaDoorRef.current} /> : null}
               {!agentOn ? <InteractTicker controller={interactRef.current} /> : null}
           </>
+          </MeshoptReadinessGate>
         </Suspense>
         {/* Figures stream in on their own boundaries: a character model (animation-heavy, parsed on the main thread) must not hold the whole world back. */}
         <Suspense fallback={null}>
@@ -761,6 +910,7 @@ export function GlbWorld({ ownerAgentNames }: { /** Names of the signed-in owner
                 longPressRef={longPressRef}
               />
               <TeaBartender visitors={[botPosRef, scoutPosRef]} walk={walkColliders} getDirector={() => soundRef.current} />
+              <VillaEstate />
               <MiraResident walk={walkColliders} visitNonce={miraVisitNonce} />
           </>
         </Suspense>
@@ -795,8 +945,9 @@ export function GlbWorld({ ownerAgentNames }: { /** Names of the signed-in owner
           {agentOn ? (
             <ScoutAgent getMeshes={getColliderMeshes} walk={walkColliders} rooms={city3Rooms} door={teaDoorRef.current} positionRef={scoutPosRef} interact={interactRef.current} spawn={agentPair ? [-22.9, -68, 0] : undefined} />
           ) : null}
-          {streamOn ? <RemoteCast walk={walkColliders} bodies={remoteBodies} /> : null}
-          {following && ownBody ? <OwnerFollowCam bodies={remoteBodies} n={ownBody.n} onTakeOver={takeOver} /> : null}
+          {streamOn ? <RemoteCast walk={walkColliders} bodies={remoteBodies} plates={hud && !agentOn ? plates : undefined} /> : null}
+          {hud ? <CameraFocus onFocus={setFocus} /> : null}
+          {following && ownBody ? <OwnerFollowCam key={ownBody.n} bodies={remoteBodies} n={ownBody.n} onTakeOver={takeOver} /> : null}
           {agentPair ? (
             <ScoutAgent actorId="scout-peer" primary={false} spawn={[-22.9, -64, Math.PI]}
               getMeshes={getColliderMeshes} walk={walkColliders} rooms={city3Rooms} door={teaDoorRef.current} interact={interactRef.current} />
@@ -816,6 +967,9 @@ export function GlbWorld({ ownerAgentNames }: { /** Names of the signed-in owner
           maxDistance={1100}
         />
         {perfOn || rumOn ? <PerfProbe rum={rumOn} /> : null}
+        {/* After DistrictWorld (above) so its useFrame runs after the 0.25 s theme tick and the
+            interior profile wins while the player is inside a room. Writes nothing outdoors. */}
+        <InteriorLightRig lightRef={keyLightRef} rooms={city3Rooms} enabled={interiorLookWanted(window.location.search)} posRef={botPosRef} />
       </Canvas>
       ) : null}
       {soundRef.current ? (
@@ -883,7 +1037,7 @@ export function GlbWorld({ ownerAgentNames }: { /** Names of the signed-in owner
           </div>
         </div>
       ) : null}
-      {!(walking && touchUi) ? (
+      {!(walking && touchUi) && !(hud && !walking && !touchUi) ? (
         <div className="w-glb-toggle w-glb-walk" role="group" aria-label="Walk City 3">
           {walking ? (
             <>

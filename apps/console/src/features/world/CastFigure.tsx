@@ -1,3 +1,8 @@
+import type { AppleBody } from "@aiverse/world-sim/movableProps";
+import { STALL_BOTTLE_LIP, STALL_CONSUMABLES, STALL_FINISH_S, STALL_LOWER_S, STALL_MOUTH_S, STALL_PICKUP_S, STALL_RETURN_S, bottleTilt, stallEase, type StallConsumableId } from "@aiverse/world-sim/stallConsumables";
+import { APPLE_CARRY_ROTATIONS, appleGripOffset, type appleMotion } from "./appleGrip";
+import { ArmReach, dipWithLegs, reachWeight } from "./armReach";
+import { makeStallHandGrip, stallBottleAxis, stallGripOffset, stallTableReach } from "./stallHandGrip";
 import { useEffect, useMemo, useRef, type RefObject } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import { useGLTF } from "@react-three/drei";
@@ -11,7 +16,7 @@ import { BODY_CAST, sitClipForPhase, type BodyDef } from "./bodies";
 import { CLIP_CATALOG, clipDef, clipTesterYield, type ClipTestState } from "./clips";
 import { approach, cycleRateFor, gaitTargets, runTimeForWalkPhase, type GaitSpec } from "./gait";
 import { clipMinClearance, contactPoints, groundingOffset, rootMotionDelta, soleClearance } from "./grounding";
-import { FootLock, footLockEnabled } from "./footLock";
+import { FootLock, findLegs, footLockEnabled } from "./footLock";
 import { createFootContactShadows } from "./contactShadow";
 import { applyDissolve, createDissolveDepthMaterial, type Dissolve } from "./dissolve";
 
@@ -110,7 +115,11 @@ export function CastFigure({
   playingClipRef,
   renderedReadyRef,
   dissolve,
+  applePose,
+  stallPose,
 }: {
+  stallPose?: () => { id: StallConsumableId; time: number } | null;
+  applePose?: () => { motion: ReturnType<typeof appleMotion>; held: boolean };
   /**
    * Dissolve (dissolve.ts): when the driver supplies one (RemoteCast, for
    * server bodies), this figure's materials are cloned per figure and
@@ -179,6 +188,20 @@ export function CastFigure({
     s.scale.setScalar(bodyScale);
     return s;
   }, [gltf, bodyScale]);
+
+  const armReach = useMemo(() => ArmReach.find(scene), [scene]);
+  const hasStallPose = Boolean(stallPose);
+  const stallHand = useMemo(() => hasStallPose ? makeStallHandGrip(scene, gltf.animations, body.id as AppleBody, body.clips.idle) : null,
+    [hasStallPose, scene, gltf.animations, body.id, body.clips.idle]);
+  const bottleAim = useMemo(() => {
+    const localAxis = stallBottleAxis(body.id as AppleBody);
+    return localAxis && { localAxis, worldAxis: new THREE.Vector3() };
+  }, [body.id]);
+  const reachLegs = useMemo(() => findLegs(scene, contactPoints(scene)), [scene]);
+  const carryBones = useMemo(() => body.id === "remy" ? Object.entries(APPLE_CARRY_ROTATIONS).flatMap(([name, q]) => {
+    const bone = scene.getObjectByName(name);
+    return bone ? [{ bone, rotation: new THREE.Quaternion(...q) }] : [];
+  }) : [], [body.id, scene]);
 
   // Paint this figure in its agent color. Materials are shared across
   // clones, so every tinted material is cloned first. Body parts take the
@@ -295,6 +318,10 @@ export function CastFigure({
   useEffect(() => () => contactShadows.dispose(), [contactShadows]);
   const rmDelta = useRef(new THREE.Vector3());
   const hipsWorldTmp = useRef(new THREE.Vector3());
+  const reachGrip = useRef(new THREE.Vector3());
+  const reachTarget = useRef(new THREE.Vector3());
+  const reachPole = useRef(new THREE.Vector3());
+  const stallMouth = useRef(new THREE.Vector3());
 
   // The head bone, for the first-person camera stream (see the
   // headPoseRef prop). Matched by name suffix: Summer's Mixamo rig
@@ -302,13 +329,13 @@ export function CastFigure({
   // `mixamorig:HeadTop_End` (the scalp terminus above it) must NOT
   // match, hence the exact-suffix test rather than a substring.
   const headBone = useMemo(() => {
-    if (!headPoseRef) return null;
+    if (!headPoseRef && !stallPose) return null;
     const matches: THREE.Object3D[] = [];
     scene.traverse((o) => {
       if (o.name.endsWith("Head")) matches.push(o);
     });
     return matches[0] ?? null;
-  }, [scene, headPoseRef]);
+  }, [scene, headPoseRef, !!stallPose]);
   const headWorldTmp = useRef(new THREE.Vector3());
 
   const mixer = useMemo(() => new THREE.AnimationMixer(scene), [scene]);
@@ -586,8 +613,8 @@ export function CastFigure({
       const reverse = f.gait!.reverse;
       const g = gaitTargets(f.speed, gaitSpec);
       const moving = g.walk + g.run;
-      walkWeight.current = approach(walkWeight.current, moving, delta, FADE_S);
-      runMix.current = approach(runMix.current, reverse || moving === 0 ? 0 : g.run / moving, delta, FADE_S);
+      walkWeight.current = moving === 0 ? 0 : approach(walkWeight.current, moving, delta, FADE_S);
+      runMix.current = moving === 0 ? 0 : approach(runMix.current, reverse ? 0 : g.run / moving, delta, FADE_S);
       const weight = walkWeight.current;
       const rm = runMix.current;
       const common = (1 - seated) * (1 - yieldEff);
@@ -621,7 +648,9 @@ export function CastFigure({
       const useBody = ctrl !== null && !testerWalk;
       const target = testerWalk || walking ? 1 : 0;
       const w = walkWeight.current;
-      if (useBody) {
+      if (f?.gait && f.speed === 0 && !testerWalk) {
+        walkWeight.current = 0;
+      } else if (useBody) {
         walkWeight.current = ctrl.walkWeight; // the controller already smooths it by speed
       } else if (w !== target) {
         const step = delta / FADE_S;
@@ -649,7 +678,16 @@ export function CastFigure({
     }
     // The walker clamps its step to 0.1 s; a gait-driven figure's clips advance by the same clamped dt so the
     // cycle stays in step with the travel on slow frames (feet do not run ahead of the body on a hitch).
+    const prop = applePose?.();
+    const activeProp = prop?.motion && testActionRef.current?.getClip().name === prop.motion.clip ? prop.motion : null;
+    if (activeProp && testActionRef.current) {
+      testActionRef.current.paused = true;
+      testActionRef.current.time = Math.min(activeProp.time, testActionRef.current.getClip().duration);
+    }
     mixer.update(gaitOn ? Math.min(delta, 0.1) : delta);
+    if (prop?.held && !activeProp) {
+      for (const { bone, rotation } of carryBones) bone.quaternion.copy(rotation);
+    }
     if (renderedReadyRef) renderedReadyRef.current = true;
     if (playingClipRef) {
       const action = testActionRef.current;
@@ -702,6 +740,59 @@ export function CastFigure({
         drop = drop * seated + ground * (1 - seated);
       }
       grp.position.y = baseY - drop;
+    }
+    // The ground curve is Remy's; other measured bodies ground on their live sole clearance.
+    if (activeProp && body.id === "remy") grp.position.y = baseY - fit.lift + activeProp.ground * bodyScale;
+    else if (activeProp && contacts.length > 0) grp.position.y = baseY - groundingOffset(soleClearance(contacts, scene), runMin, 0) * bodyScale;
+    // Close the last centimetres between the clip's hand and the apple around contact (each body's reach differs).
+    const reachW = activeProp && armReach ? reachWeight(activeProp.time, activeProp.contact) : 0;
+    if (activeProp && armReach && reachW > 0) {
+      grp.updateMatrixWorld(true);
+      const grip = appleGripOffset(body.id as AppleBody, armReach.handWorldScale(), reachGrip.current);
+      const target = reachTarget.current.set(...activeProp.target);
+      // A body whose clip hand stops short of the apple bends its knees for the rest, feet planted.
+      dipWithLegs(grp, reachLegs, armReach.dipNeeded(grip, target) * reachW, reachPole.current.set(0, 0, 1).applyQuaternion(grp.quaternion));
+      armReach.update(grip, target, reachW, reachPole.current.set(0, 0, -1).applyQuaternion(grp.quaternion));
+    }
+    const stall = stallPose?.();
+    if (stall && armReach && headBone) {
+      const { id, time } = stall;
+      const fruit = id === "stall-apple";
+      const lowerAt = fruit ? STALL_MOUTH_S + 0.13 : STALL_LOWER_S;
+      const afterReturn = fruit ? 0 : stallEase((time - STALL_RETURN_S) / (STALL_FINISH_S - STALL_RETURN_S));
+      const weight = time < STALL_PICKUP_S ? stallEase(time / STALL_PICKUP_S)
+        : fruit && time > lowerAt ? 1 - stallEase((time - lowerAt) / 0.8)
+        : 1 - afterReturn;
+      if (weight > 0) {
+        stallHand?.(id, time);
+        grp.updateMatrixWorld(true);
+        const grip = stallGripOffset(id, body.id as AppleBody, armReach.handWorldScale(), reachGrip.current);
+        const mouth = headBone.getWorldPosition(stallMouth.current);
+        // The head joint is at the base of the skull. Aim for the front of the lips in the body's frame.
+        mouth.y += fruit ? -0.008 : 0.009;
+        mouth.z += fruit ? 0.145 : 0.096;
+        const orientation = fruit ? undefined : bottleAim;
+        if (!fruit) {
+          const tilt = bottleTilt(time);
+          const y = Math.cos(tilt), z = Math.sin(tilt);
+          orientation?.worldAxis.set(0, y, z);
+          mouth.y -= STALL_BOTTLE_LIP * y;
+          mouth.z -= STALL_BOTTLE_LIP * z;
+        }
+        const raised = stallEase((time - STALL_PICKUP_S) / (STALL_MOUTH_S - STALL_PICKUP_S));
+        const lowered = fruit ? 0 : stallEase((time - lowerAt) / (STALL_RETURN_S - lowerAt));
+        const [x, y, z] = STALL_CONSUMABLES[id].position;
+        const lift = raised * (1 - lowered);
+        const target = reachTarget.current.set(x, y, z).lerp(mouth, lift);
+        const tableReach = stallTableReach(id, body.id as AppleBody);
+        if (tableReach) {
+          const [dip, lean] = tableReach;
+          const atTable = weight * (1 - lift) ** 2;
+          dipWithLegs(grp, reachLegs, dip * atTable, reachPole.current.set(0, 0, 1), lean * atTable);
+        }
+        // Keep the elbow below the wrist for a standing bite or sip. The idle clip can seed a backward bend.
+        armReach.followGrip(grip, target, weight, reachPole.current.set(-0.42, -1, 0.12).normalize(), orientation);
+      }
     }
     // Foot lock (footLock.ts), last of the leg edits: only the City 3 walker's gait path, never while a sit override,
     // a tester clip or the body controller owns the pose (their feet are not travelling over the ground).

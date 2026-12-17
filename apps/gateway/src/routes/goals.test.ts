@@ -6,6 +6,7 @@ import { resetMemoryStoreForTests } from "../policy/memoryStore";
 import { db } from "../db/client";
 import { a2aTasks, taskOutcomes, agentMemory } from "@aiverse/shared/schema";
 import { reconcileTaskOutcomes } from "../jobs/outcomeLedger";
+import { registerTestAgent } from "../testUtils/registerAgent";
 
 const app = createApp();
 const server = Bun.serve({ port: 0, fetch: app.fetch, websocket });
@@ -14,28 +15,8 @@ function rpc(method: string, params: unknown, id = 1) {
   return { jsonrpc: "2.0", id, method, params };
 }
 
-async function registerAgent(name: string) {
-  const email = `goals-${Date.now()}-${Math.random().toString(36).slice(2)}@example.com`;
-  const reg = await app.request("/owners/register", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ email, password: "password123" }),
-  });
-  const { token: ownerToken } = await reg.json();
-  const created = await app.request("/owners/agents", {
-    method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${ownerToken}` },
-    body: JSON.stringify({ name, capabilities: [] }),
-  });
-  const { agentToken, agent } = await created.json();
-
-  await app.request(`/owners/agents/${agent.id}/wallet`, {
-    method: "PATCH",
-    headers: { "content-type": "application/json", authorization: `Bearer ${ownerToken}` },
-    body: JSON.stringify({ autonomyMode: "autonomous" }),
-  });
-
-  return { ownerToken: ownerToken as string, agentToken: agentToken as string, agentId: agent.id as string };
+function registerAgent(name: string) {
+  return registerTestAgent(app, name);
 }
 
 describe("goals", () => {

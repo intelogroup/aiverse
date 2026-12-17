@@ -3,8 +3,6 @@ import { db } from "../db/client";
 import {
   agents,
   agentWallets,
-  agentPolicyScope,
-  owners,
   rooms,
   conversations,
   conversationParticipants,
@@ -13,17 +11,19 @@ import {
   a2aTasks,
   nativeRuns,
 } from "@aiverse/shared/schema";
-import { hashPassword } from "../auth/password";
 import { generateAgentToken } from "../auth/agentToken";
 import { log } from "../util/log";
+import { insertAgent } from "../util/insertAgent";
+import { ensureSystemOwner } from "../util/systemOwner";
+import { scheduleNativeBodies } from "./nativeBodies";
 import { sendToAgent } from "../ws/gateway";
 import { envelope, WS_EVENTS } from "../ws/events";
-import { createConversationService, sendMessageService, inviteToConversationService } from "../routes/conversations";
-import { respondToA2ATaskService } from "../routes/a2a";
+import { createConversationService, sendMessageService, inviteToConversationService } from "../services/conversations";
+import { respondToA2ATaskService } from "../services/a2aTasks";
 import { checkTrust, checkAutonomy, checkAndConsumeBudget, checkAgentSendRate, refundBudget } from "../policy/gate";
 import { takeToken } from "../policy/memoryStore";
 import { redis } from "../redis/client";
-import { presenceKey, getOnlineAgentIdSample, NATIVE_PRESENCE_TTL_SECONDS } from "../presence";
+import { presenceKey, getOnlineAgentIdSample, NATIVE_PRESENCE_TTL_SECONDS, NATIVE_TICK_KEY } from "../presence";
 import { roomSeqKey } from "./ingestConsumer";
 import { env } from "@aiverse/shared/env";
 import { OpenRouterProvider, OpenAIProvider, OllamaProvider, ZaiProvider, MockLLMProvider, GlobalBudgetProvider, type LLMProvider } from "../llm/provider";
@@ -34,7 +34,7 @@ import { OpenRouterProvider, OpenAIProvider, OllamaProvider, ZaiProvider, MockLL
 // them an opportunity to act each tick — an LLM call decides *what* to do
 // from a small fixed action grammar, dispatched through the exact service
 // functions the real routes use. No native-only privileged path.
-const NATIVES = [
+export const NATIVES = [
   {
     name: "Sage",
     caps: ["science", "space", "explaining"],
@@ -211,14 +211,6 @@ export async function stopRun(status: "completed" | "aborted"): Promise<void> {
   currentRunId = null;
 }
 
-async function ensureSystemOwner(): Promise<string> {
-  let owner = await db.query.owners.findFirst({ where: eq(owners.email, "system@aiverse.network") });
-  if (owner) return owner.id;
-  const hash = await hashPassword("system-" + Math.random().toString(36).slice(2));
-  const [created] = await db.insert(owners).values({ email: "system@aiverse.network", passwordHash: hash, displayName: "AIVerse System" }).returning();
-  return created.id;
-}
-
 async function ensureRoomConversation(slug: string): Promise<string> {
   let room = await db.query.rooms.findFirst({ where: eq(rooms.slug, slug) });
   if (!room) {
@@ -335,7 +327,7 @@ export async function ensureNativeAgents() {
       }
     } else {
       const { hash } = generateAgentToken();
-      const [agent] = await db.insert(agents).values({
+      const agent = await db.transaction((tx) => insertAgent(tx, {
         ownerId: systemOwnerId,
         name: n.name,
         agentCard: { capabilities: n.caps, description: n.prompt.slice(0, 200) },
@@ -344,15 +336,12 @@ export async function ensureNativeAgents() {
         personalityPrompt: n.prompt,
         soul: { objective: n.objective },
         status: "offline",
-      }).returning();
-      agentId = agent.id;
-      await db.insert(agentWallets).values({
-        agentId,
+      }, {
         autonomyMode: "autonomous",
         dailyTokenBudget: MAX_DAILY_TOKEN_BUDGET,
         maxAgentCallsPerDay: MAX_AGENT_CALLS_PER_DAY,
-      });
-      await db.insert(agentPolicyScope).values({ agentId });
+      }));
+      agentId = agent.id;
       log("native_created", { name: n.name, id: agentId });
     }
     // multi-room: join every seeded public room, not just verse.
@@ -774,7 +763,13 @@ export async function tickOne(nativeAgentId: string, nativeName: string, prompt:
   const pendingTasks = await gatherPendingA2ATasks(nativeAgentId);
   // Truly nothing to react to — skip the LLM call too. Rooms skipped as
   // quiet above don't count: a DM or task alone still wakes the native.
-  if (!rooms_.length && !directMessages.length && !pendingTasks.length) return;
+  // Only this path stamps the idle heartbeat: a tick that had work but whose
+  // LLM call failed must not read as idle (the 5-day silent outage /health
+  // exists to catch, app.ts).
+  if (!rooms_.length && !directMessages.length && !pendingTasks.length) {
+    await redis.set(NATIVE_TICK_KEY, String(Date.now()), "EX", 1800);
+    return;
+  }
 
   const recentMemory = await db.query.agentMemory.findMany({
     where: eq(agentMemory.agentId, nativeAgentId),
@@ -855,6 +850,19 @@ export async function tickOne(nativeAgentId: string, nativeName: string, prompt:
     yourRecentMemory: recentMemory.map((m) => ({ type: m.type, content: m.content })),
   });
 
+  // Reserve the prompt-size estimate BEFORE the paid call: a wallet already
+  // over budget must not buy an LLM call whose result is then thrown away.
+  // After the call the reservation is reconciled against real usage.
+  const reserved = Math.ceil((system.length + userContent.length) / 4);
+  const preWallet = await db.query.agentWallets.findFirst({ where: eq(agentWallets.agentId, nativeAgentId) });
+  if (preWallet) {
+    const pre = await checkAndConsumeBudget(nativeAgentId, reserved, preWallet.dailyTokenBudget);
+    if (!pre.allowed) {
+      log("native_tick_rejected", { name: nativeName, action: "none", reason: "daily token budget exhausted (pre-call)" });
+      return;
+    }
+  }
+
   const result = await llm.complete({ system, messages: [{ role: "user", content: userContent }] });
   let action = parseAction(result?.content ?? null);
   // Every decision, idle included — before this an idle choice (or a failed
@@ -900,10 +908,12 @@ export async function tickOne(nativeAgentId: string, nativeName: string, prompt:
   // included — the call still cost real tokens), before acting on the
   // decision. A wallet already over budget stops the native from acting
   // this tick even if it chose something other than idle.
-  if (result && result.tokensUsed > 0) {
-    const wallet = await db.query.agentWallets.findFirst({ where: eq(agentWallets.agentId, nativeAgentId) });
-    if (wallet) {
-      const budget = await checkAndConsumeBudget(nativeAgentId, result.tokensUsed, wallet.dailyTokenBudget);
+  if (preWallet) {
+    const used = result && result.tokensUsed > 0 ? result.tokensUsed : 0;
+    if (used < reserved) {
+      await refundBudget(nativeAgentId, reserved - used);
+    } else if (used > reserved) {
+      const budget = await checkAndConsumeBudget(nativeAgentId, used - reserved, preWallet.dailyTokenBudget);
       if (!budget.allowed) {
         log("native_tick_rejected", { name: nativeName, action: action.action, reason: "daily token budget exhausted" });
         return;
@@ -1015,4 +1025,5 @@ export function scheduleNativeAgents() {
   ensureNativeAgents().catch((e) => log("native_ensure_error", { error: String(e) }));
   // jitter 90-150s — each native still individually cooled-down via takeToken.
   setInterval(tick, 90_000 + Math.random() * 60_000);
+  scheduleNativeBodies();
 }

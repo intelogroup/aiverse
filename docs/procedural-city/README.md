@@ -10,6 +10,11 @@ re-deriving it. Written 2026-11-06 at the end of a long build; update it, don't 
 > Terraces district deletion exist only on the unpublished branch `tmp/bazaar-teahouse-sweep`.
 > The sizes quoted in `01-state-and-commands.md` are the 2026-11-06 build session's figures.
 
+> **2026-11-23 update (branch `feat/city3-rebuild`, not on main):** the citadel (8 Kit_shop townhouses) and the civic hall (`Kit_hall0`) are prebuilt CC-BY kits;
+> lots 164-171 are a garden and 60-67 an orchard (`bridge_garden_block.py --block`), after the earlier lido, sports field and park. World GLB 95.3 MB, far LOD
+> 4.98 of 10 MB, every budget cap doubled. `check_plan_vs_glb.py`: 51 real, 178 landscape, 0 shims. After any demolition run `prune_places.py`, rebake the
+> navmesh and rebuild the tiles. Open: 51 Bones market buildings unpolished, ring district not started, citadel kits have no interior rooms.
+
 | File | What it holds |
 |---|---|
 | `01-state-and-commands.md` | What exists, where it lives, how to rebuild/test/verify, current numbers and budgets |
@@ -24,6 +29,9 @@ re-deriving it. Written 2026-11-06 at the end of a long build; update it, don't 
 | `21-tea-house-runtime.md` | Local City 3 integration, floor selection, production stair walking, collision categories and source-preserving asset patch |
 | `22-tea-house-elevator.md` | Proposed elevator mechanics, moving passenger support, dispatch, doors, lifecycle and acceptance gates |
 | `23-world-tiles.md` | Streaming the Bazaar from tiles (the default; `?tiles=0` for the one-file world): build, gates, traps, cold-start numbers, what is still open |
+| `25-placed-houses.md` | Prebuilt houses as streamed districts: houses.sh run order, far stand-ins, rooms, clearing passes, the 2026-11-24 state |
+| `28-world-glb-gates.md` | Local GLB gates (dims, placement, clips, images, UV) in one command: measured parity with the cloud gates, new traps, pinned findings |
+| `29-bazaar-stalls.md` | Replacing the bazaar's single 80-instance stall mesh with two downloaded CC-BY variants: the degenerate-triangle trap, the lantern/roof regression, the meshopt index trap, and where assets may be sourced |
 | `19-easter-eggs.md` | Thirty licensed SciFi eggs across five districts; placement manifest and future hunt integration |
 | `16-mira-resident.md` | Uploaded static character Mira: preparation, placement and source status |
 | `17-drinking-glasses.md` | Uploaded glass replacements, physical rendering, and saved bottle/shader packs |

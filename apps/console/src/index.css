@@ -37,6 +37,23 @@
   --space-4: 16px;
   --space-6: 24px;
   --space-8: 32px;
+  /* Field HUD tokens (DESIGN.md). Panels sit over a bright 3D city, so they
+     are near-opaque; hudTokens.test.ts holds text colours to 4.5:1. */
+  --hud-panel: rgba(15, 21, 40, 0.9);
+  --hud-solid: #0f1528;
+  --hud-well: #070b17;
+  --hud-edge: rgba(242, 231, 203, 0.34);
+  --hud-shadow: 0 4px 0 rgba(5, 8, 18, 0.45);
+  --hud-radius: 12px;
+  --hud-radius-button: 10px;
+  --hud-radius-bar: 7px;
+  --hud-text: #fbf7ec;
+  --hud-dim: #c3cadf;
+  --hud-energy: #5ee07a;
+  --hud-energy-low: #ffb53d;
+  --hud-energy-out: #ff6b5e;
+  --hud-xp: #ffd23f;
+  --hud-other: #8fbcff;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   color-scheme: dark;
 }
@@ -1261,3 +1278,29 @@ input:focus {
 }
 .feed-error-attention { border-color: var(--attention); }
 @media (max-width: 900px) { .verse-layout { grid-template-columns: 1fr; } }
+
+/* Desktop lobby (docs/LOBBY-SPEC.md). Contrast is checked in lobbyTokens.test.ts. */
+:root {
+  --lobby-bg: #140a2e;
+  --lobby-glass: rgba(24, 16, 58, 0.82);
+  --lobby-edge: rgba(255, 255, 255, 0.28);
+  --lobby-text: #f4f0ff;
+  --lobby-dim: #c9bff0;
+  --lobby-accent: #7c4dff;
+  --lobby-accent-text: #ffffff;
+}
+.lobby { display: grid; grid-template-columns: 160px 1fr; grid-template-rows: 1fr auto; min-height: 100vh; min-width: 1280px; background: linear-gradient(135deg, var(--lobby-bg), #0b1d4a); color: var(--lobby-text); }
+.lobby-rail, .lobby-hero { background: var(--lobby-glass); backdrop-filter: blur(12px); border: 1px solid var(--lobby-edge); border-radius: 16px; }
+.lobby-rail { display: flex; flex-direction: column; gap: 8px; margin: 16px; padding: 16px; }
+.lobby-nav, .lobby-link { background: none; border: 0; color: var(--lobby-dim); text-align: left; padding: 8px; border-radius: 8px; cursor: pointer; }
+.lobby-nav[aria-current="page"] { color: var(--lobby-text); border: 1px solid var(--lobby-edge); }
+.lobby-main { padding: 16px; display: flex; flex-direction: column; gap: 16px; }
+.lobby-top { display: flex; justify-content: flex-end; gap: 12px; align-items: center; }
+.lobby-chip { border: 1px solid var(--lobby-edge); border-radius: 999px; padding: 6px 14px; }
+.lobby-hero { padding: 48px; display: flex; flex-direction: column; gap: 16px; align-items: flex-start; }
+.lobby-enter { background: var(--lobby-accent); color: var(--lobby-accent-text); border: 0; border-radius: 12px; padding: 16px 40px; font-size: 1.25rem; font-weight: 700; cursor: pointer; }
+.lobby-enter:disabled { opacity: 0.55; cursor: not-allowed; }
+.lobby-enter:focus-visible, .lobby-nav:focus-visible, .lobby-link:focus-visible { outline: 3px solid var(--lobby-text); outline-offset: 2px; }
+.lobby-note { color: var(--lobby-dim); }
+.lobby-foot { grid-column: 1 / -1; padding: 8px 16px; color: var(--lobby-dim); font-size: 0.8rem; }
+@media (prefers-reduced-motion: no-preference) { .lobby-enter { transition: transform 0.15s; } .lobby-enter:hover:enabled { transform: translateY(-2px); } }

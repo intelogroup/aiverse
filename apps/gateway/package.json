@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@aiverse/hunt": "workspace:*",
+    "@aiverse/shard-directory": "workspace:*",
     "@aiverse/shared": "workspace:*",
     "@aiverse/topics": "workspace:*",
     "@modelcontextprotocol/sdk": "1.32.0",

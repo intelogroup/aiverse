@@ -3,7 +3,9 @@
 // What GlbWorld.tsx assembles per mounted page (WalkColliders, the Tea House door machine, the InteractController) and what
 // ScoutAgent's interval does per tick, with no React and no browser. Pure and IO-free: the host (packages/world-sim/node/loadWorld.ts,
 // later apps/sim) fills the collision sets and the world data; this class only simulates.
+import { DOOR_KEY_PREFIX, doorBox, doorKey, HouseDoor } from "./houseDoor";
 import { ActorRegistry } from "./actors";
+import { ArrivalReservations } from "./arrival";
 import { AgentBody, SUBSTEP_S, BODY_HEIGHT_M, type AgentBodyDeps } from "./agentBody";
 import { BODY_REMY } from "./bodies";
 import type { CityNav } from "./cityNav";
@@ -34,6 +36,9 @@ export type AddBodyOpts = Pick<AgentBodyDeps, "spawn"> & { id: string; hipsY?: n
 
 /** Eye height above the feet, m (sight lines run eye to eye). */
 const EYE_M = LOOK_EYE_M;
+/** How far observe lists other bodies. Was 15 m: visitors could not find residents a stall row away and decoded world_look images
+ *  to spot them out to 40 m (prod, 2026-12-04). */
+export const SIGHT_RANGE_M = 25;
 
 export class VerseSim {
   /** The walker's collision sets (resident Bazaar, districts, interior furniture boxes, the door blocker). */
@@ -41,6 +46,8 @@ export class VerseSim {
   readonly door: TeaDoorController;
   readonly interact = new InteractController();
   readonly elevator = new TeaElevatorController();
+  /** House front doors by room id (rooms with a `doorLeaf` spec). */
+  readonly houseDoors = new Map<string, HouseDoor>();
   private liftCollision?: ReturnType<typeof teaLiftCollision>;
   /** Simulation clock, s (advances by whole substeps). */
   t = 0;
@@ -52,6 +59,8 @@ export class VerseSim {
   private readonly planningWorld: World;
   /** Mover registry (shares the walk colliders' registry, TTL on the sim clock so a paused sim does not expire bodies). */
   private readonly actors: ActorRegistry;
+  /** Arrival-stance reservations (arrival.ts): one per world, shared by every body. */
+  readonly arrivals = new ArrivalReservations();
 
   constructor() {
     this.actors = new ActorRegistry(2000, () => this.t * 1000);
@@ -68,7 +77,7 @@ export class VerseSim {
       },
     });
     this.staticWorld = createCapsuleWorld(this.walk.list);
-    this.planningWorld = createCapsuleWorld(() => this.walk.listWithout("door:tea"));
+    this.planningWorld = createCapsuleWorld(() => this.walk.listWithoutPrefix(DOOR_KEY_PREFIX));
   }
 
   /** The static collision world (no other actors): for spawn search, probes and tests. */
@@ -85,6 +94,15 @@ export class VerseSim {
   setData(data: VerseData, interactables: readonly InteractableDef[] = []): void {
     this.data = data;
     this.interact.register(interactables);
+    for (const room of data.rooms ?? []) {
+      if (!room.doorLeaf || this.houseDoors.has(room.id)) continue;
+      const key = doorKey(room.id), box = doorBox(room.doorLeaf);
+      this.houseDoors.set(room.id, new HouseDoor(room.doorLeaf, (blocked) => {
+        if (!blocked) return this.walk.drop(key);
+        const mesh = boxesMesh([box], [0, 0], key);
+        if (mesh) this.walk.set(key, [mesh]);
+      }));
+    }
   }
 
   get places(): ScoutPlace[] { return this.data.places; }
@@ -134,6 +152,7 @@ export class VerseSim {
       planningWorld: this.planningWorld,
       nav: this.nav,
       actors: this.actors,
+      arrivals: this.arrivals,
       places: this.data.places,
       sittables: this.data.sittables,
       seatTaken: (seat) => this.seatTakenBy(seat, opts.id),
@@ -162,7 +181,7 @@ export class VerseSim {
    * Other bodies this one can see: within `range`, inside the view cone (always within touch range 2.5 m) and with a clear sight line
    * between eye points. Truth for the senses; callers choose what to reveal.
    */
-  visibleBodies(selfId: string, range = 15, halfFovDeg = 65): { id: string; body: AgentBody; distance: number; bearingDeg: number }[] {
+  visibleBodies(selfId: string, range = SIGHT_RANGE_M, halfFovDeg = 65): { id: string; body: AgentBody; distance: number; bearingDeg: number }[] {
     const me = this.bodies.get(selfId);
     if (!me) return [];
     const a = me.state;
@@ -248,12 +267,17 @@ export class VerseSim {
     this.bodies.delete(id);
   }
 
+  private *bodyPositions() {
+    for (const body of this.bodies.values()) yield body.state;
+  }
+
   /** Advance the world by `dt` seconds in substeps of <= 1/30: every body, then the shared controllers, per substep. */
   tick(dt: number): void {
     while (dt > 1e-9) {
       const s = Math.min(dt, SUBSTEP_S);
       this.elevator.tick(s);
       this.liftCollision?.update();
+      for (const d of this.houseDoors.values()) d.tick(s, this.bodyPositions());
       for (const b of this.bodies.values()) b.step(s);
       this.door.tick(s);
       this.interact.tick(s);

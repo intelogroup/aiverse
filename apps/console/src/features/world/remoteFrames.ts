@@ -12,6 +12,10 @@ export const BUBBLE_MS = 5000;
 /** Above this speed (m/s) the figure plays Walk. */
 const WALK_SPEED = 0.05;
 
+/** Lines kept for the HUD's Nearby tab; bubbles expire, this does not. */
+export const SAY_LOG_MAX = 50;
+export interface SayLine { id: number; name: string; text: string; at: number }
+
 interface Sample { t: number; pose: RemotePose }
 
 const lerp = (a: number, b: number, k: number) => a + (b - a) * k;
@@ -30,6 +34,9 @@ export class RemoteBodies {
   private offset: number | null = null;
   /** Bumped whenever the set of bodies or names changes, so React re-renders only then. */
   rev = 0;
+  apple: FramesMessage["apple"];
+  stallProps: FramesMessage["stallProps"];
+  teaCupHolder: number | null | undefined;
   /** Speech bubbles: body number -> the line and the local time (ms) it stops showing. */
   private said = new Map<number, { text: string; until: number }>();
 
@@ -41,6 +48,10 @@ export class RemoteBodies {
     return () => this.sayListeners.delete(fn);
   }
 
+  /** Recent lines, oldest first. A new array on every change, so a reference check is enough. Survives reconnects. */
+  says: readonly SayLine[] = [];
+  private sayId = 0;
+
   /** A spoken line: it shows over the speaker for BUBBLE_MS. A newer line replaces an older one. */
   applySay(m: SayMessage, nowMs: number): void {
     for (const e of m.say) {
@@ -48,6 +59,9 @@ export class RemoteBodies {
       const name = this.info.get(e.n)?.name ?? "";
       for (const fn of this.sayListeners) { try { fn({ n: e.n, name, text: e.text }); } catch { /* a listener must never break the stream */ } }
     }
+    const at = Date.now();
+    const lines = m.say.map((e) => ({ id: ++this.sayId, name: this.info.get(e.n)?.name ?? "Someone", text: e.text.slice(0, 140), at }));
+    if (lines.length) this.says = [...this.says, ...lines].slice(-SAY_LOG_MAX);
   }
 
   /** The bubble text for body `n` now, or null. */
@@ -71,6 +85,9 @@ export class RemoteBodies {
 
   applyFrames(m: FramesMessage, localS: number): void {
     if (m.epoch !== this.epoch || (m.key && this.offset !== null && m.t < this.lastT())) { this.samples.clear(); this.offset = null; this.epoch = m.epoch; }
+    this.teaCupHolder = m.teaCupHolder;
+    this.apple = m.apple;
+    this.stallProps = m.stallProps;
     const est = m.t - localS;
     this.offset = this.offset === null ? est : lerp(this.offset, est, 0.1);
     if (m.key) {
@@ -87,7 +104,7 @@ export class RemoteBodies {
     }
   }
 
-  clear(): void { this.samples.clear(); this.info.clear(); this.said.clear(); this.offset = null; this.rev++; }
+  clear(): void { this.samples.clear(); this.info.clear(); this.said.clear(); this.teaCupHolder = undefined; this.apple = undefined; this.stallProps = undefined; this.offset = null; this.rev++; }
 
   private lastT(): number {
     let t = -Infinity;
@@ -117,9 +134,10 @@ export class RemoteBodies {
   sample(n: number, t: number): RemotePose | null {
     const list = this.samples.get(n);
     if (!list?.length) return null;
-    if (t <= list[0].t) return list[0].pose;
+    if (t < list[0].t) return { ...list[0].pose, speed: 0 };
     const last = list[list.length - 1];
-    if (t >= last.t) return last.pose;
+    // A held position has no visible motion, even if the last packet was mid-stride.
+    if (t >= last.t) return last.pose.speed === 0 ? last.pose : { ...last.pose, speed: 0 };
     for (let i = list.length - 1; i > 0; i--) {
       const a = list[i - 1], b = list[i];
       if (t >= a.t) {
@@ -127,7 +145,7 @@ export class RemoteBodies {
         return {
           n, x: lerp(a.pose.x, b.pose.x, k), y: lerp(a.pose.y, b.pose.y, k), z: lerp(a.pose.z, b.pose.z, k),
           heading: lerpAngle(a.pose.heading, b.pose.heading, k),
-          speed: lerp(a.pose.speed, b.pose.speed, k),
+          speed: a.pose.x === b.pose.x && a.pose.z === b.pose.z ? 0 : lerp(a.pose.speed, b.pose.speed, k),
           // Discrete state does not blend: take the earlier sample's until the later one is reached.
           posture: a.pose.posture, clip: a.pose.clip,
         };

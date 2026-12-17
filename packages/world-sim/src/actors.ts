@@ -79,8 +79,17 @@ export function actorHit(from: Vec3, to: Vec3, radius: number, height: number, o
   return { nx: cx / d, nz: cz / d, depth: Math.max(0, r - endDist) };
 }
 
+/** Uniform hash grid over x/z. Queries touch only nearby cells instead of every body; results are re-ordered by
+ *  insertion sequence so first-hit and iteration order match a plain Map scan exactly (the sim must stay deterministic). */
+const CELL = 8;
+const cellOf = (x: number, z: number): number => (Math.floor(x / CELL) + 32768) * 65536 + (Math.floor(z / CELL) + 32768);
+
 export class ActorRegistry {
   private bodies = new Map<string, ActorBody>();
+  private cells = new Map<number, Set<string>>();
+  private meta = new Map<string, { cell: number; seq: number }>();
+  private seq = 0;
+  private maxRadius = 0;   // only grows: a safe bound for how far past a cell a body can reach
   readonly ttlMs: number;
   private readonly now: () => number;
   constructor(ttlMs = 2000, now = clock) { this.ttlMs = ttlMs; this.now = now; }
@@ -90,20 +99,42 @@ export class ActorRegistry {
     const previous = this.bodies.get(body.id);
     if (previous && body.updatedAtMs < previous.updatedAtMs) return;
     this.bodies.set(body.id, { ...body, position: [...body.position], velocity: [...body.velocity] });
+    if (body.radius > this.maxRadius) this.maxRadius = body.radius;
+    const cell = cellOf(body.position[0], body.position[2]), m = this.meta.get(body.id);
+    if (!m) { this.meta.set(body.id, { cell, seq: this.seq++ }); this.cellSet(cell).add(body.id); }
+    else if (m.cell !== cell) { this.cells.get(m.cell)?.delete(body.id); this.cellSet(cell).add(body.id); m.cell = cell; }
+  }
+  private cellSet(cell: number): Set<string> { let s = this.cells.get(cell); if (!s) this.cells.set(cell, s = new Set()); return s; }
+  private drop(id: string): void {
+    const m = this.meta.get(id);
+    if (m) { const s = this.cells.get(m.cell); s?.delete(id); if (s && !s.size) this.cells.delete(m.cell); this.meta.delete(id); }
+    this.bodies.delete(id);
+  }
+  /** Live-body candidates within `reach` (+ the largest body radius) of x/z, in insertion order. */
+  private candidates(x: number, z: number, reach: number): ActorBody[] {
+    const r = reach + this.maxRadius, x0 = Math.floor((x - r) / CELL), x1 = Math.floor((x + r) / CELL), z0 = Math.floor((z - r) / CELL), z1 = Math.floor((z + r) / CELL);
+    if ((x1 - x0 + 1) * (z1 - z0 + 1) > this.cells.size) return [...this.bodies.values()];   // query wider than the occupied grid: a plain scan is cheaper
+    const ids: { seq: number; id: string }[] = [];
+    for (let cx = x0; cx <= x1; cx++) for (let cz = z0; cz <= z1; cz++) {
+      const s = this.cells.get((cx + 32768) * 65536 + (cz + 32768));
+      if (s) for (const id of s) ids.push({ seq: this.meta.get(id)!.seq, id });
+    }
+    ids.sort((a, b) => a.seq - b.seq);
+    return ids.map((e) => this.bodies.get(e.id)!);
   }
   publishWalker(id: string, state: Pick<WalkerState, "x" | "y" | "z" | "vx" | "vz">, radius = 0.4, height = 1.7, mobile = true, gesture?: string): void {
     this.publish({ id, position: [state.x, state.y, state.z], velocity: [state.vx, state.vz], radius, height, mobile, gesture, updatedAtMs: this.now() });
   }
-  remove(id: string): void { this.bodies.delete(id); }
-  clear(): void { this.bodies.clear(); }
+  remove(id: string): void { this.drop(id); }
+  clear(): void { this.bodies.clear(); this.cells.clear(); this.meta.clear(); }
   list(now = this.now()): ActorBody[] {
-    for (const [id, body] of this.bodies) if (now - body.updatedAtMs > this.ttlMs) this.bodies.delete(id);
+    for (const [id, body] of [...this.bodies]) if (now - body.updatedAtMs > this.ttlMs) this.drop(id);
     return [...this.bodies.values()].map(b => ({ ...b, position: [...b.position], velocity: [...b.velocity] }));
   }
   nearby(selfId: string, position: Vec3, range: number, now = this.now()): ActorBody[] {
     // Called once per body per tick: test the live bodies in place and copy only the few in range (list() would copy all N each time).
     const out: ActorBody[] = [];
-    for (const b of this.bodies.values()) {
+    for (const b of this.candidates(position[0], position[2], range)) {
       if (b.id === selfId || now - b.updatedAtMs > this.ttlMs) continue;
       if (Math.hypot(b.position[0] - position[0], b.position[1] - position[1], b.position[2] - position[2]) <= range) out.push({ ...b, position: [...b.position], velocity: [...b.velocity] });
     }
@@ -119,7 +150,7 @@ export class ActorRegistry {
       // list()'s deep copy of all N bodies made the tick O(N^2) in allocations (profiled: 55% of tick time at 500 bodies).
       // Expired bodies are skipped here and deleted by the next list().
       const now = this.now(), reach = radius + Math.hypot(to[0] - from[0], to[2] - from[2]);
-      for (const body of this.bodies.values()) {
+      for (const body of this.candidates(from[0], from[2], reach)) {
         if (now - body.updatedAtMs > this.ttlMs || skip.has(body.id)) continue;
         if (Math.abs(body.position[0] - from[0]) > reach + body.radius || Math.abs(body.position[2] - from[2]) > reach + body.radius) continue;   // too far to touch this move
         const hit = actorHit(from, to, radius, height, body);

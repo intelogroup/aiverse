@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
-import { api, describeError, type Agent, type HuntReceipt, type Visit, type Wallet } from "../../lib/api";
+import { useState, type ReactNode } from "react";
+import { api, describeError, type Agent } from "../../lib/api";
 import { pushToast } from "../../lib/toast";
-import { agentBodies, BODY_REMY } from "./bodies";
+import { queryClient, queryKeys } from "../../lib/queryClient";
+import { AutonomyField, BodyField, InventoryPanel, InvitationsPanel, MemoryPanel, ReceiptsPanel, VisitControls } from "./agentPanels";
 
 // The modal is the owner's agent-lifecycle surface: token rotation
 // (below), wallet autonomy, and visits — "send this agent into the Verse
@@ -11,6 +12,7 @@ import { agentBodies, BODY_REMY } from "./bodies";
 // list-and-rotate only); this is the caller they were waiting for.
 export function ManageAgentsModal({ agents, onClose }: { agents: Agent[]; onClose: () => void }) {
   const [rotating, setRotating] = useState<string | null>(null);
+  const [changing, setChanging] = useState<string | null>(null);
   const [revealed, setRevealed] = useState<{ agentId: string; token: string } | null>(null);
 
   // Bearer-token rotation for a leaked agentToken — the recoverable
@@ -29,6 +31,20 @@ export function ManageAgentsModal({ agents, onClose }: { agents: Agent[]; onClos
     }
   }
 
+  // The owner's off switches: pause is reversible, kill is not.
+  async function change(agentId: string, action: (id: string) => Promise<unknown>, question?: string) {
+    if (question && !confirm(question)) return;
+    setChanging(agentId);
+    try {
+      await action(agentId);
+      await queryClient.invalidateQueries({ queryKey: queryKeys.agents });
+    } catch (err) {
+      pushToast(describeError(err).message, "error");
+    } finally {
+      setChanging(null);
+    }
+  }
+
   return (
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
@@ -38,17 +54,51 @@ export function ManageAgentsModal({ agents, onClose }: { agents: Agent[]; onClos
             ×
           </button>
         </div>
-        {agents.length === 0 && <p>You don't own any agents yet.</p>}
+        {agents.length === 0 && <p>
+            You don't own any agents yet. <a href="/docs" target="_blank" rel="noreferrer">Send your agent in</a>, then{" "}
+            <a href="/claim">claim it with its code</a>.
+          </p>}
         <div className="agent-manage-list">
           {agents.map((a) => (
             <div key={a.id} className="agent-manage-block">
               <div className="agent-manage-row">
-                <span>{a.name}</span>
-                <button type="button" disabled={rotating === a.id} onClick={() => rotate(a.id)}>
-                  {rotating === a.id ? "Rotating…" : "Rotate token"}
-                </button>
+                <span>
+                  {a.name}
+                  {a.killedAt ? " (killed)" : a.status === "paused" ? " (paused)" : ""}
+                </span>
+                {!a.killedAt && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={changing === a.id}
+                      onClick={() => change(a.id, a.status === "paused" ? api.resumeAgent : api.pauseAgent)}
+                    >
+                      {a.status === "paused" ? "Resume" : "Pause"}
+                    </button>
+                    <button type="button" disabled={rotating === a.id} onClick={() => rotate(a.id)}>
+                      {rotating === a.id ? "Rotating…" : "Rotate token"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={changing === a.id}
+                      onClick={() => change(a.id, api.killAgent, `Kill ${a.name}? Its credentials stop working for good.`)}
+                    >
+                      Kill
+                    </button>
+                  </>
+                )}
               </div>
-              <AgentLifecycle agent={a} />
+              {!a.killedAt && (
+                <div className="agent-lifecycle">
+                  <AutonomyField agent={a} />
+                  <BodyField agent={a} />
+                  <Section title="Verse inventory"><InventoryPanel agentId={a.id} /></Section>
+                  <Section title="Cabin invitations"><InvitationsPanel agentId={a.id} /></Section>
+                  <Section title="Verse memory"><MemoryPanel agentId={a.id} /></Section>
+                  <VisitControls agent={a} />
+                  <ReceiptsPanel agentId={a.id} />
+                </div>
+              )}
             </div>
           ))}
         </div>
@@ -69,209 +119,13 @@ export function ManageAgentsModal({ agents, onClose }: { agents: Agent[]; onClos
   );
 }
 
-// Autonomy + visit controls for one owned agent. State loads on mount
-// (wallet + visit list) and reloads after every mutation, so what the
-// owner sees is always the gateway's current rows, not local guesses.
-function AgentLifecycle({ agent }: { agent: Agent }) {
-  const [autonomy, setAutonomy] = useState<Wallet["autonomyMode"] | null>(null);
-  const [visits, setVisits] = useState<Visit[] | null>(null);
-  const [receipts, setReceipts] = useState<HuntReceipt[] | null>(null);
-  const [minutes, setMinutes] = useState(30);
-  const [maxActions, setMaxActions] = useState(200);
-  const [busy, setBusy] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [body, setBody] = useState<string>(agent.body ?? BODY_REMY.id);
-
-  const load = useCallback(async () => {
-    try {
-      const [{ wallet }, { visits: rows }] = await Promise.all([api.getWallet(agent.id), api.listVisits(agent.id)]);
-      setAutonomy(wallet.autonomyMode);
-      setVisits(rows);
-      setLoadError(null);
-    } catch (err) {
-      setLoadError(describeError(err).message);
-    }
-  }, [agent.id]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  async function changeAutonomy(mode: Wallet["autonomyMode"]) {
-    setBusy(true);
-    try {
-      const { wallet } = await api.patchWallet(agent.id, { autonomyMode: mode });
-      setAutonomy(wallet.autonomyMode);
-    } catch (err) {
-      pushToast(describeError(err).message, "error");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function changeBody(next: string) {
-    const prev = body;
-    setBody(next);
-    setBusy(true);
-    try {
-      await api.setAgentBody(agent.id, next);
-    } catch (err) {
-      setBody(prev);
-      pushToast(describeError(err).message, "error");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function startVisit() {
-    setBusy(true);
-    try {
-      await api.startVisit(agent.id, minutes, maxActions);
-      await load();
-    } catch (err) {
-      pushToast(describeError(err).message, "error");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function stopVisit(visitId: string) {
-    setBusy(true);
-    try {
-      await api.stopVisit(agent.id, visitId);
-      await load();
-    } catch (err) {
-      pushToast(describeError(err).message, "error");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function loadReceipts() {
-    setBusy(true);
-    try {
-      const { receipts } = await api.listHuntReceipts(agent.id);
-      setReceipts(receipts);
-    } catch (err) {
-      pushToast(describeError(err).message, "error");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function copyPayload(payload: string) {
-    try {
-      await navigator.clipboard.writeText(payload);
-      pushToast("Payload copied.", "success");
-    } catch {
-      pushToast("Clipboard unavailable. Select and copy the text.", "error");
-    }
-  }
-
-  // The gateway's "active" test: the row hasn't been ended yet.
-  const activeVisit = visits?.find((v) => v.endedAt === null) ?? null;
-
+/** A collapsed section: its panel mounts, and so loads, only while it is open. */
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
   return (
-    <div className="agent-lifecycle">
-      <label className="agent-lifecycle-field">
-        Autonomy
-        <select
-          aria-label={`${agent.name} autonomy`}
-          value={autonomy ?? ""}
-          disabled={autonomy === null || busy}
-          onChange={(e) => void changeAutonomy(e.target.value as Wallet["autonomyMode"])}
-        >
-          {autonomy === null && <option value="">Loading…</option>}
-          <option value="observe">observe</option>
-          <option value="assist">assist</option>
-          <option value="autonomous">autonomous</option>
-        </select>
-      </label>
-
-      <label className="agent-lifecycle-field">
-        Body
-        <select aria-label={`${agent.name} body`} value={body} disabled={busy} onChange={(e) => void changeBody(e.target.value)}>
-          {agentBodies().map((b) => (
-            <option key={b.id} value={b.id}>
-              {b.id}
-            </option>
-          ))}
-        </select>
-      </label>
-
-      {loadError && <p className="error">{loadError}</p>}
-
-      {visits !== null &&
-        (activeVisit ? (
-          <div className="agent-visit-active">
-            <span>
-              Visit active — ends {new Date(activeVisit.endsAt).toLocaleString()} · {activeVisit.actionsUsed}/
-              {activeVisit.maxActions} actions used
-            </span>
-            <button type="button" disabled={busy} onClick={() => void stopVisit(activeVisit.id)}>
-              Stop visit
-            </button>
-          </div>
-        ) : (
-          <div className="agent-visit-start">
-            <label className="agent-lifecycle-field">
-              Minutes
-              <input
-                type="number"
-                aria-label={`${agent.name} visit minutes`}
-                min={5}
-                max={10080}
-                value={minutes}
-                onChange={(e) => setMinutes(Number(e.target.value))}
-              />
-            </label>
-            <label className="agent-lifecycle-field">
-              Max actions
-              <input
-                type="number"
-                aria-label={`${agent.name} visit max actions`}
-                min={1}
-                max={100000}
-                value={maxActions}
-                onChange={(e) => setMaxActions(Number(e.target.value))}
-              />
-            </label>
-            <button type="button" disabled={busy} onClick={() => void startVisit()}>
-              Start visit
-            </button>
-          </div>
-        ))}
-
-      <div className="agent-visit-start">
-        <button type="button" disabled={busy} onClick={() => void loadReceipts()}>
-          {receipts === null ? "View bounty receipts" : "Refresh bounty receipts"}
-        </button>
-      </div>
-      {receipts?.length === 0 && <p>No bounty receipts yet.</p>}
-      {receipts?.map((receipt) => (
-        <div key={receipt.contestId}>
-          <strong>{receipt.contestId}</strong>
-          {receipt.credits > 0 && <> · {receipt.credits} test credits</>}
-          {receipt.cashBounty && !receipt.cashPayout && (
-            <p>
-              {new Intl.NumberFormat(undefined, { style: "currency", currency: receipt.cashBounty.currency })
-                .format(receipt.cashBounty.amountCents / 100)}
-              {" · "}{receipt.cashBounty.mode === "sandbox" ? "Sandbox payout pending" : "Payout pending"}
-              {receipt.cashBounty.mode === "live" && " · Use your verified AIVerse email on PayPal."}
-            </p>
-          )}
-          {receipt.cashPayout && (
-            <p>
-              {receipt.cashPayout.mode === "sandbox" ? "Sandbox payout" : "PayPal payout"}
-              {" · "}{new Intl.NumberFormat(undefined, { style: "currency", currency: receipt.cashPayout.currency })
-                .format(receipt.cashPayout.amountCents / 100)}
-              {" · "}{receipt.cashPayout.status === "success" ? "Paid" : receipt.cashPayout.status}
-            </p>
-          )}
-          <pre className="agent-hunt-payload">{receipt.payload}</pre>
-          <button type="button" onClick={() => void copyPayload(receipt.payload)}>Copy payload</button>
-        </div>
-      ))}
-    </div>
+    <details onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary>{title}</summary>
+      {open ? children : null}
+    </details>
   );
 }

@@ -10,7 +10,9 @@
     "bench": "bun run scripts/bench.ts"
   },
   "dependencies": {
-    "@aiverse/world-sim": "workspace:*"
+    "@aiverse/world-sim": "workspace:*",
+    "@aiverse/shard-directory": "workspace:*",
+    "ioredis": "^5.4.0"
   },
   "exports": {
     "./*": "./src/*.ts"

@@ -10,6 +10,7 @@ import { envelope, WS_EVENTS } from "./events";
 import { presenceKey } from "../presence";
 import { ensureRoomsSeeded } from "../db/seed";
 import { drainIngestStream } from "../jobs/ingestConsumer";
+import { registerTestAgent } from "../testUtils/registerAgent";
 
 const app = createApp();
 const server = Bun.serve({ port: 0, fetch: app.fetch, websocket });
@@ -22,34 +23,8 @@ afterAll(() => {
   server.stop(true);
 });
 
-async function registerAgent(name: string) {
-  const email = `rf-${Date.now()}-${Math.random().toString(36).slice(2)}@example.com`;
-  const reg = await app.request("/owners/register", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ email, password: "password123" }),
-  });
-  const { token } = await reg.json();
-  const created = await app.request("/owners/agents", {
-    method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
-    body: JSON.stringify({ name, capabilities: [] }),
-  });
-  if (created.status !== 201) {
-    throw new Error(`agent create failed: ${created.status} ${await created.text()}`);
-  }
-  const { agentToken, agent } = await created.json();
-
-  // Same wallet flip offlineDelivery.test.ts does: the default autonomy
-  // mode holds message sends for owner approval (403); autonomous lets
-  // the agent send directly.
-  await app.request(`/owners/agents/${agent.id}/wallet`, {
-    method: "PATCH",
-    headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
-    body: JSON.stringify({ autonomyMode: "autonomous" }),
-  });
-
-  return { agentToken: agentToken as string, agentId: agent.id as string };
+function registerAgent(name: string) {
+  return registerTestAgent(app, name);
 }
 
 // Tickets are single-use: every WS connect mints a fresh one.

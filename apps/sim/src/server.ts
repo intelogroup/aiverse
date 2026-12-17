@@ -5,6 +5,8 @@
 // (the visit's deadline) so a missed "visit ended" call from the gateway cannot leave a body walking.
 import { createHash, timingSafeEqual } from "node:crypto";
 import { WorldError, WorldService, type WorldErrorCode } from "@aiverse/world-sim/worldService";
+import { Bucket, ACT_PER_S } from "./bucket";
+import { runAct } from "./commands";
 import { RollingWindow, routeClass, WINDOW_S, type RouteClass } from "./metrics";
 
 export const MAX_BODY_BYTES = 4096;
@@ -15,19 +17,6 @@ const STATUS: Record<WorldErrorCode, number> = {
   no_body: 404, invalid_action: 400, id_conflict: 409, world_full: 503, not_ready: 503, spawn_failed: 503,
 };
 
-/** Token bucket: `rate` tokens/s, burst `burst`. Time is injected for tests. */
-class Bucket {
-  private tokens: number;
-  private at: number;
-  constructor(private readonly rate: number, private readonly burst: number, now: number) { this.tokens = burst; this.at = now; }
-  take(now: number): boolean {
-    this.tokens = Math.min(this.burst, this.tokens + ((now - this.at) / 1000) * this.rate);
-    this.at = now;
-    if (this.tokens < 1) return false;
-    this.tokens -= 1;
-    return true;
-  }
-}
 
 export interface SimServerOpts {
   service: WorldService;
@@ -47,7 +36,7 @@ export function createSimServer(opts: SimServerOpts) {
   const { service, secret } = opts;
   const now = opts.now ?? Date.now;
   const want = digest(secret);
-  const actRate = opts.actPerS ?? 2;
+  const actRate = opts.actPerS ?? ACT_PER_S;
   const readRate = opts.readPerS ?? 5;
   const acts = new Map<string, Bucket>();
   /** One look per second per body: it costs about 10 ms of the sim tick. */
@@ -77,11 +66,18 @@ export function createSimServer(opts: SimServerOpts) {
   /** Remove bodies whose visit deadline passed (called from the tick loop, and before any request). */
   function expire(): string[] {
     const t = now(), gone: string[] = [];
-    for (const [id, at] of expiry) if (at <= t) { service.detach(id); expiry.delete(id); acts.delete(id); reads.delete(id); gone.push(id); }
+    for (const [id, at] of expiry) if (at <= t) { service.detach(id); forget(id); gone.push(id); }
     return gone;
   }
 
+  /** Drop every per-body entry this server keeps, on both ways out (deadline and DELETE); the look bucket was never dropped. */
+  function forget(id: string): void {
+    expiry.delete(id); acts.delete(id); reads.delete(id); looks.delete(id);
+  }
+
   async function readJson(req: Request): Promise<unknown> {
+    // Refuse a declared oversize body before reading it; the length check after the read covers a body sent without one.
+    if (Number(req.headers.get("content-length") ?? 0) > MAX_BODY_BYTES) throw new HttpError(413, "too large");
     const text = await req.text();
     if (text.length > MAX_BODY_BYTES) throw new HttpError(413, "too large");
     try { return text ? JSON.parse(text) : {}; } catch { throw new HttpError(400, "bad json"); }
@@ -125,12 +121,12 @@ export function createSimServer(opts: SimServerOpts) {
         const had = service.has(b.agentId);
         const obs = service.attach(b.agentId, sp, b.body as string | undefined);
         expiry.set(b.agentId, exp);
-        return json({ observation: obs }, had ? 200 : 201);
+        return json({ observation: obs, clips: service.clips() }, had ? 200 : 201);
       }
 
       const [root, id, sub, actId] = parts;
       if (root === "bodies" && id) {
-        if (req.method === "DELETE" && !sub) { expiry.delete(id); return json({ removed: service.detach(id) }); }
+        if (req.method === "DELETE" && !sub) { forget(id); return json({ removed: service.detach(id) }); }
         if (req.method === "GET" && !sub) {
           if (!bucket(reads, id, readRate).take(now())) return json({ error: "rate_limited" }, 429, { "retry-after": "1" });
           return json({ body: service.body(id) });
@@ -139,10 +135,19 @@ export function createSimServer(opts: SimServerOpts) {
           if (!bucket(reads, id, readRate).take(now())) return json({ error: "rate_limited" }, 429, { "retry-after": "1" });
           return json({ observation: service.observe(id, Math.max(0, Number(url.searchParams.get("heardSince")) || 0)) });
         }
+        if (req.method === "GET" && sub === "cabin-invitation-proof" && actId) {
+          return json({ recipient: service.invitationRecipient(id, actId) ?? null });
+        }
+        if (req.method === "GET" && sub === "cabin-arrival" && !actId) {
+          return json({ inside: service.inStoneCabin(id) });
+        }
         if (req.method === "GET" && sub === "act" && actId) {
           if (!bucket(reads, id, readRate).take(now())) return json({ error: "rate_limited" }, 429, { "retry-after": "1" });
           const rec = service.actRecord(id, actId);
           return rec ? json({ act: rec }) : json({ error: "unknown_act" }, 404);
+        }
+        if (req.method === "POST" && sub === "rest" && !actId) {
+          return json(service.startCabinRest(id));
         }
         if (req.method === "POST" && sub === "look" && !actId) {
           if (!lookBucket(id).take(now())) return json({ error: "rate_limited" }, 429, { "retry-after": "1" });
@@ -150,12 +155,9 @@ export function createSimServer(opts: SimServerOpts) {
         }
         if (req.method === "POST" && sub === "act" && !actId) {
           if (!bucket(acts, id, actRate).take(now())) return json({ error: "rate_limited" }, 429, { "retry-after": "1" });
-          const b = (await readJson(req)) as { id?: unknown; action?: unknown; name?: unknown };
-          // 202: a new act; 200: the same id and action again (idempotent replay, the gateway does not count it).
-          const replay = typeof b.id === "string" && service.has(id) && service.actRecord(id, b.id) !== undefined;
-          // `name` is the speaker's display name, set by the gateway (an agent cannot choose it); only `say` uses it.
-          const name = typeof b.name === "string" ? b.name.slice(0, 60) : undefined;
-          return json({ act: service.act(id, b.id as string, b.action, { name }) }, replay ? 200 : 202);
+          // 202: a new act; 200: the same id and action again (idempotent replay).
+          const { act: rec, replay } = await runAct(service, id, (await readJson(req)) as { id?: unknown; action?: unknown; name?: unknown });
+          return json({ act: rec }, replay ? 200 : 202);
         }
       }
       return json({ error: "not_found" }, 404);
@@ -175,7 +177,7 @@ export function createSimServer(opts: SimServerOpts) {
     return res;
   }
 
-  return { fetch: timed, expire, expiryCount: () => expiry.size, recordTick: (ms: number) => tickWin.record(now(), ms) };
+  return { fetch: timed, expire, expiryCount: () => expiry.size, rateBucketCount: () => acts.size + reads.size + looks.size, recordTick: (ms: number) => tickWin.record(now(), ms) };
 }
 
 class HttpError extends Error { constructor(readonly status: number, message: string) { super(message); } }

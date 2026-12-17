@@ -34,8 +34,40 @@ export function applyNight(root: THREE.Object3D, night: number) {
   });
 }
 
+const MAPS = ["map", "normalMap", "roughnessMap", "metalnessMap", "aoMap", "emissiveMap"] as const;
+/** Anisotropic filtering on every texture of a root: without it lawns, roads and paving smear into streaks at the grazing angles a walker sees. */
+export function sharpenTextures(root: THREE.Object3D, anisotropy: number) {
+  root.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh) return;
+    for (const mat of Array.isArray(m.material) ? m.material : [m.material]) {
+      for (const k of MAPS) {
+        const t = (mat as unknown as Record<string, THREE.Texture | null>)[k];
+        if (t && t.anisotropy < anisotropy) { t.anisotropy = anisotropy; t.needsUpdate = true; }
+      }
+    }
+  });
+}
+
 // Water and sea surfaces are replaced by the ocean + FountainWater below, in every root (the resident does the same in its effect).
 export const hideLegacyWater = (root: THREE.Object3D) => root.traverse((o) => {
   const m = o as THREE.Mesh; if (!m.isMesh) return;
   if ((Array.isArray(m.material) ? m.material : [m.material]).some((mat) => mat.name === "water" || mat.name === "sea")) m.visible = false;
 });
+
+/**
+ * Approximate daylight filtering through the tree pack's alpha-masked leaf
+ * cards. Return false while the tile is still using a placeholder texture.
+ */
+export function softenTreeFoliage(material: THREE.Material) {
+  if (!(material instanceof THREE.MeshStandardMaterial) ||
+      !/^Tree_Branches_0[12](?:\.\d+)?$/.test(material.name) ||
+      material.alphaTest <= 0 || !material.map || material.emissiveMap) return true;
+  if (material.map.userData.deferUrl) return false;
+
+  material.emissive.setRGB(1, 1, 1);
+  material.emissiveMap = material.map;
+  material.emissiveIntensity = 0.42;
+  material.needsUpdate = true;
+  return true;
+}

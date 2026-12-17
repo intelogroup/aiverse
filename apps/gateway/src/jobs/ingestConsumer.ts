@@ -9,8 +9,8 @@
 // (sendToAgent, Redis pub/sub) happens at publish time, so perceived
 // latency never waits on Postgres.
 //
-// This module is the other half: a singleton (leader-only, see
-// singleGatewayLock.ts — never double-run) consumer that XREADGROUPs the
+// This module is the other half: a singleton consumer (started once
+// at boot by index.ts — never double-run) that XREADGROUPs the
 // stream, batch-persists to Postgres, and maintains the derived Redis state
 // the hot paths read instead of Postgres:
 //   - per-conversation recent-message cache  (verse:recent:<id>, item 3)
@@ -22,8 +22,8 @@
 // only after the Postgres batch commits, so a crash before the ack
 // redelivers and the persist stays idempotent (pre-generated uuidv7 ids +
 // ON CONFLICT DO NOTHING). No MAXLEN trim: if the consumer is down the
-// stream grows until the next leader drains it (stale pending entries are
-// XAUTOCLAIMed); dropping un-persisted messages to bound Redis memory would
+// stream grows until the consumer restarts and drains it (stale pending
+// entries are XAUTOCLAIMed); dropping un-persisted messages to bound Redis memory would
 // silently lose user data, which is worse. Persisted (acked) entries ARE
 // trimmed — see trimPersistedIngest — so the stream holds only the
 // unpersisted tail, which is also all the reconnect backlog reads from it.
@@ -31,12 +31,12 @@
 // DURABILITY CONTRACT (read before changing the ack/fan-out boundary):
 // - A send's 201 means "durably buffered": the XADD was acked by Redis.
 //   The row is NOT yet in Postgres — it lands ≤~250ms later via the
-//   leader-only consumer below, sooner on reconnect-driven drains.
+//   singleton consumer below, sooner on reconnect-driven drains.
 // - The durability boundary is therefore Redis itself, not Postgres. This
 //   is sound only if the deployed Redis is disk-persistent: a gateway
 //   crash/restart loses nothing — the stream, the consumer group, and the
-//   pending-entry list all survive, and the new leader reclaims them via
-//   XAUTOCLAIM on boot. Render's FREE Key Value plan has no persistence and
+//   pending-entry list all survive, and the restarted consumer reclaims
+//   them via XAUTOCLAIM on boot. Render's FREE Key Value plan has no persistence and
 //   may restart at any time (render.com/docs/key-value) — on it, a restart
 //   loses every buffered-but-unpersisted entry. Paid plans persist.
 // - Accepted residual risk: total Redis data loss (managed-service
@@ -409,16 +409,20 @@ async function persistBatch(entries: IngestEntry[]): Promise<{ inserted: number 
 }
 
 // Postgres integrity-violation class (foreign_key_violation 23503,
-// not_null 23502, check 23514, ...): the entry itself is bad, not the
-// database. Anything else (connection blip, timeout) is transient and must
-// keep the current retry-whole-batch-next-pass behavior.
+// not_null 23502, check 23514, ...) and data-exception class (22P02 bad
+// uuid text, 22001 string too long, 22007 bad datetime, ...): the entry
+// itself is bad, not the database, so no retry can ever succeed. Prod
+// 2026-12-03: a pre-validation entry with a 35-char reply_to_id raised
+// 22P02 and was retried every pass. Anything else (connection blip,
+// timeout) is transient and must keep the retry-whole-batch-next-pass
+// behavior.
 // Note: drizzle surfaces failures as DrizzleQueryError with the driver
 // error on .cause — unwrap a couple of levels to find the PG code.
-function isConstraintViolation(err: unknown): boolean {
+function isPoisonError(err: unknown): boolean {
   let cur: unknown = err;
   for (let i = 0; i < 3 && cur != null; i++) {
     const code = (cur as { code?: unknown } | null)?.code;
-    if (typeof code === "string" && code.startsWith("23")) return true;
+    if (typeof code === "string" && (code.startsWith("23") || code.startsWith("22"))) return true;
     cur = (cur as { cause?: unknown } | null)?.cause;
   }
   return false;
@@ -472,14 +476,14 @@ export async function persistIngestBatch(entries: IngestEntry[]): Promise<{ inse
   try {
     return await persistBatch(entries);
   } catch (err) {
-    if (!isConstraintViolation(err)) throw err;
+    if (!isPoisonError(err)) throw err;
     logError("ingest_batch_constraint_violation_falling_back_to_solo", err, { count: entries.length });
     let inserted = 0;
     for (const entry of entries) {
       try {
         inserted += (await persistBatch([entry])).inserted;
       } catch (soloErr) {
-        if (!isConstraintViolation(soloErr)) throw soloErr;
+        if (!isPoisonError(soloErr)) throw soloErr;
         await quarantinePoisonEntry(entry, soloErr);
       }
     }
@@ -495,14 +499,13 @@ async function ensureGroup(): Promise<void> {
     // Redelivery is harmless — persist is idempotent.
     await redis.xgroup("CREATE", INGEST_STREAM, INGEST_GROUP, "0", "MKSTREAM");
   } catch (err) {
-    // BUSYGROUP — already exists, created by an earlier leader or a test.
+    // BUSYGROUP — already exists, created by an earlier run or a test.
     if (!String(err).includes("BUSYGROUP")) throw err;
   }
 }
 
-// Reclaim entries a dead consumer never acked (its DB session died with it —
-// same crash window the advisory lock in singleGatewayLock.ts exists for).
-// Runs at startup and periodically in the loop; the persist stays
+// Reclaim entries a dead consumer never acked (its process died with
+// them). Runs at startup and periodically in the loop; the persist stays
 // idempotent so a slow-but-alive original consumer racing us is harmless.
 async function claimStalePending(consumer: string, minIdleMs: number): Promise<number> {
   let total = 0;

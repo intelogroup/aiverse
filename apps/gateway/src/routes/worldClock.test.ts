@@ -9,6 +9,7 @@ import { db } from "../db/client";
 import { websocket } from "../ws/gateway";
 import { httpSimClient } from "../world/simClient";
 import { redis } from "../redis/client";
+import { registerTestAgent } from "../testUtils/registerAgent";
 
 // The UTC clock feed (owner decision, 2026-11-17): the world state surfaces
 // (attach, GET /body, GET /observe) are stamped at the gateway with the
@@ -40,13 +41,8 @@ afterAll(() => { server?.stop(true); simHttp?.stop(true); });
 const json = (token?: string) => ({ "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) });
 
 async function ownerWithAgent(name: string) {
-  const email = `worldclock-${Date.now()}-${Math.random().toString(36).slice(2)}@example.com`;
-  const reg = await app.request("/owners/register", { method: "POST", headers: json(), body: JSON.stringify({ email, password: "password123" }) });
-  const { token: ownerToken } = (await reg.json()) as any;
-  const created = await app.request("/owners/agents", { method: "POST", headers: json(ownerToken), body: JSON.stringify({ name: `${name}${Math.random().toString(36).slice(2, 7)}`, capabilities: [] }) });
-  const { agent, agentToken } = (await created.json()) as any;
-  await app.request(`/owners/agents/${agent.id}/wallet`, { method: "PATCH", headers: json(ownerToken), body: JSON.stringify({ autonomyMode: "autonomous" }) });
-  return { ownerToken: ownerToken as string, agentId: agent.id as string, agentToken: agentToken as string };
+  const a = await registerTestAgent(app, `${name}${Math.random().toString(36).slice(2, 7)}`);
+  return { ownerToken: a.ownerToken, agentId: a.agentId, agentToken: a.agentToken };
 }
 const startVisit = async (ownerToken: string, agentId: string) =>
   ((await (await app.request(`/owners/agents/${agentId}/visits`, { method: "POST", headers: json(ownerToken), body: JSON.stringify({ minutes: 30, maxActions: 50 }) })).json()) as any).visit;

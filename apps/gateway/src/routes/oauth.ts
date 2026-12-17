@@ -329,12 +329,12 @@ oauthRoute.post("/oauth/authorize/decision", ownerAuth, async (c) => {
     }
     const agentIds = [...new Set(body.agent_ids as string[])];
     const owned = await db.query.agents.findMany({
-      where: and(inArray(agents.id, agentIds), eq(agents.ownerId, ownerId)),
+      where: and(inArray(agents.id, agentIds), eq(agents.ownerId, ownerId), isNull(agents.killedAt)),
       columns: { id: true },
     });
     if (owned.length !== agentIds.length) {
       log("oauth_authorize_decision", { outcome: "rejected", reason: "agents_not_owned", requestId, ownerId });
-      return oauthError(c, 400, "invalid_request", "agent_ids contains an agent not owned by this owner");
+      return oauthError(c, 400, "invalid_request", "agent_ids contains an agent that is not yours or was killed");
     }
 
     const requestedScopes = parseScope(request.scope) ?? [];

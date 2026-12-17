@@ -229,6 +229,18 @@ describe("hunt embed (AIVERSE_HUNT_MODE)", () => {
     expect(row.gateway_owner_id).toBe(owner.id);
   });
 
+  test("hunt admin routes are exempt from the 1 MB body cap; auth, not size, refuses an outsider", async () => {
+    enableHunt();
+    const app = createApp();
+    const big = "x".repeat(2 * 1024 * 1024);
+    const restore = await app.request("/v1/admin/restore", { method: "POST", headers: { "content-length": String(big.length) }, body: big });
+    expect(restore.status).toBe(401);
+    const admin = await app.request("/v1/admin/restore", {
+      method: "POST", headers: { authorization: "Bearer mount-test-admin-token", "content-length": String(big.length) }, body: big,
+    });
+    expect(admin.status).not.toBe(413);
+  });
+
   test("a non-gateway bearer token is rejected (no silent identity)", async () => {
     enableHunt();
     const app = createApp();

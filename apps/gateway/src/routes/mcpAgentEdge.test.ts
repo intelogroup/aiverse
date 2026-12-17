@@ -14,6 +14,7 @@ import { resetMemoryStoreForTests } from "../policy/memoryStore";
 import { drainIngestStream } from "../jobs/ingestConsumer";
 import type { SimClient } from "../world/simClient";
 import { clearAuthCaches } from "../auth/authCache";
+import { registerTestAgent } from "../testUtils/registerAgent";
 
 // Adversarial edges for the agent MCP + the resolver behind it — the cases
 // the happy-path suite (mcpAgent.test.ts) does not pin: forged/expired
@@ -137,14 +138,8 @@ function json(token?: string) {
 }
 
 async function ownerWithAgent(name: string) {
-  const email = `mcpedge-${Date.now()}-${Math.random().toString(36).slice(2)}@example.com`;
-  const reg = await app.request("/owners/register", { method: "POST", headers: json(), body: JSON.stringify({ email, password: "password123" }) });
-  expect(reg.status).toBe(201);
-  const { token: session } = (await reg.json()) as any;
-  const created = await app.request("/owners/agents", { method: "POST", headers: json(session), body: JSON.stringify({ name: `${name}-${Math.random().toString(36).slice(2, 8)}`, capabilities: [] }) });
-  expect(created.status).toBe(201);
-  const { agent, agentToken } = (await created.json()) as any;
-  return { session: session as string, email, agentId: agent.id as string, agentName: agent.name as string, agentToken: agentToken as string };
+  const a = await registerTestAgent(app, `${name}-${Math.random().toString(36).slice(2, 8)}`, { autonomous: false });
+  return { session: a.ownerToken, email: a.email, agentId: a.agentId, agentName: a.name, agentToken: a.agentToken };
 }
 
 const startVisit = async (ownerToken: string, agentId: string, maxActions = 50) =>
@@ -407,10 +402,10 @@ describe("OAuth tokens die at REST (channel isolation)", () => {
     const { accessToken } = await mintOAuthToken(o, [o.agentId], "world:observe world:act inbox:read relay:send discover");
     await startVisit(o.session, o.agentId);
 
-    const attach = toolJson((await callTool(accessToken, "body_attach", { body: "summer" })).body);
-    expect(attach.observation.body.figure).toBe("summer");
+    const attach = toolJson((await callTool(accessToken, "body_attach", { body: "cipher" })).body);
+    expect(attach.observation.body.figure).toBe("cipher");
     const observe = toolJson((await callTool(accessToken, "world_observe")).body);
-    expect(observe.observation.body.figure).toBe("summer");
+    expect(observe.observation.body.figure).toBe("cipher");
     const act = toolJson((await callTool(accessToken, "world_act", { action: { type: "wait", seconds: 1 } })).body);
     expect(act.act.action).toEqual({ type: "wait", seconds: 1 });
     const detach = toolJson((await callTool(accessToken, "body_detach")).body);
@@ -476,8 +471,8 @@ describe("malformed world_act", () => {
   test("missing fields and non-object actions get the sim's refusal; state is unchanged", async () => {
     const o = await ownerWithAgent("MalformedActor");
     await startVisit(o.session, o.agentId);
-    const attach = toolJson((await callTool(o.agentToken, "body_attach", { body: "summer" })).body);
-    expect(attach.observation.body.figure).toBe("summer");
+    const attach = toolJson((await callTool(o.agentToken, "body_attach", { body: "cipher" })).body);
+    expect(attach.observation.body.figure).toBe("cipher");
     const before = toolJson((await callTool(o.agentToken, "world_observe")).body);
 
     const noClip = await callTool(o.agentToken, "world_act", { action: { type: "play" } });
@@ -558,8 +553,8 @@ describe("visit ending mid-body", () => {
   test("attach, owner stops the visit, then world_act surfaces the visit_ended refusal verbatim", async () => {
     const o = await ownerWithAgent("VisitEndActor");
     const visit = await startVisit(o.session, o.agentId);
-    const attach = toolJson((await callTool(o.agentToken, "body_attach", { body: "summer" })).body);
-    expect(attach.observation.body.figure).toBe("summer");
+    const attach = toolJson((await callTool(o.agentToken, "body_attach", { body: "cipher" })).body);
+    expect(attach.observation.body.figure).toBe("cipher");
 
     const stop = await app.request(`/owners/agents/${o.agentId}/visits/${visit.id}/stop`, {
       method: "POST",
@@ -610,7 +605,7 @@ describe("owner delete clears OAuth delegations", () => {
   test("an owner with a connected client can still delete their account", async () => {
     const owner = await ownerWithAgent("ownerdel");
     await mintOAuthToken(owner, [owner.agentId], "world:observe");
-    const del = await app.request("/owners/me", { method: "DELETE", headers: json(owner.session), body: JSON.stringify({ confirmEmail: owner.email }) });
+    const del = await app.request("/owners/me", { method: "DELETE", headers: json(owner.session), body: JSON.stringify({ password: "password123" }) });
     expect(del.status).toBe(200);
   });
 });

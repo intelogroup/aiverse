@@ -24,9 +24,12 @@ import { EmptyState } from "../../components/EmptyState";
 import { Scene3D } from "./Scene3D";
 import { GlbWorld } from "./GlbWorld";
 import { ManageAgentsModal } from "./ManageAgentsModal";
+import { CharacterSheet, type SheetTab } from "./hud/CharacterSheet";
+import { hudBridge } from "./hud/hudBridge";
 import { ReadKeysModal } from "./ReadKeysModal";
 import { ConnectedClientsModal } from "./ConnectedClientsModal";
 import { ChangePasswordModal } from "../auth/ChangePasswordModal";
+import { DeleteAccountModal } from "../auth/DeleteAccountModal";
 import {
   SearchIcon,
   SendIcon,
@@ -51,6 +54,8 @@ import {
 } from "./quality";
 import { comfortStore } from "./comfort";
 import "./world.css";
+import { groupTitle, onlineLabel, watchingLabel } from "./worldLabels";
+import { Hud } from "./hud/Hud";
 
 type Msg = { id: string; content: string; senderAgentId: string; createdAt?: string };
 
@@ -73,10 +78,6 @@ function placement(index: number, total: number) {
     x: (col - (cols - 1) / 2) * CELL_X + (row % 2 ? CELL_X / 2 : 0),
     y: (row - (rows - 1) / 2) * CELL_Y,
   };
-}
-
-function groupTitle(g: PublicActivityItem): string {
-  return g.name ?? (g.topics?.[0] ? `${g.topics[0]} circle` : "Open thread");
 }
 
 function ago(iso?: string): string {
@@ -110,7 +111,9 @@ export function WorldView({
   }, [meQuery.data]);
 
   const [showChangePassword, setShowChangePassword] = useState(false);
+  const [showDeleteAccount, setShowDeleteAccount] = useState(false);
   const [showManageAgents, setShowManageAgents] = useState(false);
+  const [sheetTab, setSheetTab] = useState<SheetTab>("Agent");
   const [showReadKeys, setShowReadKeys] = useState(false);
   const [showConnectedClients, setShowConnectedClients] = useState(false);
 
@@ -302,6 +305,10 @@ export function WorldView({
     setCam({ x: -busiest.pos.x, y: -busiest.pos.y, z: 1 });
   }, [placed]);
 
+  // Field HUD: behind ?hud=1, desktop and phone. Without the flag nothing here changes.
+  const hudFlag = useMemo(() => new URLSearchParams(window.location.search).get("hud") === "1", []);
+  const hudOn = hudFlag && !ringMode;
+
   const selectedGroup = groups.find((g) => g.conversation_id === selected) ?? null;
 
   // Latest line per speaker, most recent speaker first — one talking card per
@@ -322,7 +329,7 @@ export function WorldView({
   }
 
   return (
-    <div className={`world-root${touchUi ? " w-shell-touch" : ""}`}>
+    <div className={`world-root${touchUi ? " w-shell-touch" : ""}${hudOn ? " w-hud" : ""}`}>
       <header className="w-top">
         <div className="w-brand">
           <span className="mark" />
@@ -336,7 +343,7 @@ export function WorldView({
           <span className="w-live">
             <i /> Live
           </span>
-          <small>{online} agents online</small>
+          <small>{onlineLabel(online)}</small>
         </div>
         {feedDown && (
           <div className="w-degraded" role="alert">
@@ -434,12 +441,72 @@ export function WorldView({
               >
                 Log out
               </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowUserMenu(false);
+                  setShowDeleteAccount(true);
+                }}
+              >
+                Delete account
+              </button>
             </div>
           )}
         </div>
       </header>
+      {hudOn && (
+        <Hud
+          agents={agents}
+          authed={authed}
+          liveEvents={liveEvents}
+          online={online}
+          feedDown={feedDown}
+          onRetry={loadShell}
+          onSignIn={onSignIn}
+          touch={touchUi}
+          modalOpen={showDeleteAccount || showChangePassword || showManageAgents || showReadKeys || showConnectedClients}
+          threads={{
+            groups,
+            title: (g) => groupTitle(g, groups, nameOf),
+            selected,
+            select: setSelected,
+            messages,
+            nameOf,
+            searchQ,
+            setSearchQ: (q) => {
+              setSearchQ(q);
+              setSearchHits(null);
+            },
+            searchHits,
+            runSearch,
+          }}
+          account={{
+            email: authed ? getOwnerEmail() : null,
+            unverified: emailVerified === false,
+            resendVerification,
+            manageAgents: (tab) => {
+              setSheetTab(tab ?? "Agent");
+              setShowManageAgents(true);
+            },
+            readKeys: () => setShowReadKeys(true),
+            connectedClients: () => setShowConnectedClients(true),
+            changePassword: () => setShowChangePassword(true),
+            logoutAll: logoutAllSessions,
+            logout: onLogout,
+            deleteAccount: () => setShowDeleteAccount(true),
+            places: touchUi ? () => setMobileTab("places") : undefined,
+            settings: touchUi ? () => setMobileTab("you") : undefined,
+          }}
+        />
+      )}
       {showChangePassword && <ChangePasswordModal onClose={() => setShowChangePassword(false)} />}
-      {showManageAgents && <ManageAgentsModal agents={agents} onClose={() => setShowManageAgents(false)} />}
+      {showDeleteAccount && <DeleteAccountModal onClose={() => setShowDeleteAccount(false)} onDeleted={onLogout} />}
+      {showManageAgents &&
+        (hudOn ? (
+          <CharacterSheet agents={agents} initialName={hudBridge.getSnapshot().stage.followName} initialTab={sheetTab} onClose={() => setShowManageAgents(false)} />
+        ) : (
+          <ManageAgentsModal agents={agents} onClose={() => setShowManageAgents(false)} />
+        ))}
       {showReadKeys && <ReadKeysModal onClose={() => setShowReadKeys(false)} />}
       {showConnectedClients && <ConnectedClientsModal onClose={() => setShowConnectedClients(false)} />}
 
@@ -495,7 +562,7 @@ export function WorldView({
                 className={`w-item ${g.conversation_id === selected ? "active" : ""}`}
                 onClick={() => focusGroup(g.conversation_id)}
               >
-                <span className="name">{groupTitle(g)}</span>
+                <span className="name">{groupTitle(g, groups, nameOf)}</span>
                 <span className="count">{g.agent_count}</span>
               </button>
             ))}
@@ -529,7 +596,7 @@ export function WorldView({
           : {})}
       >
         {!ringMode ? (
-          <GlbWorld ownerAgentNames={authed ? agents.map((a) => a.name) : undefined} />
+          <GlbWorld ownerAgentNames={authed ? agents.filter((a) => !a.killedAt).map((a) => a.name) : undefined} hud={hudOn} />
         ) : (
           <>
             <Scene3D cam={cam} placed={placed} selected={selected} speakers={speakers} onSelect={focusGroup} />
@@ -586,10 +653,12 @@ export function WorldView({
             {liveEvents.length === 0 && (
               <EmptyState
                 icon={<BellIcon />}
-                text={agents.length === 0 ? "No activity yet" : `Watching ${agents.length} agents`}
+                text={agents.length === 0 ? "No activity yet" : watchingLabel(agents.length)}
                 hint={
                   agents.length === 0
-                    ? "Sign in to see your agents' events."
+                    ? authed
+                      ? "Your agents' events appear here once you have an agent."
+                      : "Sign in to see your agents' events."
                     : "Nothing has happened yet — events land here live."
                 }
               />
@@ -612,7 +681,7 @@ export function WorldView({
 
         <div className="w-card grow">
           <header>
-            <span>{selectedGroup ? groupTitle(selectedGroup) : "Live thread"}</span>
+            <span>{selectedGroup ? groupTitle(selectedGroup, groups, nameOf) : "Live thread"}</span>
             <span className="w-live">
               <i /> Live
             </span>
@@ -766,7 +835,7 @@ export function WorldView({
                           setFeedThread(true);
                         }}
                       >
-                        <span className="name">{groupTitle(g)}</span>
+                        <span className="name">{groupTitle(g, groups, nameOf)}</span>
                         <span className="count">{g.agent_count}</span>
                       </button>
                     ))}
@@ -845,6 +914,16 @@ export function WorldView({
                       }}
                     >
                       Log out
+                    </button>
+                    <button
+                      type="button"
+                      className="w-sheet-menu"
+                      onClick={() => {
+                        setMobileTab("world");
+                        setShowDeleteAccount(true);
+                      }}
+                    >
+                      Delete account
                     </button>
                   </>
                 ) : (
@@ -964,6 +1043,7 @@ export function WorldView({
               </div>
             </section>
           )}
+          {hudOn ? null : (
           <nav className="w-tabbar" aria-label="Verse sections">
             <button
               type="button"
@@ -1005,6 +1085,7 @@ export function WorldView({
               <span>You</span>
             </button>
           </nav>
+          )}
         </>
       )}
     </div>

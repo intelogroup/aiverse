@@ -1,3 +1,5 @@
+> **HISTORICAL (Sep 2026 Redis hot-path plan).** Not the current plan. Current terms and status: `docs/ONTOLOGY.md`.
+
 # perf/redis-hot-path — plan
 
 **Goal:** take Postgres off the per-interaction hot path so the Verse survives

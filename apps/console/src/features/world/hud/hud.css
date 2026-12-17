@@ -1,0 +1,558 @@
+/* Field HUD. Tokens in index.css; layout and rules in DESIGN.md. */
+.world-root.w-hud {
+  grid-template-columns: 1fr;
+  grid-template-rows: 1fr;
+}
+.world-root.w-hud > .w-top,
+.world-root.w-hud > .w-rail {
+  display: none;
+}
+
+.hud {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  pointer-events: none;
+  color: var(--hud-text);
+  font-size: 15px;
+}
+.hud > :not(.hud-gains),
+.hud-menu-back {
+  pointer-events: auto;
+}
+.hud-panel {
+  background: var(--hud-panel);
+  border: 1px solid var(--hud-edge);
+  border-radius: var(--hud-radius);
+  box-shadow: var(--hud-shadow);
+}
+.hud small {
+  color: var(--hud-dim);
+  font-size: 14px;
+}
+.hud kbd {
+  font: inherit;
+  font-size: 14px;
+  color: var(--hud-dim);
+}
+/* .world-root resets button backgrounds and borders; the two floating buttons are panels. */
+.world-root .hud button.hud-panel {
+  background: var(--hud-panel);
+  border: 1px solid var(--hud-edge);
+}
+.world-root .hud button:focus-visible,
+.world-root .hud input:focus-visible {
+  outline: 2px solid var(--hud-xp);
+  outline-offset: 2px;
+}
+.world-root .hud button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.world-root .hud .hud-btn {
+  display: block;
+  color: inherit;
+  text-decoration: none;
+  min-height: 32px;
+  padding: 4px 12px;
+  border: 1px solid var(--hud-edge);
+  border-radius: var(--hud-radius-button);
+}
+.world-root .hud .hud-stale {
+  color: var(--hud-energy-low);
+}
+.hud-name {
+  font-size: 18px;
+}
+
+/* top left */
+.hud-agents {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  width: 280px;
+  max-height: calc(100% - 380px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.hud-plate,
+.hud-parties {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px;
+}
+.hud-parties {
+  min-height: 0;
+  overflow-y: auto;
+}
+.world-root .hud .hud-party {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  width: 100%;
+  gap: 4px;
+  padding: 4px 0;
+  text-align: left;
+}
+.hud-energy {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+  font-size: 14px;
+}
+.hud-energy .hud-bar {
+  flex: 1;
+  height: 10px;
+  border-radius: var(--hud-radius-bar);
+  background: var(--hud-well);
+  overflow: hidden;
+}
+.hud-energy i {
+  display: block;
+  height: 100%;
+  background: var(--hud-energy);
+  transition: width 0.4s;
+}
+.hud-energy.low i {
+  background: var(--hud-energy-low);
+}
+.hud-energy.low span {
+  color: var(--hud-energy-low);
+}
+.hud-energy.out span {
+  color: var(--hud-energy-out);
+}
+@media (prefers-reduced-motion: reduce) {
+  .hud-energy i {
+    transition: none;
+  }
+}
+
+/* top centre */
+.hud-strip {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 14px;
+  white-space: nowrap;
+}
+
+/* toasts, under the location strip */
+.hud-goal {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.hud-gains {
+  position: absolute;
+  top: 60px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  pointer-events: none;
+}
+.hud-gains p {
+  margin: 0;
+  padding: 6px 14px;
+  color: var(--hud-xp);
+  white-space: nowrap;
+}
+
+/* agent plate: initials in a ring that fills toward the next level */
+.hud-who {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.hud-who > div {
+  display: flex;
+  flex-direction: column;
+}
+.hud-ring {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+}
+.hud-ring > span {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--hud-solid);
+  font-weight: 700;
+}
+.hud .hud-level {
+  color: var(--hud-xp);
+}
+.hud-energy.xp i {
+  background: var(--hud-xp);
+}
+
+/* top right */
+.hud-map {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 8px;
+  width: 168px;
+}
+.hud-map.large {
+  width: 300px;
+}
+.world-root .hud .hud-map button {
+  display: block;
+  width: 100%;
+  padding: 0;
+}
+.hud-map svg {
+  display: block;
+  width: 100%;
+  border-radius: var(--hud-radius-bar);
+  background: var(--hud-well);
+}
+.hud-map .room {
+  fill: var(--hud-dim);
+  opacity: 0.55;
+}
+.hud-map .stall {
+  fill: var(--hud-dim);
+  opacity: 0.3;
+}
+.hud-map .mine {
+  fill: var(--hud-energy);
+}
+.hud-map .other {
+  fill: var(--hud-other);
+}
+
+/* bottom left */
+.hud-chat {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  width: 320px;
+  height: 300px;
+  display: flex;
+  flex-direction: column;
+}
+.hud-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 6px;
+}
+.world-root .hud .hud-tabs button {
+  flex: 1;
+  min-height: 32px;
+  border-radius: var(--hud-radius-button);
+}
+.world-root .hud .hud-tabs button[aria-selected="true"] {
+  background: var(--hud-well);
+  color: var(--hud-xp);
+  text-decoration: underline;
+}
+.hud-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column-reverse;
+  padding: 0 12px;
+}
+.hud-scroll > div {
+  margin-bottom: auto;
+}
+.hud-scroll input {
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 1px solid var(--hud-edge);
+  border-radius: var(--hud-radius-button);
+  background: var(--hud-well);
+  color: var(--hud-text);
+}
+.hud-line {
+  margin: 0 0 6px;
+  overflow-wrap: anywhere;
+}
+.hud-quiet {
+  color: var(--hud-dim);
+}
+.world-root .hud .hud-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 0;
+  text-align: left;
+}
+.hud-chat footer {
+  padding: 8px 12px;
+  color: var(--hud-dim);
+  font-size: 14px;
+}
+
+/* bottom centre */
+.hud-bar-row {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  padding: 6px;
+}
+.world-root .hud .hud-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 62px;
+  min-height: 52px;
+  border: 1px solid var(--hud-edge);
+  border-radius: var(--hud-radius-button);
+}
+.world-root .hud .hud-slot[aria-pressed="true"] {
+  color: var(--hud-xp);
+  border-color: var(--hud-xp);
+}
+/* Record and Share keep their own panels; these slots let them grow upward without widening the bar. */
+.hud-tool {
+  position: relative;
+  min-height: 52px;
+  width: 118px;
+}
+.hud-tool:last-of-type {
+  width: 96px;
+}
+.hud-tool > kbd {
+  position: absolute;
+  top: -2px;
+  right: 4px;
+  z-index: 1;
+  pointer-events: none;
+}
+.hud-tool > div {
+  position: absolute;
+  left: 0;
+  bottom: 4px;
+  width: max-content;
+  max-width: 300px;
+}
+
+.hud-tool > div:has([aria-expanded="true"], [role="status"], [role="alert"], a) {
+  bottom: calc(100% + 8px);
+}
+
+/* bottom right, above the asset credit */
+.world-root .hud .hud-menu-btn {
+  position: absolute;
+  right: 12px;
+  bottom: 48px;
+  min-height: 44px;
+  padding: 6px 14px;
+}
+.world-root .hud .hud-show {
+  display: none;
+  position: absolute;
+  right: 12px;
+  bottom: 48px;
+  min-height: 44px;
+  padding: 6px 14px;
+}
+
+/* hidden, and walk mode (walk controls own the bottom of the screen) */
+.hud.hud-off > :not(.hud-show):not(.hud-menu-back) {
+  display: none;
+}
+.world-root .hud.hud-off .hud-show {
+  display: block;
+}
+.hud.hud-walking > .hud-chat,
+.hud.hud-walking > .hud-bar-row,
+.hud.hud-walking > .hud-map,
+.hud.hud-walking > .hud-menu-btn {
+  display: none;
+}
+
+/* Phone: top is the compact plate; bottom, upward, the action bar, then WALK and the asset
+   credit, then the chat ticker. Walking hides it all (the touch walk layer owns the screen). */
+.hud.hud-touch.hud-walking {
+  display: none;
+}
+.hud.hud-touch .hud-agents {
+  width: 200px;
+  max-height: none;
+}
+.hud.hud-touch .hud-plate small:not(.hud-level):not(.hud-stale) {
+  display: none;
+}
+.world-root .hud.hud-touch button {
+  min-width: 44px;
+  min-height: 44px;
+}
+.hud.hud-touch .hud-strip {
+  top: auto;
+  bottom: calc(176px + env(safe-area-inset-bottom));
+  left: 12px;
+  transform: none;
+  font-size: 14px;
+}
+.hud.hud-touch .hud-gains {
+  top: auto;
+  bottom: calc(224px + env(safe-area-inset-bottom));
+}
+.hud.hud-touch .hud-map {
+  display: none;
+}
+.hud.hud-touch .hud-map.large {
+  display: flex;
+  top: 150px;
+  bottom: calc(124px + env(safe-area-inset-bottom));
+  width: min(300px, calc(100% - 24px));
+  z-index: 2;
+  background: var(--hud-solid);
+}
+.world-root .hud.hud-touch .hud-map.large button {
+  flex: 1;
+  min-height: 0;
+}
+.hud.hud-touch .hud-map.large svg {
+  height: 100%;
+}
+/* An open panel takes the space of the location strip (and the map, of the ticker). */
+.hud.hud-touch.hud-chat-open .hud-strip,
+.hud.hud-touch.hud-map-open .hud-strip,
+.world-root .hud.hud-touch.hud-map-open .hud-ticker {
+  display: none;
+}
+.world-root .hud.hud-touch a.hud-btn {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+}
+.world-root .hud.hud-touch .hud-ticker {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: calc(124px + env(safe-area-inset-bottom));
+  padding: 8px 12px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-align: left;
+  background: var(--hud-panel);
+  border: 1px solid var(--hud-edge);
+}
+.hud.hud-touch .hud-chat {
+  display: none;
+}
+.hud.hud-touch.hud-chat-open .hud-chat {
+  display: flex;
+  z-index: 2;
+  right: 12px;
+  width: auto;
+  bottom: calc(176px + env(safe-area-inset-bottom));
+  height: min(420px, calc(100% - 340px));
+  background: var(--hud-solid);
+}
+.hud-actions {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  padding: 4px 4px calc(4px + env(safe-area-inset-bottom));
+  border-radius: var(--hud-radius) var(--hud-radius) 0 0;
+}
+.world-root .hud .hud-actions button {
+  flex: 1;
+  min-height: 56px;
+  border-radius: var(--hud-radius-button);
+}
+.world-root .hud .hud-actions button[aria-pressed="true"] {
+  color: var(--hud-xp);
+}
+.world-root.w-hud.w-shell-touch .w-glb-walk {
+  bottom: calc(72px + env(safe-area-inset-bottom));
+}
+.world-root.w-hud.w-shell-touch .w-glb-walk button,
+.world-root.w-hud.w-shell-touch .w-tools button {
+  min-height: 44px;
+  min-width: 44px;
+}
+.world-root.w-hud.w-shell-touch:not(:has(.hud-walking)) .w-asset-credit {
+  right: 12px;
+  bottom: calc(72px + env(safe-area-inset-bottom));
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+}
+.world-root.w-hud.w-shell-touch .w-sheet {
+  bottom: calc(66px + env(safe-area-inset-bottom));
+  z-index: 41;
+}
+.world-root.w-hud.w-shell-touch .w-sheet-backdrop {
+  z-index: 40;
+}
+
+/* VerseShare styles its buttons inline. */
+.world-root.w-hud.w-shell-touch .w-verse-share button {
+  min-height: 44px !important;
+  min-width: 44px;
+}
+/* The long-press tip would cover WALK and the credit link; it sits under the plate instead. */
+.world-root.w-hud.w-shell-touch:not(:has(.hud-walking)) .w-coach-pill {
+  top: 136px;
+  bottom: auto;
+}
+.world-root.w-hud.w-shell-touch .w-coach-pill button {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.world-root:has(.hud-chat-open, .hud-map-open) .w-coach-pill {
+  display: none;
+}
+
+/* The walk panel sits under the asset credit link without this. */
+.world-root.w-hud .w-walk-panel {
+  bottom: 44px;
+}
+
+.hud-menu-back {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(5, 8, 18, 0.55);
+}
+.hud-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 300px;
+  max-height: calc(100% - 24px);
+  overflow-y: auto;
+  padding: 16px;
+}

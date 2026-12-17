@@ -1,3 +1,5 @@
+import type { CupAction } from "./teaCup";
+import type { DoorLeafSpec } from "./houseDoor";
 // scout.ts — Phase 0 of the City 3 free-exploration agent experiment: the
 // pure core of the "Scout" harness (see .build-tmp/agent-experiment/PLAN.md).
 //
@@ -32,7 +34,7 @@ import {
 /** A named, go-to-able spot in the Bazaar (from city3-places.json). */
 export interface ScoutPlace {
   id: string;
-  kind: "stall" | "shopfront" | "hall";
+  kind: "stall" | "shopfront" | "hall" | "landmark";
   name: string;
   /** The place's own position (a stall's structure centre, a shopfront's
    *  door point): what the oracle projects and "nearest" measures. */
@@ -56,6 +58,10 @@ export interface ScoutRoomShape {
   door: Vec2;
   rect: [number, number, number, number];
   center: Vec2;
+  /** Authored walking points through the staircase, ordered from the lower floor to the upper floor. */
+  stairs?: { lowerY: number; upperY: number; points: Vec2[] };
+  /** The front door leaf, when the room has a swinging door (houseDoor.ts). */
+  doorLeaf?: DoorLeafSpec;
 }
 
 export interface ScoutDistrict {
@@ -260,7 +266,12 @@ export function oracleScene(
   }
   for (const i of interactables) {
     const s = seen(i.pos[0], i.pos[1]);
-    if (s) out.push({ kind: "interactable", id: i.id, name: i.label, state: i.on ? "on" : "off", note: "use with interact", ...s });
+    if (s) out.push({
+      kind: "interactable", id: i.id, name: i.label, ...s,
+      ...(i.kind === "pickup"
+        ? { note: "interact, then claim through the pickup catalog" }
+        : { state: i.on ? "on" : "off", note: "use with interact" }),
+    });
   }
   for (const t of seats) {
     const s = seen(t.pos[0], t.pos[1]);
@@ -277,15 +288,26 @@ export function oracleScene(
 export { SOCIAL_CLIPS };
 
 export type ScoutAction =
-  | { type: "go_to"; place?: string; point?: Vec2; body?: string }
-  | { type: "run_to"; place?: string; point?: Vec2; body?: string }
+  // `precise`, `approach` and `landAt` are INTERNAL fields, set only by the sim itself (the action protocol
+  // rejects them from agents): `precise` marks an interact-driven approach walk to an exact point;
+  // `approach` marks a service-resolved approach point (WorldService.resolveBody's person/car rewrites);
+  // `landAt` is the ring slot AgentBody computed for a travel act — the body heads for the resolved
+  // target (the place's stand) and diverts to landAt the moment the stand is full
+  // (see the dispersion decision in the movement step). It never changes the resolved target's
+  // identity: outcome.target stays the place id either way.
+  // `landAtDirect` (arrival.ts): the landAt point is a RESERVED stance, claimed before the walk —
+  // the body heads straight for it from the first step instead of aiming at the stand and diverting.
+  | { type: "go_to"; place?: string; point?: Vec2; body?: string; precise?: true; approach?: true; landAt?: Vec2; landAtDirect?: true }
+  | { type: "grab"; target: string }
+  | { type: "place"; target: string; surface: string }
+  | { type: "run_to"; place?: string; point?: Vec2; body?: string; approach?: true; landAt?: Vec2; landAtDirect?: true }
   | { type: "enter"; place: string }
   | { type: "face"; point?: Vec2; headingDeg?: number; body?: string }
   | { type: "wait"; seconds: number }
   | { type: "sit"; sittable?: string }
   | { type: "stand" }
   | { type: "play"; clip: string; seconds?: number }
-  | { type: "interact"; target: string }
+  | { type: "interact"; target: string; verb?: CupAction }
   | { type: "ride_elevator"; target: string; floor: "G" | "L1" | "L2" | "L3" }
   | { type: "say"; text: string }
   | { type: "gaze"; yawDeg?: number; pitchDeg?: number; reset?: boolean }
@@ -379,22 +401,45 @@ interface Pending {
   faceTarget?: number;
   sittable?: Sittable;
   phase?: SitPhase;
+  /** B1 dispersion: the place's real stand (the movement target until the decision) ... */
+  standTarget?: Vec2;
+  /** ... and the ring slot to divert to if the stand proves full on approach. */
+  slotTarget?: Vec2;
+  slotDecided?: boolean;
   phaseT?: number;
   /** interact: the prop's state when the session started (the outcome is whether it flipped). */
   wasOn?: boolean;
   route?: Vec2[];
   routeIndex?: number;
   replans?: number;
+  stairs?: { points: Vec2[]; approach: boolean; landingY: number; ascending: boolean };
 }
 
 const SIT_DOWN_S = clipDef("SitDown")?.duration ?? 2.2333;
 const STAND_UP_S = clipDef("StandUp")?.duration ?? 2.2667;
+const STAIR_ARRIVE_M = 0.045; // Stay centred on the treads and landing turns.
+/** B1 dispersion: bodies this close to the stand (m) count as occupying it. (A wider approach-zone
+ * signal was also measured — battery attempt 4 — and did worse: early diversion churned the ring
+ * itself into the jam. The stand count is the honest signal; its lag is priced into the results.) */
+const DISPERSE_CROWD_M = 1.2;
+/** B1 dispersion: the shared stand point physically fits ~3 bodies (Phase 0 §B1) — self + this many already there = full. */
+const DISPERSE_CROWD_FULL = 2;
+const FLOOR_TOLERANCE_M = 0.12;
 const ZERO_INPUT = { forward: 0, strafe: 0, turn: 0, run: false };
 
 export interface ExecutorDeps {
   cancel?: () => void;
   /** Collision-aware planner. Null means no safe route; never silently steer through it. */
   plan?: (state: WalkerState, target: Vec2) => Vec2[] | null;
+  /** B1 dispersion: how many OTHER bodies are within `radius` of a point right now. Absent = no crowd signal (travel acts then land exactly). */
+  crowdAt?: (point: Vec2, radius: number) => number;
+  /**
+   * Final-approach arrival (arrival.ts): true when a stalled travel body is already functionally
+   * AT its destination (within the functional radius of the place's stand, clear line), so a
+   * blocked / timeout settle becomes `arrived`. Consulted only at movement settle points for
+   * go_to / run_to. Absent = today's settles stand.
+   */
+  functionalArrival?: (state: WalkerState, targetId: string | undefined) => boolean;
   safe?: (state: WalkerState, target: Vec2) => boolean;
   avoid?: (state: WalkerState, wanted: WalkInput) => WalkInput;
   places: ScoutPlace[];
@@ -420,7 +465,7 @@ export interface ExecutorDeps {
   /** Egg payload claim (server-validated, once per agent per egg). Resolves the payload text, or null when already taken. */
   claim?: (eggId: string, at: { x: number; z: number }) => Promise<{ text: string } | null>;
   interact?: {
-    defs: () => { id: string; label: string; kind: string; stand: Vec2 }[];
+    defs: () => { id: string; label: string; kind: string; stand: Vec2; seatedOk?: boolean }[];
     isOn: (id: string) => boolean;
     /** Start a session for this actor at `at`; "started" or a refusal reason. */
     request: (id: string, at: { x: number; z: number }) => string;
@@ -475,8 +520,20 @@ export class ScoutExecutor {
   submit(action: ScoutAction, state: WalkerState): Promise<ScoutOutcome> {
     if (action.type === "stop") {
       this.deps.cancel?.();
-      if (this.posture === "sitting-down") { this.posture = "standing"; this.seatedOn = null; this.sitBlend = 0; }
-      if (this.posture === "standing-up") { this.posture = "seated"; this.sitBlend = 1; }
+      if (this.pending?.action.type === "play") {
+        this.deps.clips.fire(this.posture === "seated" ? "SittingIdle" : "Idle");
+      }
+      if (this.posture === "sitting-down") {
+        this.posture = "standing";
+        this.seatedOn = null;
+        this.sitBlend = 0;
+        this.deps.clips.fire("Idle");
+      }
+      if (this.posture === "standing-up") {
+        this.posture = "seated";
+        this.sitBlend = 1;
+        this.deps.clips.fire("SittingIdle");
+      }
       this.settle({ ok: false, status: "rejected", detail: "cancelled" });
       state.vx = state.vz = state.speed = 0;
       return Promise.resolve({ ok: true, status: "done" });
@@ -488,6 +545,8 @@ export class ScoutExecutor {
       return Promise.resolve({ ok: false, status: "rejected", detail: "busy" });
     }
     switch (action.type) {
+      case "grab": case "place":
+        return Promise.resolve({ ok: false, status: "unavailable", detail: "movable props are handled by the world service" });
       case "finish":
         this.finished = true;
         return Promise.resolve({ ok: true, status: "done" });
@@ -511,14 +570,24 @@ export class ScoutExecutor {
           return Promise.resolve({
             ok: false,
             status: "unavailable",
-            detail: action.type === "enter" ? `no room to enter: ${action.place}${action.place && /^(hall|stall)-/.test(action.place) ? ` (${action.place} has no interior: use go_to to stand at it)` : " (rooms are the shop lots and tea; GET /world/map)"}` : action.place ? `unknown place: ${action.place}` : "go_to needs a place or a point",
+            detail: action.type === "enter" ? `no room to enter: ${action.place}${action.place && /^(hall|stall)-/.test(action.place) ? ` (${action.place} has no interior: use go_to to stand at it)` : " (rooms are the shop lots and tea; GET /world/map)"}` : action.place ? `unknown place: ${action.place} (place ids come from GET /world/places)` : "go_to needs a place or a point",
           });
         }
-        const dist = Math.hypot(target.pos[0] - state.x, target.pos[1] - state.z);
+        // A travel act carrying a ring slot (landAt) still heads for the stand itself; the slot is
+        // only a diversion if the place gets crowded while it walks (movement step). The resolved
+        // target id is untouched either way, so arrival registers the place.
+        // A RESERVED stance (landAtDirect, arrival.ts) is different: the stance is this body's own
+        // from the first step — aiming at the stand first would walk it into somebody else's claim.
+        const slot = action.type !== "enter" && action.landAt ? action.landAt : undefined;
+        const direct = !!slot && action.type !== "enter" && action.landAtDirect === true;
+        const goal = direct ? slot : target.pos;
+        const dist = Math.hypot(goal[0] - state.x, goal[1] - state.z);
         const run = action.type === "run_to";
         return this.begin(action, state, {
-          target: target.pos,
+          target: goal,
           targetId: target.id,
+          ...(slot ? { standTarget: target.pos, slotTarget: slot } : {}),
+          ...(direct ? { slotDecided: true } : {}),
           run,
           tLeft: Math.min(240, dist / (run ? 1.6 : 0.8) + 25),
           bestDist: dist,
@@ -545,6 +614,9 @@ export class ScoutExecutor {
         if (!def) {
           return Promise.resolve({ ok: false, status: "unavailable", detail: `unknown clip ${JSON.stringify(action.clip)}; playable: ${SOCIAL_CLIPS.join(", ")}` });
         }
+        if (def.seatedOnly && this.posture !== "seated") {
+          return Promise.resolve({ ok: false, status: "rejected", detail: `${def.name} requires sitting. Sit first, or use Talking while standing.` });
+        }
         if (this.posture !== "standing" && !def.seatedOk) {
           const seatedClips = SOCIAL_CLIPS.filter((n) => clipDef(n)?.seatedOk).join(", ");
           return Promise.resolve({ ok: false, status: "rejected", detail: `${def.name} is a standing gesture - stand first, or use a seated one: ${seatedClips}` });
@@ -554,12 +626,14 @@ export class ScoutExecutor {
         return this.begin(action, state, { tLeft: hold });
       }
       case "interact": {
-        if (this.posture !== "standing") {
-          return Promise.resolve({ ok: false, status: "rejected", detail: "seated — stand first" });
-        }
         const ia = this.deps.interact;
         if (!ia) return Promise.resolve({ ok: false, status: "unavailable", detail: "nothing here can be used" });
         const def = ia.defs().find((d) => d.id === action.target || d.kind === action.target || d.label.toLowerCase() === action.target.toLowerCase());
+        // A seated body may use a prop that says it is usable from a seat (a desk, a bedside lamp); everything
+        // else is a standing pose and would render at seat height.
+        if (this.posture !== "standing" && !def?.seatedOk) {
+          return Promise.resolve({ ok: false, status: "rejected", detail: "seated — stand first" });
+        }
         if (!def) {
           const known = ia.defs().map((d) => d.id).join(", ");
           return Promise.resolve({ ok: false, status: "unavailable", detail: `unknown prop: ${action.target}; usable props: ${known || "none"} (doors and shops are entered with enter, not interact)` });
@@ -583,7 +657,10 @@ export class ScoutExecutor {
         const taken = this.deps.seatTaken ?? (() => false);
         const sittable = action.sittable
           ? sittableById(this.deps.sittables, action.sittable)
-          : nearestSittable(this.deps.sittables, state.x, state.z, SIT_ENGAGE_RANGE, (id) => !taken(id));
+          : nearestSittable(
+              this.deps.sittables.filter((s) => s.kind !== "bed" || Math.abs(state.y - s.floorY) <= FLOOR_TOLERANCE_M),
+              state.x, state.z, SIT_ENGAGE_RANGE, (id) => !taken(id),
+            );
         if (sittable && taken(sittable.id)) {
           return Promise.resolve({ ok: false, status: "unavailable", target: sittable.id, detail: "occupied: pick another seat" });
         }
@@ -591,7 +668,10 @@ export class ScoutExecutor {
           return Promise.resolve({
             ok: false,
             status: "unavailable",
-            detail: action.sittable ? `unknown sittable: ${action.sittable}` : "no sittable within reach",
+            // Name the next step: a cold model invented "nearest", "nearest_seat", "nearby_seat"... seven times (cold-world eval).
+            detail: action.sittable
+              ? `unknown sittable: ${action.sittable}; leave sittable out to sit on the nearest free seat within ${SIT_ENGAGE_RANGE} m, or use a seat id from observe.scene (seats are listed inside a room)`
+              : `no free seat within ${SIT_ENGAGE_RANGE} m; seats are inside rooms (GET /world/map, then enter one; observe.scene lists them)`,
           });
         }
         const dist = Math.hypot(sittable.approach[0] - state.x, sittable.approach[1] - state.z);
@@ -642,6 +722,40 @@ export class ScoutExecutor {
     return null;
   }
 
+  private stairWalk(state: WalkerState, seat: Sittable | undefined): Pending["stairs"] {
+    const here = roomAt(this.deps.rooms ?? [], state.x, state.z);
+    const seatRoom = seat && this.deps.rooms?.find((candidate) => candidate.id === seat.building && candidate.stairs);
+    const room = seatRoom ?? here;
+    const stairs = room?.stairs;
+    if (!stairs || stairs.points.length < 2) return;
+    const { lowerY, upperY, points } = stairs;
+    const ascending = seat !== undefined && Math.abs(seat.floorY - upperY) <= FLOOR_TOLERANCE_M;
+    const onUpper = here === room && state.y >= upperY - FLOOR_TOLERANCE_M;
+    const onLower = here !== room || state.y <= lowerY + FLOOR_TOLERANCE_M;
+    if (onUpper && ascending) return { points: [], approach: false, landingY: upperY, ascending };
+    if (onLower && !ascending) return;
+
+    let path = ascending ? points.slice() : points.slice().reverse();
+    if (!onLower && !onUpper) {
+      // A stopped or interrupted body resumes the nearest segment in the requested direction.
+      let nearest = Infinity;
+      let next = 1;
+      for (let i = 1; i < path.length; i++) {
+        const [x, z] = path[i - 1];
+        const dx = path[i][0] - x, dz = path[i][1] - z;
+        const t = Math.max(0, Math.min(1, ((state.x - x) * dx + (state.z - z) * dz) / (dx * dx + dz * dz)));
+        const distance = Math.hypot(state.x - x - t * dx, state.z - z - t * dz);
+        if (distance < nearest) {
+          nearest = distance;
+          next = i;
+        }
+      }
+      path = path.slice(next);
+    }
+    const approach = onLower && Math.hypot(state.x - path[0][0], state.z - path[0][1]) > STAIR_ARRIVE_M;
+    return { points: path, approach, landingY: ascending ? upperY : lowerY, ascending };
+  }
+
   private begin(action: ScoutAction, state: WalkerState, extra: Partial<Pending> & { tLeft: number }): Promise<ScoutOutcome> {
     return new Promise<ScoutOutcome>((resolve) => {
       this.pending = {
@@ -652,6 +766,7 @@ export class ScoutExecutor {
         lastX: state.x,
         lastZ: state.z,
         ...extra,
+        stairs: extra.target ? this.stairWalk(state, extra.sittable) : undefined,
       };
     });
   }
@@ -660,6 +775,22 @@ export class ScoutExecutor {
     const p = this.pending;
     this.pending = null;
     p?.resolve(outcome);
+  }
+
+  /**
+   * Final-approach arrival (arrival.ts): when the host's functional-arrival check says a stalled
+   * travel body is already AT its place, settle `arrived` instead of the failure the caller was
+   * about to settle. Travel acts only — enter / interact / sit keep their exact settles, and a
+   * point / precise / approach walk is an exact staging contract, never a functional arrival.
+   */
+  private tryFunctionalArrival(p: Pending, state: WalkerState): boolean {
+    if (p.action.type !== "go_to" && p.action.type !== "run_to") return false;
+    const flags = p.action as { precise?: true; approach?: true; place?: string };
+    if (flags.precise || flags.approach || !flags.place) return false;
+    if (!this.deps.functionalArrival?.(state, p.targetId)) return false;
+    state.vx = state.vz = state.speed = 0;
+    this.settle({ ok: true, status: "arrived", target: p.targetId });
+    return true;
   }
 
   /**
@@ -798,15 +929,43 @@ export class ScoutExecutor {
           return;
         }
         if (p.tLeft <= 0) {
+          if (this.tryFunctionalArrival(p, state)) return;
           this.settle({ ok: false, status: "timeout", target: p.targetId });
           step(state, ZERO_INPUT, dt, world);
           return;
         }
-        const target = p.target!;
-        const routed = !!this.deps.plan && (p.action.type === "go_to" || p.action.type === "run_to" || p.action.type === "enter" || p.action.type === "sit");
+        // B1 dispersion decision: while an act carrying a ring slot is still walking, watch the
+        // stand — the moment it is full, divert to the slot (replan from here) so the approach
+        // routes fan out with most of the walk remaining. A one-shot decision on final approach
+        // was measured too late (battery attempt 1: the jam forms 3–7 m out, before the decision
+        // point, and a diverted body cannot push sideways through it). If the stand never fills,
+        // the act lands exactly on it — a solo arrival lands AT the place, a crowd spreads. The
+        // diversion is one-way: once on the slot, never back. (Skipped mid-stairs.)
+        if (p.slotTarget && !p.slotDecided && !p.stairs) {
+          const crowd = this.deps.crowdAt?.(p.standTarget!, DISPERSE_CROWD_M) ?? 0;
+          if (crowd >= DISPERSE_CROWD_FULL) {
+            p.slotDecided = true;
+            p.target = p.slotTarget;
+            p.route = undefined;
+            p.routeIndex = 0;
+            p.bestDist = Math.hypot(p.slotTarget[0] - state.x, p.slotTarget[1] - state.z);
+            p.staleFor = 0;
+          }
+        }
+        const stairs = p.stairs;
+        const stairPoint = stairs?.points[0];
+        const target = stairPoint ?? p.target!;
+        const direct = stairs !== undefined && !stairs.approach;
+        const precise = p.action.type === "go_to" && p.action.precise;
+        const arriveR = precise ? 0.025 : stairPoint || (direct && stairs?.ascending) ? STAIR_ARRIVE_M
+          : p.phase === "to-approach" || p.phase === "to-stand" ? 0.25 : 0.45;
+        const propApproach = p.action.type === "interact" && Math.hypot(target[0] - state.x, target[1] - state.z) > arriveR;
+        const routed = !precise && !direct && !!this.deps.plan && (p.action.type === "go_to" || p.action.type === "run_to" ||
+          p.action.type === "enter" || p.action.type === "sit" || propApproach);
         if (routed && !p.route) {
           const route = this.deps.plan!(state, target);
           if (!route?.length) {
+            if (this.tryFunctionalArrival(p, state)) return;
             state.vx = state.vz = state.speed = 0;
             this.settle({ ok: false, status: "blocked", detail: "no safe route", target: p.targetId });
             return;
@@ -821,11 +980,13 @@ export class ScoutExecutor {
           p.route = undefined;
           p.replans = (p.replans ?? 0) + 1;
           state.vx = state.vz = state.speed = 0;
-          if (p.replans > 8) this.settle({ ok: false, status: "blocked", detail: "route repeatedly obstructed" });
+          if (p.replans > 8) {
+            if (!this.tryFunctionalArrival(p, state)) this.settle({ ok: false, status: "blocked", detail: "route repeatedly obstructed" });
+          }
           return;
         }
-        const arriveR = p.phase === "to-approach" || p.phase === "to-stand" ? 0.25 : 0.45;
-        const { input: wanted, arrived: waypointArrived } = moveToIntent(state, waypoint, p.route && (p.routeIndex ?? 0) < p.route.length - 1 ? 0.2 : arriveR, !!p.run);
+        const { input: wanted, arrived: waypointArrived } = moveToIntent(state, waypoint,
+          p.route && (p.routeIndex ?? 0) < p.route.length - 1 ? 0.2 : arriveR, !!p.run && !stairPoint);
         const input = this.deps.avoid?.(state, wanted) ?? wanted;
         const arrived = waypointArrived && (!p.route || (p.routeIndex ?? 0) === p.route.length - 1);
         const held = this.deps.door?.(state, input, dt) ?? null;
@@ -843,8 +1004,30 @@ export class ScoutExecutor {
         } else {
           p.staleFor += dt;
         }
-        if (arrived || dist <= arriveR + 0.1) {
+        if (stairPoint && stairs && (arrived || dist <= arriveR)) {
+          if (stairs.approach) {
+            // Nav may project the bottom point. Finish the last centimetres at the authored point.
+            stairs.approach = false;
+          } else {
+            stairs.points.shift();
+            if (!stairs.points.length && Math.abs(state.y - stairs.landingY) > FLOOR_TOLERANCE_M) {
+              this.settle({ ok: false, status: "blocked", detail: "stair landing not reached", target: p.targetId });
+              return;
+            }
+            if (!stairs.points.length && !stairs.ascending) p.stairs = undefined;
+          }
+          p.route = undefined;
+          p.replans = 0;
+          p.bestDist = Infinity;
+          p.staleFor = 0;
+          return;
+        }
+        if (!stairPoint && (arrived || dist <= arriveR + (direct || precise ? 0 : 0.1))) {
           if (p.action.type === "sit" && p.phase === "to-approach") {
+            if (p.sittable!.kind === "bed" && Math.abs(state.y - p.sittable!.floorY) > FLOOR_TOLERANCE_M) {
+              this.settle({ ok: false, status: "blocked", detail: "bedside floor not reached", target: p.targetId });
+              return;
+            }
             p.phase = "turn";
             return;
           }
@@ -868,13 +1051,15 @@ export class ScoutExecutor {
             p.route = undefined; p.replans = (p.replans ?? 0) + 1; p.staleFor = 0; p.bestDist = Infinity;
             return;
           }
-          this.settle({
-            ok: false,
-            status: "blocked",
-            target: p.targetId,
-            detail: `no progress for 2.5 s, ${dist.toFixed(1)} m out`,
-            stalledForMs: Math.round(p.staleFor * 1000),
-          });
+          if (!this.tryFunctionalArrival(p, state)) {
+            this.settle({
+              ok: false,
+              status: "blocked",
+              target: p.targetId,
+              detail: `no progress for 2.5 s, ${dist.toFixed(1)} m out`,
+              stalledForMs: Math.round(p.staleFor * 1000),
+            });
+          }
         }
         return;
       }

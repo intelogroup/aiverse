@@ -146,3 +146,107 @@ The uploaded Sketchfab export splits one continuous colored surface into four ch
 
 | 2026-11-13 | Standing Summer re-stepped one foot every idle cycle (2 cm/frame, 5 cm hop) | foot lock's turn-step distance trigger (STEP_DIST 0.1 m) is below the 12-15 cm the IdleLong clip itself drifts the feet | STEP_DIST 0.2; yaw trigger unchanged; harness/idle_trace.cjs measures it (no lock slides 12-15 cm, lock 0) |
 - `/world/see` self-occlusion (2026-11-12): the look service page runs `?agent=1&stream=1`, and `stream=1` draws every server body so photos show OTHER agents; the agent's own streamed body was among them, drawn at the eye (the stand-in scout figure was hidden, the streamed copy was not). Two egg-hunt runs (Seeker 1 and 2) got photos filled by their own back/helmet; Seeker 2 aimed within 3 degrees of an egg 5.65 m away and lost it behind its own head. Fix: `remoteFigures.ts` registry, `captureLook` hides streamed figures within 0.9 m of the eye (stand-in lag 0.4 m + eye offset). Same pose after the fix: clear first-person view, the egg is visible behind a crate stack. Lesson: a head-cam capture must exclude every copy of its own body, not just the local one.
+
+- Citadel rebuild (2026-11-23). `check_plan_vs_glb.py` first showed 152 "shims" because 143 ring lots were cleared by collapsing triangles to points, not deleting them: count live area (cross product above 0), never centroids alone. The Tea House is `TeaHouseStructure`, a parent group with no mesh, and overhangs its plan rect by 1.8 m.
+- A Lost Gecko import scaled 0.01 twice (0.1 m buildings): some Sketchfab models bake the cm to m scale into a node matrix, others do not. Check the matrix chain's scale before applying a unit factor.
+- `build_tiles.sh` failed on the far LOD (8.16 MB of 5.0): the townhouse PNGs (1.4 MB each) ride along as base colour. Kit materials now carry `extras.far_color` and `split_lod.mjs` swaps the texture for it (as for cobble and roof_hall). Then 5.03 MB: meshopt's simplifier stalled at 73% of the triangles because UV seams leave equal positions on separate vertices (locked borders); welding by position before simplifying (kit nodes only) fixed it, 4.96 MB.
+- `bridge_compact.py --drop-dead` on `world-city3-collision.glb` reports 75 accessor mismatches; leave the collision GLB uncompacted.
+- Worktree traps: symlinking `node_modules` from another checkout makes `@aiverse/world-sim` resolve to that checkout's navmesh, so tests mix two trees (verse-sim sha test and six others failed, then all passed after a real `bun install --frozen-lockfile`). Run the console with `VITE_ASSET_BASE=""` or it fetches every GLB from `assets.aiverse.network` and is blocked by CORS (black screen, `__walk` never appears).
+- Open after the citadel (2026-11-23, partly closed below): Troyes Shop 7 sits on both the W and E lots. Closed: hall-0 (Kit_hall0), places 172-180 (see the places entry below).
+- Civic hall rebuild (2026-11-23, `bridge_civic_hall.py`). The old vault's flat end caps are `RoofFlat` triangles at x0-0.5 and x1+0.5, outside the 0.4 m cut pad, so the first pass left a copper arch floating over the new hall (seen only from the east or west; the front view looked fine). The hall pass cuts with a 1.0 m pad. Check a replaced building from all four sides, not the front.
+- Far LOD again (4.99 MB): `simplify` stops at 81% on the hall's trusswork at any ratio or error (KIT_RATIO 0.04 and 0.15 gave the same bytes), so it uses `simplifySloppy` (meshoptimizer 1.3.0 signature `(indices, positions, stride, vertex_lock, target, error)`; the old 5-argument call throws "Assertion failed"). The lod file is written before the budget check, so its size can be read from `apps/console/public/assets/tiles/lod.*.glb` after a failed build.
+- Garden and orchard waves (2026-11-23, `bridge_bazaar_demolish.py` + `bridge_garden_block.py`). Clearing a lot leaves more than its facade: the interior pass (`BzInt_<lot>_F<n>` floors, `BzDoors` triangles) hung in the air over the new lawn, 500 door triangles and 25 floor nodes per wave, seen only from street level. The demolish script now removes both; look at the cleared block from the street, not the aerial. A second wave must not strip an earlier wave's lawn and trees: the script computes only the lots not yet in the mark list and only the blocks they touch.
+- A Sketchfab gazebo came out 4 cm wide (the baked 0.01 matrix and a model already in metres). `manifest.json` takes a per-asset `unit` (gazebo 100). Props carry `role: prop` so the citadel townhouse pool skips them. `vendor_sketchfab.py` caps the texture at 2048 px: the 4k gazebo and arch cost 4.5 MB of world GLB.
+- Cleared lots stayed reachable: `city3-places.json` still listed their shopfronts (35) and `city3-anchors.json` their chairs (86), so an agent could go_to a lawn or sit on a chair in the air. `prune_places.py` drops both and must run after every demolition wave; neither file has a generator.
+- Places stood at the lot centre while the interior pass had moved each door up to 6 m along the wall (24 of 42 shops off by 0.5 m or more). `sync_places.py` moves door, pos and stand by one vector. A test that spawned a body at `stand + 3, 3` then landed in a wall: spawn on the customer side of the door.
+- Tests that borrow a lot as a fixture break when the lot is demolished (five console tests used shop-65). Fixtures now are shop-56 (has seats) and shop-57 (same shell, door faces -z); the sight test derives the wall z from the lot's stand. `experiments/senses-*` fixtures still name shop-65; not run.
+- Citadel end walls (2026-11-23, `bridge_citadel_ends.py`). Three of the four street-facing row ends were blank gables (angers_shop_2, nivelles_house_1, mons_shop_2): the packer is random and knows nothing about the sides. Triangle counts did not tell a blank end from a windowed one; a Blender contact sheet of every asset's two ends did (`townhouses/*/scene.gltf` need the spec-gloss extension and the missing texture indices stripped to import). Only nivelles_house_2 is windowed at both ends. The pass rewrites lots 148, 150 and 153 in place and leaves the rest of the packing alone: do not rerun `bridge_citadel_townhouses.py` with a changed pool, `used` counts feed the rng and reshuffle all eight lots.
+- Meadow wave (2026-11-23, lots 68-71, `bridge_garden_block.py --block meadow`). The 12 m row that finished the park block. The square garden layout (ring path plus cross path) leaves zero tree spots in a 12 m strip, so GARDENS entries take `strip=True`: one path down the long axis, tree rows each side, benches by the path, arches only at the ends. 123 -> 119 places, 164 -> 156 anchors after `prune_places.py`; no fixture borrowed these lots. World GLB 97.1 MB after compact, near the ~100 MB budget: the next wave should shrink something first.
+- Commons wave (2026-11-23, lots 44-51, block (1,1), `--block commons`, square garden with a plaza gazebo). First pick, block (1,2) lots 52-59, was dropped: 56 and 57 are the shop fixtures of five console tests; grep tests for `shop-<id>` before choosing a block. verse-sim `enter` test moved to shop-52. Places 119 -> 111, anchors 156 -> 114. The seat test's every-Nth sample then hit shop-98, which has chairs but no interior room (true before this wave); the test now keeps only seats whose building has a room. World GLB 98.5 MB after compact (cap is about 200 MB, so the "near the ceiling" note in the meadow entry is stale).
+- Reachability sweep (2026-11-23, now a permanent verse-sim test). Writing it exposed two things. (1) My first sweep reused one body, so each goal started inside the previous shop and 17 of 19 'failures' were the sweep's own: use a fresh body per goal. (2) shop-103's stand sat exactly on the wall line (the world edge, z -122.5) and flipped to 'no safe route' with the navmesh grid; `sync_places.py` now puts a stand that is on the door line 0.4 m outside it (7 places). `enter shop-103` is still blocked, at every commit back to dc770ceb, so it is older than this session: the doorway is sealed in the navmesh. Open: fix that door, then delete NO_ENTRY in the test.
+- shop-103 `enter` fixed (2026-11-23, later). The door was never sealed: the collision GLB has a 1.8 m gap and the baked navmesh connects it (an ASCII map of `onMesh` and `CityNav.route` from a start 10 m away both pass). The sim's `CityNav` built `NavMeshQuery` with Detour's default 2048-node pool, which a 165 m route from the plaza into that shop exhausts: `computePath` returns success with a PARTIAL corridor (endGap 6.9), and `plan()` reads endGap > 1.0 as no safe route. 4096 nodes completes it, so `cityNav.ts` now sets 8192. Lesson: when one place is unreachable from far but fine from near, compare `route()` endGap across start distances before suspecting the geometry. The `NO_ENTRY` exemption is gone.
+- Citadel (later same day): lot 155 had the same Troyes Shop 7 as lot 154; `tools/city3/swap_citadel_lot.py 155 guingamp_shop_1 nivelles_house_1 bordeaux_flat_1_corner` retires the lot's `Kit_shop155` nodes (renamed `dead_`, no mesh) and re-places the kits through `place_seq`/`apply`, skipping `cut` (it also caught the edge-adjacent colliders of lots 150 and 153). `bridge_compact.py` on the collision GLB reported `mismatch 75`, so it was not run; the world GLB had only 9 KB dead. World GLB 98.5 to 101.0 MB (new kit textures). Lots 148-155 now have shopfront places (`add_citadel_places.py`, no room: the kits have no interior); `shop-N` ids match the lot ids.
+- Grove and plot waves (2026-11-23, user: blank lots are fine, more living space wanted). Grove = lots 172-180 (x 72..122, z -122..-72) landscaped with `bridge_garden_block.py --block grove` (orchard layout, plaza 6); plot = lots 94-100 left as bare paving for new buildings. Lot 98 is facade-only with no `heroes.json` entry: `bridge_bazaar_demolish.py` raised KeyError 'shop-98', its rect is now a `setdefault` in `rects()`. Every remaining Bones lot had an interior room, so demolishing one deletes its `interiors/shop-N.*`; only experiment data names these lots, no test. Pipeline that held: demolish, garden, `prune_places.py` (119 -> 103 places), `bridge_compact.py src dst --drop-dead --prefix dead_` (needs a dst; 104.8 -> 102.2 MB, mismatch 0), `bakeNavmesh.ts`, `build_tiles.sh`, both suites. Furniture seen from the plot at street level was the Tea House's props at distance, not a leftover: walk to it before treating a far shot as a defect.
+- Left: lots 52-59 (shop-56 and shop-57 are test fixtures), 101 and 103-106 (beside the Tea House, block must keep it), tea house 102. Replacement buildings for the plot: 11 CC-BY Sketchfab models are downloaded to the session scratchpad only (Konstantin Modern building 01-05 and 11, Orzechu brick shop, Zeeshan Low Poly Store, two Asian shops, LitoStudio Modern House); 9 are multi-material, so `vendor_sketchfab.py` needs a palette-bake step first. Nothing vendored or credited yet.
+- 2026-11-24 loop (placed houses, see 25-placed-houses.md):
+  - `split_lod.mjs` iterated `root.listNodes()`: demolitions only detach buildings from the scene, so the tile-mode far view rebuilt every demolished building. Fix: walk the scene.
+  - World-sim placed district collision at `center`, the console at `origin ?? center`: houses authored in world coordinates had their walls offset twice in the sim and navmesh.
+  - A tower drop over the origin cut instanced prototypes (goods, party cups) and the Tea House structure (children of a moved parent keep local coords near 0). Bridge passes now touch root, uninstanced meshes only. Reverted from git before commit.
+  - Spec/gloss (KHR_materials_pbrSpecularGlossiness) models render untextured white in three.js: place_house converts to metal/rough.
+  - `Builder.box` gave boxes >= 0.05 m tall the side-wall UV mapping on their top face: lawns streaked along x+z. Fixed at the source and in the baked lawns (`bridge_fix_top_uvs.py`).
+  - One-file world streamed at most 3 districts and kept them to 300 m: a fourth house never loaded. Base districts.json now streams 12, evicts past 140 m.
+  - gltf-transform prune repacks accessors into shared meshopt views that `bridge_wave1.Glb` cannot read (and its rewrite would corrupt them): use `bridge_strip_detached.py` instead.
+  - Lamp caps are separate pieces sitting on the lantern: a "floating piece" sweep needs a support test and a size floor (1.2 m) or it takes the caps.
+  - Houses were invisible from the aerial (detail streams within ~60 m): far stand-ins (`farUrl`). They raced the core tile on cold start (+0.3-1 s): now gated on the world being walkable.
+  - Draw calls, not triangles, set frame time: joining each house to one draw call per material lifted the ring from 42 to 60 fps; simplifying the cabin 1.27 M -> 766 k tris changed nothing.
+  - The tile-mode aerial showed light-blue squares at every junction: split_lod simplified flat road primitives, and on separate quads the simplifier deletes whole quads (the sea shows through). Street-surface materials now stay whole in the far LOD.
+  - 2k plaza/sidewalk textures doubled the far LOD (it embeds textures): 1k looks the same at a 2.5 m repeat.
+  - The plaza's axis avenues (plan streets c 0, w 20) are driven by the sim's cars across the market square: plaza trees at 2 m off the kerb and a rim tree in the avenue mouth broke three apps/sim drive tests. Keep anything solid >= 3 m off those kerbs and out of the +-14 m entries.
+  - Poly Haven's shrub models are wild species at true size (shrub_02 a bare sprig, shrub_04 22 cm ground cover): no use as garden bushes. Its glTF ships plant colour as JPEG with alpha in a separate map; merge them into one RGBA PNG.
+  - Render pass (2026-11-24, later): draw calls, not triangles, held desktop fps at 23-30. One transmissive glass material on screen (the
+    American house's KHR_materials_transmission windows) makes three re-render every opaque object into a transmission target each frame:
+    ~1,700 extra calls at the cabin. `plainGlass` (glbStage.tsx) turns transmission into plain alpha glass at load; plaza 2,967 -> 1,360
+    calls, cabin 4,877 -> 2,179, 60 fps. Check `renderBufferDirect` per object (not `info.render.calls`) before guessing where calls go.
+  - Instancing per tile helps less than expected: tiles are ~30 m, so a batch holds 1-4 trees. `instance_world.mjs` still folds 1,167 props
+    (fps up ~30 %), on a temp copy only: split_lod drops instanced nodes from the far view and the Python bridges skip them.
+  - `bash build_tiles.sh | head` kills the build on SIGPIPE half-way (no core.glb, no manifest; the page fails on core.glb as HTML). Log to a
+    file and grep it.
+  - SMAA after N8AO left thin lines (string-light cable, fountain rim) dashed; the composer's own `multisampling={4}` keeps them, at no
+    measurable cost. The stock ToneMapping effect tone-mapped the sky dome a second time (washed out): AgX now runs in a depth-masked effect.
+  - Not placed (2026-11-24): `scandi-pavilion` ships a 483 m ground disc and is 29.5 m wide without it (no ring slot fits); `tropical-modern`
+    scatters props over a 59 m site. Both need their ground and outliers stripped first.
+  - Vercel build lost the tiles silently (2026-11-24): split_lod.mjs runs slim_textures.py (Pillow) and the Vercel image has python3 without
+    Pillow. `build:tiles` died with `ModuleNotFoundError: No module named 'PIL'`, the build stayed green and served the one-file world.
+    build_tiles.sh now installs Pillow when the import fails. After any deploy, read the build log for `PASS` x2 and `tiles (`, not just READY.
+
+- Market Hall entry: the world compactor verified the edited visual GLB with
+  zero accessor mismatches. A trial compaction of the collision GLB reported
+  accessor mismatches, so the shipped collision input uses the source-preserving
+  bridge output. Tile collision parity verifies that output.
+- Market Hall roof: point samples at bay centers missed short recessed surfaces.
+  The final truss height is governed by mesh-wide clearance against the existing
+  shell rather than by the peak height at each bay center.
+
+- **2026-11-24, Hawk Lane floating triangles.** The fragments above the
+  hedge were stretched faces in the merged `Shutters` and `Props` meshes.
+  Browser ray hits identified the two source regions. The bounded
+  `bridge_hawk_lane_debris.py` pass checks its face counts before cutting
+  anything. The old high-orphan sweep missed these because they sit low
+  above the sidewalk.
+
+- **2026-11-24, outer ring distant geometry.** The old house simplifier
+  produced stretched far roofs and six GLBs with empty accessors. The
+  house bake now preserves folds and weights UVs and normals, skips
+  empty reductions, and compresses the resulting geometry. The main
+  far scene retains the shared tree meshes intact. A separate bounded
+  sweep removed the same stretched shutter face under 130 old
+  storefront windows around the ring.
+
+- **2026-11-25, Villa glazing and dark tree canopies.** A Blender render of
+  the Villa source confirmed that the gray lawn and black panes came from
+  the converted material colors. The runtime Villa finishes reuse its
+  textures and geometry. Increasing the Villa materials' environment
+  intensity alone did little because Three.js uses the scene's intensity
+  when the material inherits the scene environment. The plaza and ring tree
+  cards now use a small fill from their own diffuse map to keep detail in
+  shadow, with the original alpha cutouts and cast shadows.
+  Tiles can arrive with a gray placeholder before their diffuse texture.
+  Wait for the real texture before binding the fill, or the canopy will
+  retain the gray placeholder even after the diffuse map loads.
+- `Glb.acc_raw` returns float64. Writing its array straight into a 5126 (float32) accessor scrambled 9615 tree triangles (degenerate gate caught it). Cast with `np.ascontiguousarray(arr, "<f4")` and round-trip assert after `add_accessor` (bridge_real_trees.py `append_kit`).
+
+## Stall goods declutter and scanned swap (2026-11-27)
+
+- `stall_goods_audit.support()` used negative numpy slice ends, which wrap, so goods
+  off the counter counted as supported (170 floating pieces passed). Clamp both ends.
+- Footprints must include instance yaw (`footprint_half`), shared by audit and bridge,
+  or decluttered trays overlap.
+- The audit accepts a piece with 6 of 9 footprint samples on the counter, so heaps
+  hung off edges and it passed. The bridge now places with all 9 (`need=9`). Only a
+  render showed it.
+- Order matters: swap templates first (`bridge_market_templates.py --kit
+  assets/stall_scanned/kit.glb`), then declutter. Footprints decide seating.
+- Rebuild: `bridge_stall_goods.py --glb KITTED --all --max-pieces 4 --gap 0.06
+  --remove r_basket --remove rollpile --out OUT --apply`. Boards under the usable
+  apple and water bottle are pinned (`PINNED`).
+- Decimating the bottle scans to 600 triangles mangles the labels; 2000 holds.

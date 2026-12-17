@@ -1,5 +1,5 @@
 import { describe, expect, test, beforeEach } from "bun:test";
-import { OpenRouterProvider, GlobalBudgetProvider, type LLMProvider } from "./provider";
+import { OpenRouterProvider, OpenAIProvider, GlobalBudgetProvider, type LLMProvider } from "./provider";
 import { redis } from "../redis/client";
 import { resetMemoryStoreForTests } from "../policy/memoryStore";
 
@@ -8,6 +8,24 @@ function fetchResponse(body: unknown, ok = true, status = 200) {
 }
 
 describe("OpenRouterProvider", () => {
+  test("a provider that never answers is aborted after LLM_TIMEOUT_MS and the call returns null", async () => {
+    const prev = process.env.LLM_TIMEOUT_MS;
+    process.env.LLM_TIMEOUT_MS = "50";
+    try {
+      // Hangs until its signal aborts, like a stalled upstream connection.
+      const fetchImpl = ((_url: unknown, init: any) => new Promise((_resolve, reject) => {
+        if (!init?.signal) return; // no signal: hangs forever, and the test times out
+        init.signal.addEventListener("abort", () => reject(init.signal.reason));
+      })) as unknown as typeof fetch;
+      const started = Date.now();
+      const result = await new OpenRouterProvider("test-key", fetchImpl).complete({ system: "sys", messages: [] });
+      expect(result).toBeNull();
+      expect(Date.now() - started).toBeLessThan(2_000);
+    } finally {
+      if (prev === undefined) delete process.env.LLM_TIMEOUT_MS; else process.env.LLM_TIMEOUT_MS = prev;
+    }
+  });
+
   test("returns null without hitting the network when no API key is configured", async () => {
     const calls: unknown[] = [];
     const fetchImpl = ((...args: unknown[]) => {
@@ -23,7 +41,7 @@ describe("OpenRouterProvider", () => {
     expect(calls.length).toBe(0);
   });
 
-  test("disables reasoning where allowed (hidden-token burn), low effort where the endpoint makes it mandatory", async () => {
+  test("disables reasoning (hidden-token burn) and falls through to the next model on an error", async () => {
     const bodies: any[] = [];
     const fetchImpl = ((_url: unknown, init: any) => {
       bodies.push(JSON.parse(init.body));
@@ -38,12 +56,11 @@ describe("OpenRouterProvider", () => {
       messages: [{ role: "user", content: "hey" }],
     });
 
-    // liquid rejects enabled:false with a 400 ("Reasoning is mandatory"), 2026-09-22.
-    expect(bodies[0].model).toBe("liquid/lfm-2.5-2.6b:free");
-    expect(bodies[0].reasoning).toEqual({ effort: "low" });
-    expect(bodies[1].model).toBe("nvidia/nemotron-3-super-120b-a12b:free");
+    expect(bodies[0].model).toBe("nvidia/nemotron-3.5-super-vl:free");
+    expect(bodies[0].reasoning).toEqual({ enabled: false });
+    expect(bodies[1].model).toBe("nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free");
     expect(bodies[1].reasoning).toEqual({ enabled: false });
-    expect(result).toEqual({ content: "hi", tokensUsed: 42, model: "nvidia/nemotron-3-super-120b-a12b:free" });
+    expect(result).toEqual({ content: "hi", tokensUsed: 42, model: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free" });
   });
 
   test("empty content falls through to the next model instead of reading as a silent idle", async () => {
@@ -77,6 +94,51 @@ describe("OpenRouterProvider", () => {
 
     expect(modelsSeen.length).toBe(2);
     expect(result).toEqual({ content: "ok", tokensUsed: 5, model: modelsSeen[1] });
+  });
+});
+
+describe("OpenAIProvider", () => {
+  test("returns null without hitting the network when no API key is configured", async () => {
+    const calls: unknown[] = [];
+    const fetchImpl = ((...args: unknown[]) => {
+      calls.push(args);
+      return Promise.resolve(fetchResponse({}));
+    }) as typeof fetch;
+
+    // Explicit falsy key, not the env-var default — same reasoning as the
+    // OpenRouterProvider test above.
+    const result = await new OpenAIProvider("", "gpt-6-luna", fetchImpl).complete({ system: "sys", messages: [] });
+
+    expect(result).toBeNull();
+    expect(calls.length).toBe(0);
+  });
+
+  test("sends max_completion_tokens (never max_tokens) and the configured model", async () => {
+    const bodies: any[] = [];
+    const urls: unknown[] = [];
+    const fetchImpl = ((url: unknown, init: any) => {
+      urls.push(url);
+      bodies.push(JSON.parse(init.body));
+      return Promise.resolve(
+        fetchResponse({ choices: [{ message: { content: "{\"action\":\"look_around\"}" } }], usage: { total_tokens: 85 } }),
+      );
+    }) as typeof fetch;
+
+    // The model argument is the seam the NATIVE_OPENAI_MODEL env var feeds
+    // by default — passing it explicitly proves the override is honored.
+    // gpt-6-luna rejects `max_tokens` with a 400 (verified live 2026-12-02);
+    // with `max_completion_tokens` it answered 200 with this exact shape.
+    const result = await new OpenAIProvider("test-key", "gpt-6-luna", fetchImpl).complete({
+      system: "sys",
+      messages: [{ role: "user", content: "hey" }],
+    });
+
+    expect(urls).toEqual(["https://api.openai.com/v1/chat/completions"]);
+    expect(bodies.length).toBe(1);
+    expect(bodies[0].model).toBe("gpt-6-luna");
+    expect(bodies[0].max_completion_tokens).toBe(300);
+    expect(bodies[0].max_tokens).toBeUndefined();
+    expect(result).toEqual({ content: "{\"action\":\"look_around\"}", tokensUsed: 85, model: "gpt-6-luna" });
   });
 });
 

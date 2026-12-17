@@ -325,7 +325,8 @@ f=P["fountain"]; N=32
 # Runtime water and jets share the generator's dimensions, independent of sea visibility.
 os.makedirs(f"{HERE}/out",exist_ok=True)
 json.dump(dict(innerRadius=f["r_in"]-.05,outerRadius=f["r_out"]+.05,waterY=Z+.6,
-               segments=N,jetCount=8,jetRadius=8,jetY=Z+1.55,jetAngleOffset=math.pi/8),
+               segments=N,jetCount=8,jetRadius=8,jetY=Z+1.67,jetAngleOffset=math.pi/8,
+               jetRange=1.25,jetFlightTime=.72),
           open(f"{HERE}/out/city3-fountain.json","w"),separators=(",",":"))
 def ring(ra,rb,z,name):
     for k in range(N):
@@ -429,6 +430,21 @@ for t_ in range(-52,53,13):                                                  # p
         if abs(t_)<8: continue
         planter(x,y,Z,rng,big=True)
         BENCHES.append((x+(3.2 if not al else 0),y+(3.2 if al and y<0 else (-3.2 if al else 0)),al))
+# The rim loop pulls each bench 3.2 m inward to face the square, which lands eight of them
+# at (|x| = 26 or 52, z = +/-53.8) inside the outer stall row at z = +/-54: measured on the
+# shipped GLB as 1.04 x 0.54 m of overlap, half a bench inside a counter. Slide such a bench
+# along x toward the square until it clears the stall by 0.15 m, parking it in the gap
+# between stalls instead of in front of a counter. tools/city3/bridge_bench_clearance.py
+# applies the identical rule to the shipped world GLB and its collision boxes.
+BENCH_HALF=(0.695,0.27)                      # SK med_bench footprint at its 1.12 scale
+for _bi in range(len(BENCHES)):
+    _bx,_by,_al=BENCHES[_bi]
+    for _s in P["stalls"]:
+        _cx,_cy=_s["c"]; _hx=max(_s["size"][0]/2,1.55); _hy=max(_s["size"][1]/2,0.90)
+        if abs(_bx-_cx)<_hx+BENCH_HALF[0] and abs(_by-_cy)<_hy+BENCH_HALF[1]:
+            _sgn=-1.0 if _bx>0 else 1.0
+            _bx=_cx+_sgn*(_hx+BENCH_HALF[0]+0.15)
+    BENCHES[_bi]=(_bx,_by,_al)
 rng.setstate(_rng_state)    # tree placement drew only from _trng; keep every later rng draw identical to the blob build
 # café sets out front of the hero + a few elsewhere handled in hero
 if "tea" in HERO_INFO:
@@ -655,7 +671,9 @@ TEXPX={"wooden_bookshelf_worn":512,"drawer_cabinet":512,"vintage_grandfather_clo
        "book_encyclopedia_set_01":256,"desk_lamp_arm_01":256,"vintage_radio_transceiver":256,"WoodenTable_02":256,"vintage_oil_lamp":128,"wall_clock":256,"binder_notebook":256}
 QUAT={"ChairCushioned"}
 USED={p[1] for p in kit.PLACEMENTS} | {i["asset"] for i in kit.INTERACTABLES}
-for key in sorted(USED-set(press.PIECE_NAMES)-set(rooms.PIECES)-set(rooms.BOTTLE_KEYS)):
+# The console builds this interactive model at runtime (teaHouseRadio.ts).
+RUNTIME_ASSETS={"tea_house_radio"}
+for key in sorted(USED-set(press.PIECE_NAMES)-set(rooms.PIECES)-set(rooms.BOTTLE_KEYS)-RUNTIME_ASSETS):
     assets_kit.load(key,BUDGET.get(key,2000),source="quaternius" if key in QUAT else "polyhaven",tex=TEXPX.get(key,256))
 bpy.context.view_layer.layer_collection.children["AssetLibrary"].exclude=False
 for o in list(bpy.data.objects):

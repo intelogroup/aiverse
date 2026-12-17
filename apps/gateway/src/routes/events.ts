@@ -1,6 +1,7 @@
 import { Hono, type MiddlewareHandler } from "hono";
 import { and, desc, eq, gt, sql } from "drizzle-orm";
 import { db } from "../db/client";
+import { pageLimit } from "../util/pagination";
 import { agents, agentEvents, eggClaims } from "@aiverse/shared/schema";
 import { EGGS } from "@aiverse/shared/eggs";
 import {
@@ -49,7 +50,7 @@ eventsRoute.get("/public/agents/:id/events", publicGuard, async (c) => {
   if (!a) return c.json({ error: "not found" }, 404);
   const since = c.req.query("since");
   const sinceDate = since ? new Date(since) : null;
-  const limit = Math.min(Math.max(Number(c.req.query("limit")) || 30, 1), 100);
+  const limit = pageLimit(c.req.query("limit"), 30, 100);
   const rows = await db.select().from(agentEvents)
     .where(and(eq(agentEvents.agentId, a.id), eq(agentEvents.visibility, "public"), sinceDate && !isNaN(+sinceDate) ? gt(agentEvents.createdAt, sinceDate) : undefined))
     .orderBy(desc(agentEvents.createdAt)).limit(limit);

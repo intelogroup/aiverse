@@ -1,3 +1,6 @@
+import { APPLE_APPROACH, APPLE_GRIPS, APPLE_ID, APPLE_PICKUP, APPLE_RECEIVING, APPLE_STANDS, appleBody, appleCenter, appleStance, type AppleFrame, type AppleStand } from "./movableProps";
+import { isStallConsumable, STALL_CONSUMABLES, STALL_ENGAGE_M, STALL_FINISH_S, STALL_MOUTH_S, STALL_PICKUP_S, STALL_SERVE_M, STALL_RETURN_S, type StallConsumableId, type StallFrame } from "./stallConsumables";
+import { TEA_CUP, type CupAction } from "./teaCup";
 // worldService.ts — the agent-facing surface of the server sim: attach a body, send actions, read senses.
 //
 // Pure and IO-free (VerseSim in, plain JSON out). apps/sim wraps it in HTTP and a wall-clock tick; the gateway authenticates the
@@ -7,7 +10,7 @@
 // range and in the view cone). No other agent's identity, no hidden state, no debug surface.
 import { createHmac, randomBytes } from "node:crypto";
 import { AgentBody, SUBSTEP_S, type AgentSnapshot } from "./agentBody";
-import { explainAction, MAX_DRIVE_S, SAY_RANGE_M, validRequestId } from "./actionProtocol";
+import { explainAction, MAX_DRIVE_S, SAY_RANGE_M, requestIdProblem } from "./actionProtocol";
 import { encodePose, type PoseTuple } from "./streamProtocol";
 import { NPC_GROUND_Y, type AmbientWorld } from "./ambientWorld";
 import { bearingDeg, nearestPlace, oracleScene, roomAt, type OracleObject, type ScoutAction, type ScoutOutcome, type ScoutSeat } from "./scout";
@@ -28,10 +31,13 @@ export class WorldError extends Error {
 }
 
 export interface ActRecord {
+  /** Set by the sim once the prop reaches the mouth, including if lowering is cancelled. */
+  consumed?: StallConsumableId;
   id: string;
   action: ScoutAction;
   state: "running" | "settled";
   outcome?: ScoutOutcome;
+  heardBy?: number;
   /** Simulation seconds the action was accepted / settled at. */
   startedAt: number;
   settledAt?: number;
@@ -52,8 +58,10 @@ export interface HeardMsg {
   /** The speaker's display name: revealed only by speaking within earshot. */
   name: string;
   text: string;
-  /** True only when the speaker addressed this listener with `to`. */
+  /** True when the speaker addressed this listener with `to`, or answered (without `to`) a line this listener addressed to them. */
   toYou: boolean;
+  /** Set on a toYou line that is an answer without `to`. A reply never opens a reply window of its own, so a chat stays one hop. */
+  reply?: true;
   untrusted: true;
 }
 
@@ -62,6 +70,12 @@ export interface SayEvent { seq: number; n: number; text: string; t: number }
 
 /** Heard lines kept per body, and how long (simulation seconds). */
 const HEARD_KEEP = 20, HEARD_TTL_S = 60, SAY_STREAM_TTL_S = 6, TALK_S = 2;
+/** A line with no `to`, said within this long after someone addressed the speaker with `to`, is their reply: it reaches them as toYou + reply.
+ *  Residents answered a visitor without `to` and the visitor read both answers as toYou:false (prod, 2026-12-04). */
+const REPLY_WINDOW_S = 30;
+/** Acting on a handle (face, go_to, say to) needs the body in range with a clear line, not in the view cone: you can turn your
+ *  head. A visitor lost two go_to calls to bodies that had only moved out of the cone (prod, 2026-12-04). */
+const ANY_FACING_DEG = 180;
 /** drive {to}: within this many metres of the point counts as arrived (m). */
 const ARRIVE_M = 3;
 /** A junction this close ahead on a green ends the step, so the driver can choose to turn (m). */
@@ -75,10 +89,18 @@ export interface Observation extends TeaWayfinding {
   nearestPlace: { id: string; name: string; kind: string; dist: number } | null;
   insideRoom: string | null;
   scene: OracleObject[];
+  teaCup?: { id: string; approach: [number, number]; position: [number, number, number]; state: "table" | "held" | "yours"; actions: CupAction[] };
+  movableProps?: {
+    object: { id: string; name: string; state: "stand" | "reserved" | "held" | "yours"; actions: ("grab" | "place")[] };
+    surfaces: { id: AppleStand; name: string; approach: readonly [number, number]; distance: number; action: "grab" | "place" }[];
+  };
+  heldObjects?: string[];
+  stallConsumables?: { id: StallConsumableId; name: string; verb: "eat" | "drink"; approach: readonly [number, number]; available: boolean }[];
   /** Your car's state while you drive (null on foot). */
   vehicle: VehicleView | null;
   /** The latest action record (running or settled), so a poller needs one call. */
   lastAct: ActRecord | null;
+  energy?: { current: number; max: number; exhausted: boolean };
   /** Speech overheard since `heardSince` (all of the last 60 s when absent). */
   heard: HeardMsg[];
 }
@@ -101,6 +123,9 @@ export interface WorldServiceOpts {
   sim: VerseSim;
   /** Bodies allowed at once (platform cost cap). */
   maxBodies?: number;
+  movableProps?: boolean;
+  stallConsumables?: boolean;
+  movementEnergy?: boolean;
   /** A body whose agent has not touched it for this many SIMULATION seconds is told to stop (the agent went away). */
   leaseS?: number;
   /** Settled action records kept per body for polling. */
@@ -111,6 +136,10 @@ export interface WorldServiceOpts {
   ambient?: AmbientWorld;
 }
 
+type StallRun = { agentId: string; rec: ActRecord; startedAt?: number };
+type StallStock = { portions: number; refillAt: number; run?: StallRun };
+const STALL_IDS = Object.keys(STALL_CONSUMABLES) as StallConsumableId[];
+
 interface Session {
   /** Opaque body number for the viewer stream (never reused within one run, never the agent id). */
   n: number;
@@ -118,11 +147,16 @@ interface Session {
   figure: string;
   body: AgentBody;
   records: Map<string, ActRecord>;
+  energy: number;
+  exhausted: boolean;
+  cabinRestUntil?: number;
   last: ActRecord | null;
   lastSeen: number;
   /** Per-visit secret: other bodies' handles are HMAC(salt, id), so they mean nothing to anyone else or in a later visit. */
   salt: Buffer;
   heard: HeardMsg[];
+  /** True while the cosmetic talk clip that say starts holds the body (no act record of its own). */
+  talking?: object;
 }
 
 /** What a driver senses of its car; null on foot. */
@@ -154,13 +188,24 @@ interface DriveRun { /** steer arrived together with speed and was dropped: the 
 export class WorldService {
   readonly sim: VerseSim;
   private readonly sessions = new Map<string, Session>();
+  // Keep the internal listener identity out of public action records and observations.
+  private readonly addressedSpeech = new WeakMap<ActRecord, { id: string; session: Session }>();
   private readonly maxBodies: number;
+  private readonly movementEnergy: boolean;
+  // shortcut: in memory, so a sim restart still refills; persist if that is abused.
+  private readonly parked = new Map<string, { energy: number; exhausted: boolean; at: number }>();
   private readonly leaseS: number;
   private readonly keepRecords: number;
   private readonly ambient: AmbientWorld | null;
   readonly fleet = new Fleet();
   private readonly nowS: () => number;
   private readonly drives = new Map<string, DriveRun>();
+  private readonly appleEnabled: boolean;
+  private appleHolder: string | null = null;
+  private appleStand: AppleStand = APPLE_PICKUP;
+  private appleRun?: { id: string; rec: ActRecord; stand: AppleStand; startedAt?: number; transferred: boolean };
+  private readonly stallStock?: Record<StallConsumableId, StallStock>;
+  private cupHolder: string | null = null;
   private nextN = 1;
   private rosterRev = 0;
   private sayN = 1;
@@ -170,7 +215,13 @@ export class WorldService {
 
   constructor(opts: WorldServiceOpts) {
     this.sim = opts.sim;
+    this.appleEnabled = opts.movableProps ?? false;
+    if (opts.stallConsumables) this.stallStock = {
+      "stall-apple": { portions: STALL_CONSUMABLES["stall-apple"].portions, refillAt: Infinity },
+      "stall-water": { portions: STALL_CONSUMABLES["stall-water"].portions, refillAt: Infinity },
+    };
     this.maxBodies = opts.maxBodies ?? 200;
+    this.movementEnergy = opts.movementEnergy ?? false;
     this.leaseS = opts.leaseS ?? 30;
     this.keepRecords = opts.keepRecords ?? 64;
     this.ambient = opts.ambient ?? null;
@@ -212,9 +263,28 @@ export class WorldService {
     } catch (e) {
       throw new WorldError("spawn_failed", e instanceof Error ? e.message : String(e));
     }
-    this.sessions.set(agentId, { n: this.nextN++, figure: def.id, body, records: new Map(), last: null, lastSeen: this.sim.t, salt: randomBytes(16), heard: [] });
+    // Leaving is not a refill: the time away counts only as standing rest.
+    const left = this.parked.get(agentId);
+    const energy = left ? Math.min(100, left.energy + this.sim.t - left.at) : 100;
+    this.parked.delete(agentId);
+    this.sessions.set(agentId, { n: this.nextN++, figure: def.id, body, energy, exhausted: !!left?.exhausted && energy < 10, records: new Map(), last: null, lastSeen: this.sim.t, salt: randomBytes(16), heard: [] });
     this.rosterRev++;
     return this.observe(agentId);
+  }
+
+  /** Called by the gateway after checking current inventory ownership. */
+  startCabinRest(agentId: string) {
+    const session = this.sessions.get(agentId);
+    if (!session) throw new WorldError("no_body", "attach a body first");
+    const { x, y, z } = session.body.state;
+    const jar = this.sim.interact.list().find(prop => prop.id === "stone-cabin-tea-jar");
+    if (!this.movementEnergy || !jar || Math.hypot(x - jar.pos[0], z - jar.pos[2]) > 2 ||
+        Math.abs(y - jar.floorY) > 0.5 || session.body.busy || this.fleet.byDriver(agentId)) {
+      throw new WorldError("invalid_action", "rest near the Stone Cabin tea jar while idle with stamina enabled");
+    }
+    const duration = 10;
+    if ((session.cabinRestUntil ?? 0) <= this.sim.t) session.cabinRestUntil = this.sim.t + duration;
+    return { remainingSeconds: session.cabinRestUntil! - this.sim.t, multiplier: 2 };
   }
 
   /** Remove the agent's body (visit ended, owner stop, pause, agent left). Safe when there is none. */
@@ -225,7 +295,15 @@ export class WorldService {
     const car = this.fleet.byDriver(agentId);
     if (car) { car.driver = null; car.v.speed = 0; car.v.steer = 0; }
     this.drives.delete(agentId);
+    if (this.appleRun?.id === agentId) this.cancelApple(s);
+    if (this.appleHolder === agentId) {
+      this.appleHolder = null;
+      this.appleStand = APPLE_PICKUP;
+    }
+    if (this.cupHolder === agentId) this.cupHolder = null;
+    this.cancelStall(agentId);
     this.sim.removeBody(agentId);
+    if (this.movementEnergy) this.parked.set(agentId, { energy: s.energy, exhausted: s.exhausted, at: this.sim.t });
     this.sessions.delete(agentId);
     this.rosterRev++;
     return true;
@@ -244,20 +322,43 @@ export class WorldService {
    */
   act(agentId: string, id: string, action: unknown, ctx: { name?: string } = {}): ActRecord {
     const s = this.session(agentId);
-    if (!validRequestId(id)) throw new WorldError("invalid_action", "id must be 1-80 letters, digits or dashes");
+    const idProblem = requestIdProblem(id);
+    if (idProblem) throw new WorldError("invalid_action", idProblem);
     const why = explainAction(action);
     if (why) throw new WorldError("invalid_action", why);
     const existing = s.records.get(id);
-    if (existing && JSON.stringify(existing.action) !== JSON.stringify(action)) throw new WorldError("id_conflict", "request ID reused with different action");
+    if (existing && JSON.stringify(existing.action) !== JSON.stringify(action)) throw new WorldError("id_conflict", `request ID reused with different action: id ${JSON.stringify(id)} already names an earlier action; send each new action with a new id`);
     if (existing) return existing;
     const rec: ActRecord = { id, action: action as ScoutAction, state: "running", startedAt: this.sim.t };
     if (rec.action.type === "interact") rec.interactionStartedAtMs = Date.now();
+    // Speech is dispatched before the driving gate below on purpose: the guide promises a driver can still
+    // say (and gaze) without getting out — the line is heard from the car's position like any other say.
     if ((action as { type?: string }).type === "say") {
       this.say(agentId, s, rec, ctx.name);
       this.remember(s, id, rec);
       return rec;
     }
     const type = (action as { type?: string }).type;
+    // The talk clip say plays has no act record, so a busy refusal behind it pointed at an action the agent could not see
+    // or wait on: say then play (or go_to) was refused every time (cold-world eval, 2026-12-02). A real action ends it.
+    if (s.talking && s.body.busy && type !== "gaze" && type !== "stop") {
+      s.talking = undefined;
+      void s.body.act({ type: "stop" });
+    }
+    if (this.movementEnergy && s.exhausted && (type === "go_to" || type === "run_to" || type === "enter" || type === "drive")) {
+      this.settle(rec, { ok: false, status: "rejected", detail: "exhausted: rest in place or sit until energy recovers" });
+      this.remember(s, id, rec);
+      return rec;
+    }
+
+    if (this.stallForAgent(agentId)) {
+      if (type === "stop") this.cancelStall(agentId);
+      else if (type !== "gaze") {
+        this.settle(rec, { ok: false, status: "rejected", detail: "finish or stop your stall action first" });
+        this.remember(s, id, rec);
+        return rec;
+      }
+    }
     if (type === "enter_vehicle" || type === "exit_vehicle" || type === "drive") {
       this.vehicleAct(agentId, s, rec);
       this.remember(s, id, rec);
@@ -270,6 +371,22 @@ export class WorldService {
       rec.state = "settled";
       rec.settledAt = this.sim.t;
       rec.outcome = { ok: false, status: "rejected", detail: `you are driving ${driving.id}: use drive, or exit_vehicle to get out and walk` };
+      this.remember(s, id, rec);
+      return rec;
+    }
+    if (type === "stop" && this.appleRun?.id === agentId) this.cancelApple(s);
+    if (rec.action.type === "grab" || rec.action.type === "place") {
+      this.appleAct(agentId, s, rec, rec.action);
+      this.remember(s, id, rec);
+      return rec;
+    }
+    if (rec.action.type === "interact" && isStallConsumable(rec.action.target)) {
+      this.useStall(agentId, s, rec, rec.action.target);
+      this.remember(s, id, rec);
+      return rec;
+    }
+    if (rec.action.type === "interact" && rec.action.target === TEA_CUP.id) {
+      this.cupAct(agentId, s, rec, rec.action.verb!);
       this.remember(s, id, rec);
       return rec;
     }
@@ -298,6 +415,277 @@ export class WorldService {
     return rec;
   }
 
+  private stallForAgent(agentId: string) {
+    return this.stallStock && STALL_IDS.find((id) => this.stallStock![id].run?.agentId === agentId);
+  }
+
+  private cancelStall(agentId: string): void {
+    const id = this.stallForAgent(agentId);
+    if (!id) return;
+    const stock = this.stallStock![id];
+    this.settle(stock.run!.rec, { ok: false, status: "rejected", target: id, detail: "cancelled" });
+    stock.run = undefined;
+  }
+
+  private useStall(agentId: string, s: Session, rec: ActRecord, id: StallConsumableId): void {
+    const stock = this.stallStock?.[id];
+    const spec = STALL_CONSUMABLES[id];
+    const { approach: [x, z], position } = spec;
+    const st = s.body.state;
+    const distance = Math.hypot(st.x - x, st.z - z);
+    const refuse = (detail: string) => this.settle(rec, { ok: false, status: "unavailable", target: id, detail });
+    if (!stock || !stock.portions) return refuse("out_of_stock: this item is unavailable");
+    if (stock.run) return refuse("object_busy: someone is using this item");
+    if (!appleBody(s.figure)) return refuse("unsupported_grip: use a body with a fitted right hand");
+    if (s.body.busy || s.body.snapshot().posture !== "standing" || this.appleHolder === agentId || this.cupHolder === agentId || this.appleRun?.id === agentId) {
+      return refuse("stand still with an empty hand before using the stall");
+    }
+    if (distance > STALL_ENGAGE_M || Math.abs(st.y - (position[1] - 0.9)) > 0.25) {
+      return refuse(`out_of_reach: go_to {point:[${x},${z}]} first`);
+    }
+    if (this.movementEnergy && s.exhausted && distance > 0.025) return refuse("rest before approaching the stall");
+    const run: StallRun = { agentId, rec };
+    stock.run = run;
+    const perform = async () => {
+      // Serve from a stance: face the counter, run the serve clock, settle with the verb. The
+      // exact stance keeps the historical snap (the body already stands within 0.04 m of it);
+      // a neighbourhood stance serves the body where it stands — within reach, clear line.
+      const serve = async (sx: number, sz: number): Promise<boolean> => {
+        const face = await s.body.act({ type: "face", headingDeg: 0 });
+        if (stock.run !== run) return true;
+        if (!face.ok) return false;
+        if (Math.hypot(st.x - sx, st.z - sz) <= 0.04) { st.x = sx; st.z = sz; }
+        run.startedAt = this.sim.t;
+        const outcome = await s.body.act({ type: "wait", seconds: STALL_FINISH_S });
+        if (stock.run !== run) return true;
+        stock.run = undefined;
+        this.settle(rec, { ...outcome, target: id, detail: outcome.ok ? spec.verb : outcome.detail });
+        return true;
+      };
+      // The serve is judged against the counter SEGMENT, not the engage gate and not one
+      // exact cell (the B2 fix, re-implemented on main — cf. unmerged #389's stance set):
+      // the body serves when it stands in front of the counter (not behind it), within
+      // STALL_SERVE_M of the segment the approach point sits on, with a clear line to the
+      // nearest segment point. A wall or the counter itself on the line still refuses.
+      const SEG_HALF = 1.5;
+      const nearestSeg = (): [number, number] => [Math.max(x - SEG_HALF, Math.min(x + SEG_HALF, st.x)), z];
+      const servable = () => {
+        if (st.z > z + 0.25) return false; // behind the counter line: not a serving position
+        const [sx, sz] = nearestSeg();
+        return Math.hypot(st.x - sx, st.z - sz) <= STALL_SERVE_M
+          && !this.sim.world.blocked([st.x, st.y, st.z], [sx, st.y, sz], 0.32);
+      };
+      const tryServe = async (): Promise<boolean> => {
+        if (!servable()) return false;
+        const [sx, sz] = nearestSeg();
+        return serve(sx, sz);
+      };
+      // 1) Serve in place first: a crowd parked on the exact cell displaces every walk
+      //    toward it, and the soak's agents typically already stand within reach of the
+      //    segment — walking closer only risks the plug.
+      if (await tryServe()) return;
+      if (stock.run !== run) return;
+      // 2) Walk at the segment ENDS first: the plug is thickest at its centre (a body
+      //    displaced due south stalls at the surface, still outside serve reach) and
+      //    thins toward the ends of the counter frontage — a walk at an end stalls
+      //    diagonally, usually inside serve reach of the segment. Then the nearest
+      //    segment point, then a retreat to the front apron (open ground) and one more
+      //    approach — bodies routed around a flank get a second run at it. Precise
+      //    walks fail fast when stalled, so the sequence stays bounded; a shorter
+      //    second pass follows, because the body's own attempts shuffle the plug and
+      //    a stance that was walled off on the first pass is often open on the next.
+      const passes: [number, number][][] = [
+        [[x - SEG_HALF, z], [x + SEG_HALF, z], nearestSeg(), [x, z - 2.2], nearestSeg()],
+        [[x - SEG_HALF, z], [x + SEG_HALF, z], nearestSeg()],
+      ];
+      for (const walks of passes) {
+        for (const [wx, wz] of walks) {
+          await s.body.act({ type: "go_to", point: [wx, wz], precise: true });
+          if (stock.run !== run) return;
+          if (await tryServe()) return;
+          if (stock.run !== run) return;
+        }
+      }
+      stock.run = undefined;
+      refuse("blocked: could not reach the counter stance");
+    };
+    void perform();
+  }
+
+  private tickStalls(): void {
+    if (!this.stallStock) return;
+    for (const id of STALL_IDS) {
+      const stock = this.stallStock[id];
+      if (!stock.run && this.sim.t >= stock.refillAt) {
+        stock.portions = STALL_CONSUMABLES[id].portions;
+        stock.refillAt = Infinity;
+      }
+      const run = stock.run;
+      if (run?.startedAt === undefined || run.rec.consumed || this.sim.t < run.startedAt + STALL_MOUTH_S) continue;
+      const s = this.sessions.get(run.agentId);
+      if (!s) continue;
+      run.rec.consumed = id;
+      stock.portions--;
+      if (!stock.portions) stock.refillAt = this.sim.t + STALL_CONSUMABLES[id].refillS;
+      if (this.movementEnergy) {
+        s.energy = Math.min(100, s.energy + 25);
+        if (s.energy >= 10) s.exhausted = false;
+      }
+    }
+  }
+
+  private stallObservation(agentId: string, s: Session): Pick<Observation, "heldObjects" | "stallConsumables"> {
+    const stocks = this.stallStock;
+    if (!stocks) return {};
+    const { x, y, z } = s.body.state;
+    const stallConsumables = STALL_IDS.flatMap((id) => {
+      const { name, verb, approach, position } = STALL_CONSUMABLES[id];
+      const stock = stocks[id];
+      return Math.hypot(x - approach[0], z - approach[1]) <= 16 && Math.abs(y - position[1]) < 1.2
+        ? [{ id, name, verb, approach, available: appleBody(s.figure) && stock.portions > 0 && !stock.run }]
+        : [];
+    });
+    const id = this.stallForAgent(agentId);
+    if (!id) return { stallConsumables };
+    const startedAt = stocks[id].run?.startedAt;
+    const elapsed = startedAt === undefined ? -1 : this.sim.t - startedAt;
+    const held = elapsed >= STALL_PICKUP_S && elapsed < (id === "stall-apple" ? STALL_MOUTH_S : STALL_RETURN_S);
+    return { stallConsumables, heldObjects: held ? [id] : [] };
+  }
+
+  private stallFrames(): StallFrame | undefined {
+    if (!this.stallStock) return;
+    const frame = (id: StallConsumableId) => {
+      const { run, portions } = this.stallStock![id];
+      const n = run && this.sessions.get(run.agentId)?.n;
+      return {
+        visible: id === "stall-water" || portions > 0,
+        ...(run?.startedAt !== undefined && n !== undefined ? { motion: { n, startedAt: run.startedAt } } : {}),
+      };
+    };
+    return { "stall-apple": frame("stall-apple"), "stall-water": frame("stall-water") };
+  }
+
+  private cancelApple(s: Session): void {
+    const run = this.appleRun;
+    if (!run) return;
+    this.appleRun = undefined;
+    if (run.startedAt !== undefined) s.body.clips.clear();
+    this.settle(run.rec, { ok: false, status: "rejected", target: APPLE_ID, detail: "cancelled" });
+  }
+
+  private appleAct(id: string, s: Session, rec: ActRecord, a: Extract<ScoutAction, { type: "grab" | "place" }>): void {
+    const refuse = (detail: string) => this.settle(rec, { ok: false, status: "unavailable", target: a.target, detail });
+    // With the feature off observe never carries movableProps, so pointing there sent agents looking for a field that
+    // does not exist (a cold 7B model retried grab eight times, cold-world eval 2026-12-02).
+    if (!this.appleEnabled) return refuse("no movable props in this world: there is nothing to grab or place here");
+    if (a.target !== APPLE_ID) return refuse(`unknown movable prop: the one prop here is ${JSON.stringify(APPLE_ID)} (see observe.movableProps)`);
+    const figure = s.figure;
+    if (!appleBody(figure)) return refuse(`unsupported_grip: this apple is fitted to ${Object.keys(APPLE_GRIPS).join(", ")}`);
+    if (this.appleRun) return refuse("object_busy: an apple interaction is in progress");
+    if (s.body.busy || s.body.snapshot().posture !== "standing") return refuse("stand still and finish or stop your current action first");
+    if (a.type === "grab" && (this.appleHolder !== null || this.cupHolder === id)) return refuse("hand_occupied: the apple is held or your hand is occupied");
+    if (a.type === "grab" && this.appleStand !== APPLE_PICKUP) return refuse("unsupported_surface: this pilot grabs from the pickup stand");
+    if (a.type === "place" && this.appleHolder !== id) return refuse("not_held: grab the apple first");
+    if (a.type === "place" && a.surface !== APPLE_RECEIVING) return refuse("unsupported_surface: use the apple receiving stand");
+    const stand = a.type === "grab" ? APPLE_PICKUP : APPLE_RECEIVING;
+    const { clip } = APPLE_STANDS[stand];
+    const stance = appleStance(stand, figure);
+    const st = s.body.state;
+    const distance = Math.hypot(st.x - stance[0], st.z - stance[1]);
+    if (distance > APPLE_APPROACH || Math.abs(st.y - appleCenter(stand)[1]) > 0.45) {
+      return refuse(`out_of_reach: come within ${APPLE_APPROACH} m of the stand on its floor (go_to {point:[${stance.join(",")}]}), then ask again`);
+    }
+    if (this.movementEnergy && s.exhausted && distance > 0.025) return refuse("exhausted: rest before approaching the stand");
+    const run: NonNullable<WorldService["appleRun"]> = { id, rec, stand, transferred: false };
+    this.appleRun = run;
+    const duration = clipDef(clip)!.duration;
+    const perform = async () => {
+      // The sim walks the body in: a routed walk for the distance, then the precise last steps onto the fitted stance.
+      if (distance > 1) {
+        const near = await s.body.act({ type: "go_to", point: [...stance] });
+        if (this.appleRun !== run) return;
+        if (!near.ok) return this.finishApple(s, near);
+      }
+      const approach = await s.body.act({ type: "go_to", point: [...stance], precise: true });
+      if (this.appleRun !== run) return;
+      if (!approach.ok) return this.finishApple(s, approach);
+      const face = await s.body.act({ type: "face", headingDeg: 0 });
+      if (this.appleRun !== run) return;
+      if (!face.ok) return this.finishApple(s, face);
+      if (Math.hypot(st.x - stance[0], st.z - stance[1]) > 0.04) {
+        return this.finishApple(s, { ok: false, status: "blocked", detail: "could not reach the fitted stance" });
+      }
+      // Complete the last centimetres of the authored stance only after the walk
+      // and turn settle and the short capsule sweep is clear.
+      if (this.sim.world.blocked([st.x, st.y, st.z], [stance[0], st.y, stance[1]], 0.32)) {
+        return this.finishApple(s, { ok: false, status: "blocked", detail: "the fitted stance is obstructed" });
+      }
+      st.x = stance[0]; st.z = stance[1]; st.heading = st.body = 0;
+      run.startedAt = this.sim.t;
+      s.body.clips.fire(clip);
+      const outcome = await s.body.act({ type: "wait", seconds: duration });
+      if (this.appleRun === run) this.finishApple(s, outcome);
+    };
+    void perform();
+  }
+
+  private finishApple(s: Session, outcome: ScoutOutcome): void {
+    const run = this.appleRun;
+    if (!run) return;
+    this.appleRun = undefined;
+    s.body.clips.clear();
+    this.settle(run.rec, { ...outcome, target: APPLE_ID });
+  }
+
+  private appleObservation(id: string, s: Session): Pick<Observation, "movableProps" | "heldObjects"> {
+    if (!this.appleEnabled) return {};
+    const { x, z } = s.body.state;
+    const surfaces = ([APPLE_PICKUP, APPLE_RECEIVING] as const).flatMap((stand) => {
+      const { name, verb } = APPLE_STANDS[stand];
+      const stance = appleBody(s.figure) ? appleStance(stand, s.figure) : APPLE_STANDS[stand].stance;
+      const distance = Math.hypot(x - stance[0], z - stance[1]);
+      return distance > 12 ? [] : [{ id: stand, name, approach: stance, distance: round(distance, 2), action: verb }];
+    });
+    const yours = this.appleHolder === id;
+    const heldObjects = yours ? [APPLE_ID] : [];
+    if (!yours && !surfaces.some((surface) => surface.id === this.appleStand)) return { heldObjects };
+    const state = yours ? "yours" : this.appleHolder ? "held" : this.appleRun ? "reserved" : "stand";
+    const actions = !appleBody(s.figure) || this.appleRun ? []
+      : yours ? ["place" as const] : state === "stand" && this.appleStand === APPLE_PICKUP ? ["grab" as const] : [];
+    return { heldObjects, movableProps: { object: { id: APPLE_ID, name: "Apple", state, actions }, surfaces } };
+  }
+
+  private atCupTable(s: Session): boolean {
+    const { x, y, z } = s.body.state;
+    return roomAt(this.sim.rooms, x, z)?.id === "tea" &&
+      Math.abs(y - TEA_CUP.floorY) < 0.35 &&
+      Math.hypot(x - TEA_CUP.position[0], z - TEA_CUP.position[2]) <= TEA_CUP.reach;
+  }
+
+  private cupAct(agentId: string, s: Session, rec: ActRecord, verb: CupAction): void {
+    const refuse = (detail: string) => this.settle(rec, { ok: false, status: "rejected", detail });
+    if (s.body.busy) return refuse("finish or stop your current action first");
+    if (s.body.snapshot().posture !== "standing") return refuse("stand first to use the cup");
+    if (verb === "take") {
+      if (this.appleHolder === agentId) return refuse("place the apple before taking the cup");
+      if (!this.atCupTable(s)) return refuse("move within reach of the Tea House lounge table");
+      if (this.cupHolder !== null) return refuse("the cup is already held");
+      this.cupHolder = agentId;
+    } else {
+      if (this.cupHolder !== agentId) return refuse("take the cup first");
+      if (verb === "drink") {
+        void s.body.act({ type: "play", clip: "Drinking" }).then((outcome) => {
+          this.settle(rec, { ...outcome, target: TEA_CUP.id });
+        });
+        return;
+      }
+      if (!this.atCupTable(s)) return refuse("return to the Tea House lounge table to put down the cup");
+      this.cupHolder = null;
+    }
+    this.settle(rec, { ok: true, status: "done", target: TEA_CUP.id, detail: verb });
+  }
+
   private settle(rec: ActRecord, outcome: ScoutOutcome): void {
     rec.state = "settled";
     rec.settledAt = this.sim.t;
@@ -310,6 +698,8 @@ export class WorldService {
     const st = s.body.state;
     const car = this.fleet.byDriver(agentId);
     if (a.type === "enter_vehicle") {
+      if (this.appleHolder === agentId) return this.settle(rec, { ok: false, status: "rejected", detail: "place the apple before driving" });
+      if (this.cupHolder === agentId) return this.settle(rec, { ok: false, status: "rejected", detail: "put the Tea House cup down before driving" });
       if (car) return this.settle(rec, { ok: false, status: "rejected", detail: `you are already in ${car.id}` });
       const target = a.vehicle !== undefined ? this.fleet.byId(a.vehicle) : this.fleet.nearest(st.x, st.z)?.car;
       if (!target) return this.settle(rec, { ok: false, status: "unavailable", detail: `no such car; cars you can see are in observe.scene (kind vehicle): ${this.fleet.vehicles.map((c) => c.id).join(", ")}` });
@@ -328,7 +718,7 @@ export class WorldService {
     }
     if (!car) return this.settle(rec, { ok: false, status: "unavailable", detail: `${a.type} needs a car: you are on foot. enter_vehicle first (a car within ${ENTER_RANGE_M} m)` });
     if (a.type === "exit_vehicle") {
-      if (car.v.speed > 1) return this.settle(rec, { ok: false, status: "rejected", detail: `still moving at ${car.v.speed.toFixed(1)} m/s: brake to a stop first (drive {brake:1, seconds:3})` });
+      if (Math.abs(car.v.speed) > 1) return this.settle(rec, { ok: false, status: "rejected", detail: `still moving at ${car.v.speed.toFixed(1)} m/s: brake to a stop first (drive {brake:1, seconds:3})` });
       const hd = car.v.heading, right: [number, number] = [-Math.cos(hd), Math.sin(hd)];
       const spot = ([[1, 2.4], [-1, 2.4], [1, 3.4], [-1, 3.4]] as const)
         .map(([side, m]) => [car.v.x + right[0] * side * m, car.v.z + right[1] * side * m] as const)
@@ -441,14 +831,23 @@ export class WorldService {
     }
   }
 
+  /** True when `otherId` addressed the speaker (session `s`) within REPLY_WINDOW_S: an unaddressed line now is the reply. */
+  private addressedMeRecently(s: Session, otherId: string): boolean {
+    const from = this.handleFor(s, otherId);
+    return s.heard.some((m) => m.toYou && !m.reply && m.from === from && this.sim.t - m.t <= REPLY_WINDOW_S);
+  }
+
   /** Speech is instant: it settles at once. Everyone within earshot with a clear line gets it; `to` makes it addressed, not private. */
   private say(agentId: string, s: Session, rec: ActRecord, name: string | undefined): void {
     const a = rec.action as unknown as { text: string; to?: string };
     rec.state = "settled";
     rec.settledAt = this.sim.t;
     let addressee: string | null = null;
-    if (a.to !== undefined) {
-      addressee = this.sim.visibleBodies(agentId).find((v) => this.handleFor(s, v.id) === a.to)?.id ?? null;
+    // "all"/"everyone" is a plain request to speak to whoever is near, which is what leaving to out does; handles are
+    // always b-xxxxxxxx, so these words can never name a body (two capable models sent to:"all" and lost the line).
+    const to = a.to !== undefined && /^(all|everyone|everybody|\*)$/i.test(a.to.trim()) ? undefined : a.to;
+    if (to !== undefined) {
+      addressee = this.sim.visibleBodies(agentId, undefined, ANY_FACING_DEG).find((v) => this.handleFor(s, v.id) === to)?.id ?? null;
       if (addressee === null) {
         rec.outcome = { ok: false, status: "unavailable", detail: "not_visible: no such body in sight to speak to. Handles come from observe.scene (kind body); to is optional, say without it to speak to whoever is near" };
         return;
@@ -459,15 +858,24 @@ export class WorldService {
     for (const h of this.sim.hearers(agentId, SAY_RANGE_M)) {
       const l = this.sessions.get(h.id);
       if (!l) continue;
-      l.heard.push({ seq, t, from: this.handleFor(l, agentId), name: name ?? "someone", text, toYou: h.id === addressee, untrusted: true });
+      const reply = h.id !== addressee && addressee === null && to === undefined && this.addressedMeRecently(s, h.id);
+      l.heard.push({ seq, t, from: this.handleFor(l, agentId), name: name ?? "someone", text, toYou: h.id === addressee || reply, ...(reply && { reply: true as const }), untrusted: true });
       while (l.heard.length > HEARD_KEEP) l.heard.shift();
       heardBy++;
-      if (h.id === addressee) addresseeHeard = true;
+      if (h.id === addressee) {
+        addresseeHeard = true;
+        this.addressedSpeech.set(rec, { id: h.id, session: l });
+      }
     }
+    rec.heardBy = heardBy;
     this.says.push({ seq, n: s.n, text, t });
     this.says = this.says.filter((e) => this.sim.t - e.t <= SAY_STREAM_TTL_S).slice(-20);
     // Talk with the whole body while nothing else is moving it (a seated speaker uses the seated clip).
-    if (!s.body.busy) void s.body.act({ type: "play", clip: s.body.snapshot().posture === "seated" ? "SittingTalking" : "Talking", seconds: TALK_S });
+    if (!s.body.busy) {
+      const talk = {};
+      s.talking = talk;
+      void s.body.act({ type: "play", clip: s.body.snapshot().posture === "seated" ? "SittingTalking" : "Talking", seconds: TALK_S }).then(() => { if (s.talking === talk) s.talking = undefined; });
+    }
     rec.outcome = { ok: true, status: "done", detail: heardBy === 0 ? "nobody within earshot heard you" : addressee && !addresseeHeard ? `${heardBy} heard you; the one you addressed is out of earshot (${SAY_RANGE_M} m)` : `${heardBy} heard you` };
   }
 
@@ -483,16 +891,18 @@ export class WorldService {
     if (car && (action.type === "go_to" || action.type === "run_to") && Math.hypot(car.v.x - s.body.state.x, car.v.z - s.body.state.z) <= SEE_VEHICLE_M) {
       // a car is not a body: walk to a spot beside it, inside enter range, on the near side
       const me = s.body.state, d = Math.max(Math.hypot(car.v.x - me.x, car.v.z - me.z), 1e-6), stand = Math.max(0, d - 2) / d;
-      return { type: action.type, point: [round(me.x + (car.v.x - me.x) * stand, 2), round(me.z + (car.v.z - me.z) * stand, 2)] };
+      // approach: this point is computed, not chosen — destination dispersion must land here exactly.
+      return { type: action.type, point: [round(me.x + (car.v.x - me.x) * stand, 2), round(me.z + (car.v.z - me.z) * stand, 2)], approach: true };
     }
-    const seen = this.sim.visibleBodies(agentId).find((v) => this.handleFor(s, v.id) === action.body);
+    const seen = this.sim.visibleBodies(agentId, undefined, ANY_FACING_DEG).find((v) => this.handleFor(s, v.id) === action.body);
     if (!seen) return null;
     const me = s.body.state, t = seen.body.state;
     if (action.type === "face") return { type: "face", point: [t.x, t.z] };
     if (action.type !== "go_to" && action.type !== "run_to") return null;
     // stop 1.2 m short of them, on the near side
     const d = Math.max(seen.distance, 1e-6), stand = Math.max(0, d - 1.2) / d;
-    return { type: action.type, point: [round(me.x + (t.x - me.x) * stand, 2), round(me.z + (t.z - me.z) * stand, 2)] };
+    // approach: this point is computed, not chosen — destination dispersion must land here exactly.
+    return { type: action.type, point: [round(me.x + (t.x - me.x) * stand, 2), round(me.z + (t.z - me.z) * stand, 2)], approach: true };
   }
 
   /** One glance from the body's eyes: a depth image and a class image (look.ts), with the scene read at the same instant. */
@@ -517,6 +927,18 @@ export class WorldService {
   body(agentId: string): AgentSnapshot & { figure: string } {
     const s = this.session(agentId);
     return { ...s.body.snapshot(), figure: s.figure };
+  }
+
+  invitationRecipient(agentId: string, actId: string): string | undefined {
+    const record = this.actRecord(agentId, actId);
+    if (!record || record.settledAt === undefined || this.sim.t - record.settledAt >= HEARD_TTL_S) return undefined;
+    const proof = this.addressedSpeech.get(record);
+    return proof && this.sessions.get(proof.id) === proof.session ? proof.id : undefined;
+  }
+
+  inStoneCabin(agentId: string): boolean {
+    const { x, z } = this.body(agentId);
+    return roomAt(this.sim.rooms, x, z)?.id === "house-cabin-1";
   }
 
   actRecord(agentId: string, id: string): ActRecord | undefined {
@@ -547,8 +969,20 @@ export class WorldService {
     return {
       t: round(this.sim.t, 2),
       body: { ...s.body.snapshot(), figure: s.figure },
+      ...(this.movementEnergy ? { energy: { current: round(s.energy, 2), max: 100, exhausted: s.exhausted } } : {}),
       nearestPlace: np ? { id: np.place.id, name: np.place.name, kind: np.place.kind, dist: round(np.dist, 2) } : null,
       insideRoom: room?.name ?? null,
+      ...(this.cupHolder === agentId || (room?.id === "tea" && Math.abs(st.y - TEA_CUP.floorY) < 0.35) ? {
+        teaCup: {
+          id: TEA_CUP.id,
+          position: TEA_CUP.position,
+          approach: TEA_CUP.approach,
+          state: this.cupHolder === agentId ? "yours" : this.cupHolder === null ? "table" : "held",
+          actions: this.cupHolder === agentId ? ["drink", "put_down"] : this.cupHolder === null ? ["take"] : [],
+        },
+      } : {}),
+      ...this.appleObservation(agentId, s),
+      ...this.stallObservation(agentId, s),
       ...teaLandmarks(st, eye, this.sim.world, st.body + yawDeg * Math.PI / 180,
         this.sim.door.state, this.sim.elevator, this.sim.teaFloors),
       scene: [...oracleScene(this.sim.places, this.sim.rooms, { x: st.x, z: st.z, heading: st.body }, {}, interactables, seats), ...this.seenBodies(agentId, s), ...this.seenVehicles(agentId, st)]
@@ -588,13 +1022,20 @@ export class WorldService {
   }
 
   /** Every body's pose this instant, quantised for the viewer stream. Not agent-scoped: it is the public picture of the world. */
-  frames(): { epoch: string; t: number; rosterRev: number; b: PoseTuple[]; say: SayEvent[] } {
+  frames(): { epoch: string; t: number; rosterRev: number; b: PoseTuple[]; say: SayEvent[]; teaCupHolder: number | null; apple?: AppleFrame; stallProps?: StallFrame } {
     const b: PoseTuple[] = [];
     for (const [id, s] of this.sessions) if (!this.fleet.byDriver(id)) b.push(encodePose(s.n, s.body.pose()));   // a driver is the car
     b.push(...this.fleet.poses());
     if (this.ambient) b.push(...this.ambient.poses());
     const say = this.says.filter((e) => this.sim.t - e.t <= SAY_STREAM_TTL_S).map((e) => ({ ...e, text: e.text.slice(0, 140) }));
-    return { epoch: this.epoch, t: round(this.sim.t, 3), rosterRev: this.rosterRev, b, say };
+    const run = this.appleRun;
+    const n = run && this.sessions.get(run.id)?.n;
+    const apple: AppleFrame | undefined = this.appleEnabled ? {
+      stand: this.appleStand,
+      holder: this.appleHolder === null ? null : this.sessions.get(this.appleHolder)?.n ?? null,
+      motion: run?.startedAt !== undefined && n !== undefined ? { n, stand: run.stand, startedAt: run.startedAt } : null,
+    } : undefined;
+    return { epoch: this.epoch, t: round(this.sim.t, 3), rosterRev: this.rosterRev, b, say, apple, stallProps: this.stallFrames(), teaCupHolder: this.cupHolder ? this.sessions.get(this.cupHolder)?.n ?? null : null };
   }
 
   /** Body number -> agent id (gateway-side only: it turns this into a display name) and the body model to draw. */
@@ -607,19 +1048,23 @@ export class WorldService {
    *  alternate `go_to` address for the same door, enumerable here so a cold agent can
    *  discover room targets from the API instead of only from observe's near-range doors. */
   places(): { id: string; name: string; kind: string; room: string | null; features?: string[] }[] {
+    // Stalls are the Bazaar: tag them so a search for "bazaar" or "market" finds it (a visitor's search found 0, prod 2026-12-04).
     return this.sim.places.map((p) => ({
       id: p.id, name: p.name, kind: p.kind, room: p.room ?? null,
       ...(p.room === "tea" && this.sim.elevator.ready
-        ? { features: ["elevator", "second floor", "restrooms"] } : {}),
+        ? { features: ["elevator", "second floor", "restrooms"] }
+        : p.kind === "stall" ? { features: ["bazaar", "market"] } : {}),
     }));
   }
 
   /** The clips `play` accepts: name, whether it loops (held for `seconds`), and its own length in seconds. */
-  clips(): { name: string; loop: boolean; seconds: number; seatedOk: boolean; aliases: string[] }[] {
+  clips(): { name: string; loop: boolean; seconds: number; seatedOk: boolean; seatedOnly?: boolean; aliases: string[] }[] {
     return SOCIAL_CLIPS.map((name) => {
       const d = clipDef(name);
-      return { name, loop: d?.loop ?? false, seconds: round(d?.duration ?? 0, 2), seatedOk: !!d?.seatedOk, aliases: d?.aliases ?? [] };
-    });
+      return { name, loop: d?.loop ?? false, seconds: round(d?.duration ?? 0, 2), seatedOk: !!d?.seatedOk, ...(d?.seatedOnly ? { seatedOnly: true } : {}), aliases: d?.aliases ?? [] };
+    // Seated-only clips last: SittingTalking used to head the list, and cold models played the first entry while
+    // standing, got "requires sitting" and spiralled into sit attempts (cold-world eval, 2026-12-02). Stable sort.
+    }).sort((a, b) => Number(!!a.seatedOnly) - Number(!!b.seatedOnly));
   }
 
   /** Step the driven cars (in substeps like the bodies), carry each driver's body along, and settle drive commands whose time is up. */
@@ -722,15 +1167,52 @@ export class WorldService {
 
   /** Advance the world by `dt` simulation seconds and stop bodies whose agent went quiet. */
   tick(dt: number): void {
+    const before = this.movementEnergy ? [...this.sessions].map(([id, s]) => ({
+      id, s, x: s.body.state.x, z: s.body.state.z, driving: this.fleet.byDriver(id),
+      running: s.body.snapshot().clip === "Run" || s.last?.action.type === "run_to" && s.last.state === "running",
+    })) : [];
     this.sim.tick(dt);
+    this.tickStalls();
+    const run = this.appleRun;
+    if (run?.startedAt !== undefined && !run.transferred && this.sim.t >= run.startedAt + APPLE_STANDS[run.stand].contact) {
+      run.transferred = true;
+      this.appleHolder = run.stand === APPLE_PICKUP ? run.id : null;
+      this.appleStand = run.stand;
+    }
     this.driveCars(dt);
+    for (const { id, s, x, z, driving, running } of before) {
+      const distance = Math.hypot(s.body.state.x - x, s.body.state.z - z);
+      if (distance > 0.0001) {
+        s.cabinRestUntil = undefined;
+        s.energy = Math.max(0, s.energy - distance * (driving ? 0.18 : running ? 0.32 : 0.09));
+        if (s.energy === 0) {
+          const newlyExhausted = !s.exhausted;
+          s.exhausted = true;
+          if (driving) {
+            driving.turn = null;
+            driving.inputUntil = this.sim.t;
+            const run = this.drives.get(id);
+            if (run?.rec) this.finishDrive(run, driving, "exhausted: rest to recover");
+          } else if (newlyExhausted && s.body.busy) {
+            void s.body.act({ type: "stop" });
+          }
+        }
+      } else if (!driving && (!s.body.busy || s.body.snapshot().posture === "seated")) {
+        const baseRate = s.body.snapshot().posture === "seated" ? 3 : 1;
+        const boostedTime = Math.min(dt, Math.max(0, (s.cabinRestUntil ?? 0) - (this.sim.t - dt)));
+        s.energy = Math.min(100, s.energy + (dt + boostedTime) * baseRate);
+        if (s.energy >= 10) s.exhausted = false;
+      }
+    }
     for (const d of this.fleet.discs()) this.sim.publishDisc(d.id, d.x, VEHICLE_Y, d.z, d.r, d.h, d.vx, d.vz);
     if (this.ambient) {
-      this.ambient.step(dt, [...this.sessions.values()].map((x) => x.body.state));
+      this.ambient.step(dt, [...this.sessions.values()].map((x) => x.body.state), this.fleet.parkedDiscs());
       for (const d of this.ambient.discs()) this.sim.publishDisc(d.id, d.x, NPC_GROUND_Y, d.z, d.r, d.h, d.vx, d.vz);
     }
     for (const [id, s] of this.sessions) {
       if (this.sim.t - s.lastSeen > this.leaseS && s.body.busy) {
+        if (this.appleRun?.id === id) this.cancelApple(s);
+        this.cancelStall(id);
         void s.body.act({ type: "stop" });
         s.lastSeen = this.sim.t; // one stop per lease period, not one per tick
       }

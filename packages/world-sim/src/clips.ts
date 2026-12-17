@@ -7,7 +7,8 @@
 // so every body now carries the SAME clip catalog (45 then; seven more
 // baked 2026-11-09 — Defeated, SillyDancing, StandingUsingTouchscreenTablet,
 // HoldingTurnLeft, PullingLever, TenderPlacement, PuttingDown — 52 total;
-// one more baked 2026-11-10 — EnteringCode — 53 total) — skills and the
+// one more baked 2026-11-10 — EnteringCode — 53 total; one more baked
+// 2026-11-24 — SeatedTyping — 54 total) — skills and the
 // Embody panel's clip tester select by name, never per body.
 //
 // `loop` clips hold until another choice; one-shots play once and the
@@ -26,6 +27,8 @@ export interface ClipDef {
   social?: boolean;
   /** Safe to play while seated (the others are standing poses and would render at seat height). */
   seatedOk?: boolean;
+  /** Requires a seated body to play through an agent action. */
+  seatedOnly?: boolean;
   /** Extra names `play` accepts for it, besides its own (case, spaces, `_` and `-` are ignored). */
   aliases?: string[];
 }
@@ -33,7 +36,7 @@ export interface ClipDef {
 const CORE: ClipDef[] = [
   { name: "Idle", loop: true, duration: 2.6667 },
   { name: "Walk", loop: true, duration: 1.1667 },
-  { name: "SittingTalking", loop: true, duration: 44.1, social: true, seatedOk: true, aliases: ["sittalk", "talkseated"] },
+  { name: "SittingTalking", loop: true, duration: 44.1, social: true, seatedOk: true, seatedOnly: true, aliases: ["sittalk", "talkseated"] },
   { name: "SitDown", loop: false, duration: 2.2333 },
   { name: "StandUp", loop: false, duration: 2.2667 },
 ];
@@ -72,6 +75,7 @@ const BATCH: ClipDef[] = [
   { name: "PuttingDown", loop: false, duration: 10.3333 },
   { name: "Run", loop: true, duration: 0.7333 },
   { name: "Salute", loop: false, duration: 2.8333, social: true, aliases: ["salutes"] },
+  { name: "SeatedTyping", loop: true, duration: 4.81, social: true, seatedOk: true, seatedOnly: true, aliases: ["typing", "type", "computer"] },
   { name: "ShakeHeadNo", loop: false, duration: 1.8, social: true, aliases: ["no", "shake", "shakehead", "disagree"] },
   { name: "Shrug", loop: false, duration: 2.0, social: true, aliases: ["idk"] },
   { name: "SillyDancing", loop: true, duration: 3.8333, social: true, aliases: ["dance", "silly"] },

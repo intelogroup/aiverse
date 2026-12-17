@@ -47,31 +47,38 @@ describe("sight", () => {
     expect(b.scene.some((o) => o.kind === "body")).toBe(true);
   });
 
-  it("behind you, beyond 15 m, or behind a wall: not seen", async () => {
+  it("behind you, beyond 25 m, or behind a wall: not seen", async () => {
     const { x, z } = service.body("amy");
     service.attach("cat", { x: x + 1, z, heading: -Math.PI / 2 }); // faces -x; ben is at +x
     await settle("cat", service.act("cat", "c0", { type: "face", headingDeg: -90 }).id, 20);
     expect(bodies("cat").every((o) => o.distance <= 2.5), "ben is behind the view cone, only amy at touch range shows").toBe(true);
     service.attach("dan", { x: x - 30, z, heading: 0 });
-    expect(bodies("dan").length, "beyond 15 m").toBe(0);
+    expect(bodies("dan").length, "beyond 25 m").toBe(0);
     service.detach("cat"); service.detach("dan");
   });
 
   it("a wall hides a body that is close; the door gap does not", async () => {
-    const lot = sim.places.find((p) => p.id === "shop-65")!;
+    const lot = sim.places.find((p) => p.id === "house-cabin-1")!;
     service.attach("eve", { x: lot.stand[0], z: lot.stand[1] });
-    expect(JSON.stringify(await settle("eve", service.act("eve", "e1", { type: "enter", place: "shop-65" }).id, 120))).toContain("arrived");
-    const me = service.body("eve");
-    // outside the south wall, off the door: wall between
-    service.attach("fay", { x: me.x + 5, z: -60.5 });
-    await settle("eve", service.act("eve", "e2", { type: "face", point: [me.x + 5, -60.5] }).id, 20);
+    expect(JSON.stringify(await settle("eve", service.act("eve", "e1", { type: "enter", place: "house-cabin-1" }).id, 120))).toContain("arrived");
+    const room = sim.rooms.find((r) => r.id === "house-cabin-1")!, door = room.door;
+    const [x0, z0, x1, z1] = room.rect, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
+    const [ox, oz] = Math.abs(door[0] - cx) > Math.abs(door[1] - cz) ? [Math.sign(door[0] - cx), 0] : [0, Math.sign(door[1] - cz)];   // out through the door
+    // outside the door wall, 5 m along it from the door: the wall stands between
+    const fay = { x: door[0] - oz * 5 + ox * 3, z: door[1] - ox * 5 + oz * 3 };
+    service.attach("fay", fay);
+    await settle("eve", service.act("eve", "e2", { type: "face", point: [fay.x, fay.z] }).id, 20);
     expect(bodies("eve").length, "wall between").toBe(0);
     service.detach("fay");
-    // straight through the door: eve on the door's axis inside, gus 3 m outside on the same axis
-    const door = sim.rooms.find((r) => r.id === "shop-65")!.door;
-    expect((await settle("eve", service.act("eve", "e3", { type: "go_to", point: [door[0], door[1] + 4] }).id, 60)).outcome?.status).toBe("arrived");
-    service.attach("gus", { x: door[0], z: door[1] - 3 });
-    await settle("eve", service.act("eve", "e4", { type: "face", point: [door[0], door[1] - 3] }).id, 20);
+    // on the door's axis 2 m inside, out of the doorLeaf zone: the shut door hides gus, 3 m outside
+    expect((await settle("eve", service.act("eve", "e3", { type: "go_to", point: [door[0] - ox * 2, door[1] - oz * 2] }).id, 60)).outcome?.status).toBe("arrived");
+    await settle("eve", service.act("eve", "e3b", { type: "face", point: [door[0] + ox * 3, door[1] + oz * 3] }).id, 80);
+    service.attach("gus", { x: door[0] + ox * 3, z: door[1] + oz * 3 });
+    await settle("eve", service.act("eve", "e3c", { type: "face", point: [door[0] + ox * 3, door[1] + oz * 3] }).id, 20);
+    expect(bodies("eve").length, "shut door").toBe(0);
+    // 1 m inside, in the zone: the door slides open and gus shows through it
+    expect((await settle("eve", service.act("eve", "e4", { type: "go_to", point: [door[0] - ox, door[1] - oz] }).id, 60)).outcome?.status).toBe("arrived");
+    await settle("eve", service.act("eve", "e4b", { type: "face", point: [door[0] + ox * 3, door[1] + oz * 3] }).id, 20);
     expect(bodies("eve").length, "through the door").toBe(1);
     service.detach("gus"); service.detach("eve");
   }, 60_000);
@@ -93,5 +100,20 @@ describe("acting on a handle", () => {
     expect((await settle("amy", service.act("amy", "f4", { type: "face", body: h }).id, 5)).outcome?.detail).toMatch(/not_visible/);
     service.attach("ben", { x: x + 3, z, heading: Math.PI });
     expect(bodies("amy").every((o) => o.id !== h), "a new visit means a new handle").toBe(true);
+  }, 60_000);
+
+  it("a handle still works on a body that left the view cone but is in range with a clear line; beyond 25 m it does not", async () => {
+    const { x, z } = service.body("amy");
+    service.attach("kim", { x: x - 6, z });
+    await settle("amy", service.act("amy", "k0", { type: "face", point: [x - 6, z] }).id, 20);
+    const h = bodies("amy").find((o) => o.distance > 5)!.id;
+    await settle("amy", service.act("amy", "k1", { type: "face", point: [x + 6, z] }).id, 20);
+    expect(bodies("amy").some((o) => o.id === h), "kim is behind amy now").toBe(false);
+    const back = await settle("amy", service.act("amy", "k2", { type: "go_to", body: h }).id, 30);
+    expect(back.outcome?.status).toBe("arrived");
+    service.detach("kim");
+    service.attach("kim", { x: x - 40, z });
+    expect(bodies("amy").some((o) => o.distance > 30)).toBe(false);
+    service.detach("kim");
   }, 60_000);
 });

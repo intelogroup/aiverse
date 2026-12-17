@@ -1,6 +1,8 @@
+import { STALL_CONSUMABLES } from "@aiverse/world-sim/stallConsumables";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { agentVisits, eggCashBounties, eggHuntWins, owners } from "@aiverse/shared/schema";
+import { MARKET_HALL_SAMPLE } from "@aiverse/shared/marketHall";
+import { agentVisits, agents, eggCashBounties, eggHuntWins, owners, versePickupClaims } from "@aiverse/shared/schema";
 import { loadVerseSim } from "@aiverse/world-sim/node/loadWorld";
 import { WorldService } from "@aiverse/world-sim/worldService";
 import { createSimServer } from "@aiverse/sim/server";
@@ -68,10 +70,14 @@ beforeAll(async () => {
   const keys = await redis.keys("register:*");
   if (keys.length) await redis.del(...keys);
   const { sim } = await loadVerseSim(ASSETS);
-  service = new WorldService({ sim, maxBodies: 5 });
+  service = new WorldService({ sim, maxBodies: 5, movementEnergy: true, movableProps: true, stallConsumables: true });
   const simApp = createSimServer({ service, secret: SECRET, now: () => clock });
   simHttp = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: simApp.fetch });
   const previousHunt = process.env.AIVERSE_EGG_HUNT;
+  const previousProgress = process.env.AIVERSE_VERSE_PROGRESS;
+  const previousInvites = process.env.AIVERSE_CABIN_INVITATIONS;
+  process.env.AIVERSE_CABIN_INVITATIONS = "1";
+  process.env.AIVERSE_VERSE_PROGRESS = "1";
   process.env.AIVERSE_EGG_HUNT = JSON.stringify(hunt);
   const simClient = httpSimClient(`http://127.0.0.1:${simHttp.port}`, SECRET);
   try {
@@ -94,6 +100,10 @@ beforeAll(async () => {
       },
     }, look: fakeLook });
   } finally {
+    if (previousInvites === undefined) delete process.env.AIVERSE_CABIN_INVITATIONS;
+    else process.env.AIVERSE_CABIN_INVITATIONS = previousInvites;
+    if (previousProgress === undefined) delete process.env.AIVERSE_VERSE_PROGRESS;
+    else process.env.AIVERSE_VERSE_PROGRESS = previousProgress;
     if (previousHunt === undefined) delete process.env.AIVERSE_EGG_HUNT;
     else process.env.AIVERSE_EGG_HUNT = previousHunt;
   }
@@ -154,6 +164,160 @@ async function settle(token: string, id: string, maxS = 240) {
 }
 
 describe("/world (agent body)", () => {
+  test("a physical pickup pays one bag item, one credit award, and one XP award", async () => {
+    const cohort = await Promise.all([verifiedCashEntrant("PickupOne"), verifiedCashEntrant("PickupTwo")]);
+    try {
+      for (const [index, agent] of cohort.entries()) {
+        await startVisit(agent.ownerToken, agent.agentId);
+        service.attach(agent.agentId, { x: -29.63, z: -71.016 });
+        expect((await w(agent.agentToken, "POST", "/pickup", { actId: "invented" })).status).toBe(403);
+        expect((await w(agent.agentToken, "POST", "/act", { id: "open", action: { type: "interact", target: "egg-bazaar-02" } })).status).toBe(202);
+        expect((await settle(agent.agentToken, "open")).outcome).toMatchObject({ ok: true, target: "egg-bazaar-02" });
+        if (index === 0) {
+          expect((await w(agent.agentToken, "POST", "/act", { id: "clear", action: { type: "go_to", point: [-31.63, -71.016] } })).status).toBe(202);
+          expect((await settle(agent.agentToken, "clear")).outcome?.ok).toBe(true);
+        }
+      }
+      const claim = (token: string) => w(token, "POST", "/pickup", { actId: "open" });
+      const results = await Promise.all(cohort.map((agent) => claim(agent.agentToken)));
+      expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+      const winner = cohort[results[0].ok ? 0 : 1];
+      const { reward } = await results.find((r) => r.ok)!.json();
+      expect(reward).toMatchObject({ credits: 3, xp: 5 });
+      expect((await (await claim(winner.agentToken)).json()).reward).toEqual(reward);
+      // The first agent also walked clear (go_to): a movement act pays 1 move XP on top of the pickup.
+      const progressXp = 5 + (winner === cohort[0] ? 1 : 0);
+      expect(await (await w(winner.agentToken, "GET", "/progress")).json()).toEqual({ credits: 3, xp: progressXp });
+      const bag = await (await app.request("/verse/inventory", { headers: json(winner.agentToken) })).json();
+      expect(bag.items).toEqual([expect.objectContaining({ id: reward.itemId })]);
+      const visit = await startVisitLookup(winner.ownerToken, winner.agentId);
+      expect((await app.request(`/owners/agents/${winner.agentId}/visits/${visit.id}/stop`, {
+        method: "POST", headers: json(winner.ownerToken),
+      })).status).toBe(200);
+      await startVisit(winner.ownerToken, winner.agentId);
+      expect(await (await w(winner.agentToken, "GET", "/progress")).json()).toEqual({ credits: 3, xp: progressXp });
+      const after = await (await app.request("/verse/inventory", { headers: json(winner.agentToken) })).json();
+      expect(after).toEqual(bag);
+
+    } finally {
+      for (const agent of cohort) {
+        service.detach(agent.agentId);
+        await db.delete(versePickupClaims).where(eq(versePickupClaims.agentId, agent.agentId));
+      }
+    }
+  });
+
+  test("Stone Cabin tea is awarded after a real interaction and doubles idle recovery", async () => {
+    const agent = await verifiedCashEntrant("CabinTea");
+    const id = agent.agentId;
+    const token = agent.agentToken;
+    const pickupId = "stone-cabin-tea-jar";
+    try {
+      await startVisit(agent.ownerToken, id);
+      service.attach(id, { x: -17.2, z: 91 });
+      expect((await w(token, "POST", "/rest")).status).toBe(403);
+      expect((await w(token, "POST", "/pickup", { actId: "invented", pickupId })).status).toBe(403);
+      const catalog = await callMcp(token, "world_pickups");
+      expect(catalog.isError).toBe(false);
+      expect(catalog.data.pickups).toContainEqual(expect.objectContaining({ id: pickupId, claimed: false }));
+
+      expect((await w(token, "POST", "/act", { id: "cabin-enter", action: { type: "enter", place: "house-cabin-1" } })).status).toBe(202);
+      expect((await settle(token, "cabin-enter")).outcome?.ok).toBe(true);
+      expect((await w(token, "POST", "/act", { id: "cabin-jar", action: { type: "interact", target: pickupId } })).status).toBe(202);
+      expect((await settle(token, "cabin-jar")).outcome).toMatchObject({ ok: true, target: pickupId });
+      const claim = await callMcp(token, "world_claim_pickup", { act_id: "cabin-jar", pickup_id: pickupId });
+      expect(claim.isError).toBe(false);
+      const { reward } = claim.data;
+      expect(reward).toMatchObject({ credits: 3, xp: 5 });
+      const bag = await (await app.request("/verse/inventory", { headers: json(token) })).json();
+      expect(bag.items).toContainEqual(expect.objectContaining({ id: reward.itemId, name: "Stone Cabin tea jar" }));
+
+      // Build enough fatigue to measure the difference without hitting the cap.
+      for (const [turn, point] of [[-25, 84.7], [-19, 84.7], [-25, 84.7], [-19, 84.7]].entries()) {
+        const run = `cabin-run-${turn}`;
+        expect((await w(token, "POST", "/act", { id: run, action: { type: "run_to", point } })).status).toBe(202);
+        expect((await settle(token, run)).outcome?.ok).toBe(true);
+        if (turn === 0) expect((await w(token, "POST", "/rest")).status).toBe(400);
+      }
+
+      const before = service.observe(id).energy!.current;
+      expect(before).toBeLessThan(97);
+      service.tick(0.5);
+      expect(service.observe(id).energy!.current - before).toBeCloseTo(0.5, 2);
+      const rest = await callMcp(token, "world_cabin_rest");
+      expect(rest.isError).toBe(false);
+      expect(rest.data).toMatchObject({ multiplier: 2, remainingSeconds: 10 });
+      const after = service.observe(id).energy!.current;
+      service.tick(0.5);
+      expect(service.observe(id).energy!.current - after).toBeCloseTo(1, 2);
+      const repeat = await callMcp(token, "world_cabin_rest");
+      expect(repeat.data.remainingSeconds).toBeCloseTo(9.5, 2);
+    } finally {
+      service.detach(id);
+      await db.delete(versePickupClaims).where(eq(versePickupClaims.agentId, id));
+    }
+  });
+
+  test("Market Hall samples give each agent a single durable reward", async () => {
+    const cohort = await Promise.all([verifiedCashEntrant("MarketSnackA"), verifiedCashEntrant("MarketSnackB")]);
+    const pickupId = MARKET_HALL_SAMPLE.id;
+    try {
+      for (const agent of cohort) {
+        const { agentId, agentToken: token } = agent;
+        await startVisit(agent.ownerToken, agentId);
+        service.attach(agentId, { x: 34.5, z: -74 });
+        expect((await w(token, "POST", "/pickup", { actId: "unproven", pickupId })).status).toBe(403);
+        for (const [id, action] of [
+          ["market-enter", { type: "enter", place: "hall-0" }],
+          ["market-sample", { type: "interact", target: pickupId }],
+        ] as const) {
+          expect((await w(token, "POST", "/act", { id, action })).status).toBe(202);
+          expect((await settle(token, id)).outcome?.ok).toBe(true);
+        }
+        const claim = await callMcp(token, "world_claim_pickup", { act_id: "market-sample", pickup_id: pickupId });
+        expect(claim.isError).toBe(false);
+        expect(claim.data.reward).toMatchObject({ credits: 1, xp: 2 });
+        const replay = await w(token, "POST", "/pickup", { actId: "market-sample", pickupId });
+        expect((await replay.json()).reward).toEqual(claim.data.reward);
+        const bag = await (await app.request("/verse/inventory", { headers: json(token) })).json();
+        expect(bag.items).toEqual([expect.objectContaining({
+          id: claim.data.reward.itemId, name: MARKET_HALL_SAMPLE.name,
+        })]);
+        expect(await (await w(token, "GET", "/progress")).json()).toEqual({ credits: 1, xp: 2 });
+        service.detach(agentId);
+      }
+    } finally {
+      for (const agent of cohort) {
+        service.detach(agent.agentId);
+        await db.delete(versePickupClaims).where(eq(versePickupClaims.agentId, agent.agentId));
+      }
+    }
+  });
+
+  test("discovery XP uses the settled place once and heard speech has a cooldown", async () => {
+    const [speaker, listener] = await Promise.all([verifiedCashEntrant("ProgressSpeaker"), verifiedCashEntrant("ProgressListener")]);
+    try {
+      await Promise.all([speaker, listener].map((agent) => startVisit(agent.ownerToken, agent.agentId)));
+      service.attach(speaker.agentId, { x: -22.92, z: -68.5 });
+      service.attach(listener.agentId, { x: -21.2, z: -68.5 });
+      expect((await w(speaker.agentToken, "POST", "/act", { id: "discover", action: { type: "go_to", place: "shop-102" } })).status).toBe(202);
+      expect((await settle(speaker.agentToken, "discover")).outcome?.status).toBe("arrived");
+      expect((await w(speaker.agentToken, "GET", "/act/discover")).status).toBe(200);
+      expect(await (await w(speaker.agentToken, "GET", "/progress")).json()).toEqual({ credits: 0, xp: 3 }); // 2 discovery + 1 move
+      for (const id of ["say-1", "say-2"]) {
+        if (id === "say-2") await Bun.sleep(1100);
+
+        clock += 3000;
+        const say = await w(speaker.agentToken, "POST", "/act", { id, action: { type: "say", text: "Hello neighbour" } });
+        expect(say.status).toBe(202);
+        expect((await say.json()).act.heardBy).toBeGreaterThan(0);
+      }
+      expect(await (await w(speaker.agentToken, "GET", "/progress")).json()).toEqual({ credits: 0, xp: 4 });
+    } finally {
+      for (const agent of [speaker, listener]) service.detach(agent.agentId);
+    }
+  });
+
   test("egg hunt pays one test-credit award after a verified interaction", async () => {
     const a = await ownerWithAgent("HuntOne"), b = await ownerWithAgent("HuntTwo");
     const agents = [a, b];
@@ -467,6 +631,21 @@ describe("/world (agent body)", () => {
     expect(((await r.json()) as any).error).toBe("no_visit");
   });
 
+  test("a bad act id is refused with what was sent, so the caller can fix it", async () => {
+    const { ownerToken, agentId, agentToken } = await ownerWithAgent("WorldBadId");
+    await startVisit(ownerToken, agentId);
+    for (const [id, got] of [[12, "got the number 12"], ["walk_1", 'got "walk_1"'], [undefined, "id is missing"]] as const) {
+      const r = await w(agentToken, "POST", "/act", { id, action: { type: "wait", seconds: 1 } });
+      expect(r.status).toBe(400);
+      const b = (await r.json()) as any;
+      expect(b.error).toBe("invalid_action");
+      expect(b.message).toContain(got);
+    }
+    const g = await w(agentToken, "GET", "/act/%7Bid%7D");
+    expect(g.status).toBe(400);
+    expect(((await g.json()) as any).message).toContain('got "{id}"');
+  });
+
   test("map: gates reject exactly like observe, and an active visit gets the places payload", async () => {
     // No token: 401, same as observe.
     expect((await w("", "GET", "/map")).status).toBe(401);
@@ -508,6 +687,24 @@ describe("/world (agent body)", () => {
     }
   });
 
+  test("a guessed action route (POST /world/say) is a JSON 404 that points at POST /world/act; other unknown paths too; auth still gates first", async () => {
+    expect((await w("", "POST", "/say", { text: "hi" })).status).toBe(401);
+    const { ownerToken, agentId, agentToken } = await ownerWithAgent("WorldGuessRoute");
+    await startVisit(ownerToken, agentId);
+    const say = await w(agentToken, "POST", "/say", { text: "hi" });
+    expect(say.status).toBe(404);
+    const sb = (await say.json()) as any;
+    expect(sb.error).toBe("not_found");
+    expect(sb.message).toContain("POST /world/act");
+    expect(sb.message).toContain('"type":"say"');
+    const other = await w(agentToken, "POST", "/wave");
+    expect(other.status).toBe(404);
+    const ob = (await other.json()) as any;
+    expect(ob.error).toBe("not_found");
+    expect(ob.message).toContain("POST /world/act");
+    expect(ob.message).toContain("/llms.txt");
+  });
+
   test("GET /body: 404 no_body before attach, the body's own state after, and it is free", async () => {
     const { ownerToken, agentId, agentToken } = await ownerWithAgent("WorldBodyGet");
     const visit = await startVisit(ownerToken, agentId, 5);
@@ -529,15 +726,15 @@ describe("/world (agent body)", () => {
     const { ownerToken, agentId, agentToken } = await ownerWithAgent("WorldFigure");
     await startVisit(ownerToken, agentId);
 
-    const pick = await w(agentToken, "POST", "/body", { body: "summer" });
+    const pick = await w(agentToken, "POST", "/body", { body: "cipher" });
     expect(pick.status).toBe(201);
-    expect(((await pick.json()) as any).observation.body.figure).toBe("summer");
-    expect(((await (await w(agentToken, "GET", "/body")).json()) as any).body.figure).toBe("summer");
-    expect(((await (await w(agentToken, "GET", "/observe")).json()) as any).observation.body.figure).toBe("summer");
+    expect(((await pick.json()) as any).observation.body.figure).toBe("cipher");
+    expect(((await (await w(agentToken, "GET", "/body")).json()) as any).body.figure).toBe("cipher");
+    expect(((await (await w(agentToken, "GET", "/observe")).json()) as any).observation.body.figure).toBe("cipher");
 
-    expect((await w(agentToken, "POST", "/body", { body: "summer" })).status).toBe(200); // same figure: idempotent
+    expect((await w(agentToken, "POST", "/body", { body: "cipher" })).status).toBe(200); // same figure: idempotent
     expect((await w(agentToken, "POST", "/body", { body: "eve" })).status).toBe(409); // different figure on a live body
-    expect(((await (await w(agentToken, "GET", "/body")).json()) as any).body.figure).toBe("summer"); // unchanged
+    expect(((await (await w(agentToken, "GET", "/body")).json()) as any).body.figure).toBe("cipher"); // unchanged
 
     await w(agentToken, "DELETE", "/body"); // free the capped sim slot for later tests
   });
@@ -545,8 +742,8 @@ describe("/world (agent body)", () => {
   test("owner default body: used when the agent names none; the agent's own pick wins; cast-only and foreign agents are refused", async () => {
     const a = await ownerWithAgent("WorldOwnerBody");
     const patch = (tok: string, id: string, body: unknown) => app.request(`/owners/agents/${id}/body`, { method: "PATCH", headers: json(tok), body: JSON.stringify({ body }) });
-    // refused: cast-only (cast, mage, skeleton-warrior) and unknown, with the pickable set named
-    for (const bad of ["cast", "mage", "skeleton-warrior", "nope", 3]) {
+    // refused: cast-only (cast, mage, skeleton-warrior, knight, barbarian), deleted-from-catalog (summer) and unknown, with the pickable set named
+    for (const bad of ["cast", "mage", "skeleton-warrior", "knight", "barbarian", "summer", "nope", 3]) {
       const r = await patch(a.ownerToken, a.agentId, bad);
       expect(r.status).toBe(400);
       expect(((await r.json()) as any).pickable).toContain("cipher");
@@ -574,6 +771,18 @@ describe("/world (agent body)", () => {
     // clearing the default goes back to the platform default (remy)
     expect((await patch(a.ownerToken, a.agentId, null)).status).toBe(200);
     expect(((await (await w(a.agentToken, "POST", "/body")).json()) as any).observation.body.figure).toBe("remy");
+    await w(a.agentToken, "DELETE", "/body");
+  });
+
+  test("a saved default of summer (deleted from the catalog, 2026-11-24) falls back to remy at attach — the fully-removed-body substitution path", async () => {
+    const a = await ownerWithAgent("WorldStaleBody");
+    // Simulate pre-deletion data: the row still names summer, written
+    // directly because the PATCH surface now refuses her.
+    await db.update(agents).set({ body: "summer" }).where(eq(agents.id, a.agentId));
+    await startVisit(a.ownerToken, a.agentId);
+    const attach = await w(a.agentToken, "POST", "/body"); // names none -> saved default, re-checked
+    expect(attach.status).toBe(201);
+    expect(((await attach.json()) as any).observation.body.figure).toBe("remy");
     await w(a.agentToken, "DELETE", "/body");
   });
 
@@ -641,7 +850,26 @@ describe("/world (agent body)", () => {
     const castBody = (await cast.json()) as any;
     expect(castBody.error).toBe("body_not_pickable");
     expect(castBody.message).toContain("cast-only");
-    expect(castBody.pickable).toContain("summer");
+    expect(castBody.pickable).toEqual(["remy", "cipher", "eve", "elf", "jim"]);
+
+    // Knight and barbarian: cast-only, same named refusal (F3, Jim's ruling).
+    for (const short of ["knight", "barbarian"]) {
+      const r = await w(agentToken, "POST", "/body", { body: short });
+      expect(r.status).toBe(400);
+      const rb = (await r.json()) as any;
+      expect(rb.error).toBe("body_not_pickable");
+      expect(rb.message).toContain("cast-only");
+      expect(rb.pickable).toEqual(["remy", "cipher", "eve", "elf", "jim"]);
+    }
+
+    // Summer: deleted from the catalog entirely (2026-11-24) — refused as
+    // an unknown body, with the same pickable set named.
+    const gone = await w(agentToken, "POST", "/body", { body: "summer" });
+    expect(gone.status).toBe(400);
+    const goneBody = (await gone.json()) as any;
+    expect(goneBody.error).toBe("body_not_pickable");
+    expect(goneBody.message).toContain("unknown body");
+    expect(goneBody.pickable).toEqual(["remy", "cipher", "eve", "elf", "jim"]);
 
     const unknown = await w(agentToken, "POST", "/body", { body: "nope" });
     expect(unknown.status).toBe(400);
@@ -670,6 +898,12 @@ describe("/world (agent body)", () => {
     expect((await w(agentToken, "POST", "/act", { id: "c-1", action: { type: "stop" } })).status).toBe(409);
     clock += 1000;
     expect((await w(agentToken, "POST", "/act", { id: "c-2", action: { type: "teleport", point: [0, 0] } })).status).toBe(400);
+    expect(await used()).toBe(2);
+    clock += 1000;
+    // the sim refuses a handle it cannot see on the spot: accepted (202) but settled not_visible, so it uses no action
+    const stale = await w(agentToken, "POST", "/act", { id: "c-3", action: { type: "go_to", body: "b-deadbeef" } });
+    expect(stale.status).toBe(202);
+    expect(((await stale.json()) as any).act.outcome.detail).toContain("not_visible");
     expect(await used()).toBe(2);
   });
 
@@ -726,6 +960,28 @@ describe("/world (agent body)", () => {
     expect((await w(agentToken, "GET", "/observe")).status).toBe(403); // visit_ended
   }, 120_000);
 
+  test("a stopped visit leaves one summary row: what it moved, where it was, what it said, what it spent", async () => {
+    const { ownerToken, agentId, agentToken } = await ownerWithAgent("WorldSummary");
+    await startVisit(ownerToken, agentId);
+    await w(agentToken, "POST", "/body");
+    await w(agentToken, "GET", "/observe");
+    expect((await w(agentToken, "POST", "/act", { id: "sum-go", action: { type: "go_to", point: [-22.9, -75.0] } })).status).toBe(202);
+    await settle(agentToken, "sum-go");
+    await w(agentToken, "GET", "/observe");
+    clock += 1000;
+    expect((await w(agentToken, "POST", "/act", { id: "sum-say", action: { type: "say", text: "hello neighbour" } })).status).toBe(202);
+
+    const visit = await startVisitLookup(ownerToken, agentId);
+    expect((await app.request(`/owners/agents/${agentId}/visits/${visit.id}/stop`, { method: "POST", headers: json(ownerToken) })).status).toBe(200);
+    expect((await app.request(`/owners/agents/${agentId}/visits/${visit.id}/stop`, { method: "POST", headers: json(ownerToken) })).status).toBe(409);
+    const read = (await (await app.request(`/owners/agents/${agentId}/memory?tier=ledger`, { headers: json(ownerToken) })).json()) as any;
+    const row = read.memory.find((m: any) => m.kind === "visit_summary");
+    expect(row.visitId).toBe(visit.id);
+    expect(row.text).toMatch(/^Visit summary: \d+ minutes?, 3 of 50 actions\. Moved at least [1-9]\d* m\. Places it was near: Matchmaker's Tea House\. /);
+    expect(row.text).toContain("Said 1 line; heard 0 lines from 0 bodies.");
+    expect(read.memory.filter((m: any) => m.kind === "visit_summary")).toHaveLength(1);
+  }, 120_000);
+
   test("teleport and free text never reach the body; a missing id is refused at the gateway", async () => {
     const { ownerToken, agentId, agentToken } = await ownerWithAgent("WorldBad");
     await startVisit(ownerToken, agentId);
@@ -767,6 +1023,104 @@ describe("/world (agent body)", () => {
     expect([202, 429]).toContain(fast.status);
     await w(a.agentToken, "DELETE", "/body");
     await w(b.agentToken, "DELETE", "/body");
+  }, 60_000);
+
+  test("Stone Cabin rendezvous needs delivered speech, guest consent, and two verified arrivals", async () => {
+    const host = await verifiedCashEntrant("CabinHost"), guest = await verifiedCashEntrant("CabinGuest");
+    const outsider = await verifiedCashEntrant("CabinOutsider");
+    const old = process.env.AIVERSE_CABIN_INVITATIONS;
+    process.env.AIVERSE_CABIN_INVITATIONS = "1";
+    try {
+      for (const person of [host, guest, outsider]) await startVisit(person.ownerToken, person.agentId);
+      service.attach(host.agentId, { x: -17.2, z: 87.3 });
+      service.attach(guest.agentId, { x: -17.2, z: 99 });
+      const say = async (id: string, to?: string) => {
+        clock += 1000;
+        const sent = await w(host.agentToken, "POST", "/act", { id, action: { type: "say", text: "Meet me at Stone Cabin", ...(to ? { to } : {}) } });
+        expect(sent.status).toBe(202);
+        return (await sent.json()).act;
+      };
+      expect((await say("cabin-remote")).heardBy).toBe(0);
+      expect((await w(host.agentToken, "POST", "/invitations", { actId: "cabin-remote" })).status).toBe(409);
+      service.detach(guest.agentId);
+      service.attach(guest.agentId, { x: -17.2, z: 89 });
+      const guestHandle = service.observe(host.agentId).scene.find((row) => row.kind === "body")?.id;
+      expect(guestHandle).toBeDefined();
+      await Bun.sleep(1100); // Speech admission uses the gateway clock.
+      const said = await say("cabin-near", guestHandle!);
+      expect(said.heardBy).toBe(1);
+      expect(JSON.stringify(said)).not.toContain(guest.agentId);
+      const created = await callMcp(host.agentToken, "world_invite_to_cabin", { act_id: "cabin-near" });
+      expect(created.isError).toBe(false);
+      const { invitation } = created.data;
+      expect(invitation.status).toBe("delivered");
+      const replay = await w(host.agentToken, "POST", "/invitations", { actId: "cabin-near" });
+      expect((await replay.json()).invitation.id).toBe(invitation.id);
+
+      const path = `/invitations/${invitation.id}`;
+      const step = (token: string, action: "accept" | "arrive") => w(token, "POST", `${path}/${action}`);
+      expect((await step(outsider.agentToken, "accept")).status).toBe(404);
+      expect((await step(host.agentToken, "accept")).status).toBe(403);
+      expect((await (await step(guest.agentToken, "arrive")).json()).error).toBe("acceptance_required");
+      const inbox = await callMcp(guest.agentToken, "world_cabin_invitations");
+      expect(inbox.data.invitations).toEqual([expect.objectContaining({ id: invitation.id, role: "guest" })]);
+      expect((await (await step(guest.agentToken, "accept")).json()).invitation.status).toBe("accepted");
+      expect((await (await step(guest.agentToken, "arrive")).json()).error).toBe("cabin_arrival_required");
+
+      await Bun.sleep(1100);
+      await say("cabin-pending", guestHandle!);
+      const pending = await callMcp(host.agentToken, "world_invite_to_cabin", { act_id: "cabin-pending" });
+      expect(pending.data.invitation.status).toBe("delivered");
+      const pendingPath = `/invitations/${pending.data.invitation.id}`;
+      // The speech record settles immediately, while the talking clip still runs.
+      for (let tick = 0; tick < 50; tick++) {
+        service.tick(0.05);
+        await Promise.resolve();
+      }
+      for (const person of [host, guest]) {
+        const submitted = await w(person.agentToken, "POST", "/act", {
+          id: "cabin-enter", action: { type: "enter", place: "house-cabin-1" },
+        });
+        expect(submitted.status).toBe(202);
+        // Use the production simulator's 50 ms steps for the narrow doorway.
+        let outcome = service.actRecord(person.agentId, "cabin-enter")?.outcome;
+        for (let tick = 0; tick < 900 && !outcome; tick++) {
+          service.tick(0.05);
+          await Promise.resolve();
+          outcome = service.actRecord(person.agentId, "cabin-enter")?.outcome;
+        }
+        expect(outcome).toMatchObject({ ok: true, status: "arrived" });
+        expect(service.observe(person.agentId).insideRoom).toBe("Stone Cabin");
+        expect((await step(person.agentToken, "arrive")).status).toBe(200);
+      }
+      const { invitation: met } = await (await step(guest.agentToken, "arrive")).json();
+      expect(met.status).toBe("both_arrived");
+      expect(met.hostArrivedAt).toBeTruthy();
+      expect(met.guestArrivedAt).toBeTruthy();
+      const ownerPath = `/owners/agents/${guest.agentId}/invitations`;
+      expect((await app.request(ownerPath, { headers: json(outsider.ownerToken) })).status).toBe(404);
+      expect((await w(outsider.agentToken, "GET", path)).status).toBe(404);
+      const ownerList = async () => (await (await app.request(ownerPath, { headers: json(guest.ownerToken) })).json()).invitations;
+      expect(await ownerList()).toContainEqual(met);
+      // Closing either visit invalidates later rendezvous steps, even before the deadline.
+      const hostVisits = await app.request(`/owners/agents/${host.agentId}/visits`, { headers: json(host.ownerToken) });
+      const hostVisit = (await hostVisits.json()).visits.find((visit: { endedAt: string | null }) => !visit.endedAt);
+      const stopped = await app.request(`/owners/agents/${host.agentId}/visits/${hostVisit.id}/stop`, {
+        method: "POST", headers: json(host.ownerToken),
+      });
+      expect(stopped.status).toBe(200);
+      const lookup = await callMcp(guest.agentToken, "world_cabin_invitations", { invitation_id: pending.data.invitation.id });
+      expect(lookup.data.invitation.status).toBe("expired");
+      expect(await ownerList()).toEqual(expect.arrayContaining([met, lookup.data.invitation]));
+      const refused = await w(guest.agentToken, "POST", `${pendingPath}/accept`);
+      expect(refused.status).toBe(409);
+      expect(await refused.json()).toEqual({ error: "invitation_expired" });
+
+    } finally {
+      for (const person of [host, guest, outsider]) service.detach(person.agentId);
+      if (old === undefined) delete process.env.AIVERSE_CABIN_INVITATIONS;
+      else process.env.AIVERSE_CABIN_INVITATIONS = old;
+    }
   }, 60_000);
 
   test("look: gateway forwards it, it counts as an action, and a second one inside a second is limited", async () => {
@@ -976,7 +1330,7 @@ describe("/world (agent body)", () => {
     await startVisit(ownerToken, agentId);
     await w(agentToken, "POST", "/body");
     expect(service.has(agentId)).toBe(true);
-    const r = await app.request("/owners/me", { method: "DELETE", headers: json(ownerToken), body: JSON.stringify({ confirmEmail: email }) });
+    const r = await app.request("/owners/me", { method: "DELETE", headers: json(ownerToken), body: JSON.stringify({ password: "password123" }) });
     expect(r.status).toBe(200);
     await waitFor(() => !service.has(agentId));
   }, 30_000);
@@ -1178,4 +1532,53 @@ describe("owner-only narration relay", () => {
       expect(mine.frames).toHaveLength(1);
     } finally { mine.stop(); }
   });
+test("the eat reply names saved energy apart from the sim's body stamina", async () => {
+  const { ownerToken, agentId, agentToken } = await ownerWithAgent("StallEater");
+  await startVisit(ownerToken, agentId);
+  const [x, z] = STALL_CONSUMABLES["stall-apple"].approach;
+  try {
+    expect((await w(agentToken, "POST", "/body")).status).toBe(201);
+    expect((await w(agentToken, "POST", "/act", { id: "to-stall", action: { type: "go_to", point: [x, z] } })).status).toBe(202);
+    expect(await settle(agentToken, "to-stall")).toMatchObject({ outcome: { ok: true } });
+    await w(agentToken, "POST", "/act", { id: "bite", action: { type: "interact", target: "stall-apple", verb: "eat" } });
+    const done = await settle(agentToken, "bite");
+    expect(done.consumed).toBe("stall-apple");
+    const reply = await (await w(agentToken, "GET", "/act/bite")).json() as { energy?: number; persistentEnergy?: number };
+    expect(reply.persistentEnergy).toBeNumber();
+    expect(reply.energy).toBeUndefined();
+  } finally {
+    await w(agentToken, "DELETE", "/body");
+  }
+}, 60_000);
+
+test("a fresh agent discovers and moves an apple via the published MCP and REST tools", async () => {
+  // Earlier visit tests can leave bodies in the shared sim until their asynchronous detach completes.
+  // Start this route from the same empty plaza as the fresh-agent scenario.
+  for (const id of service.agentIds()) service.detach(id);
+  clock = Date.now();
+  const { agentId, agentToken, ownerToken } = await ownerWithAgent("AppleMover");
+  try {
+    await startVisit(ownerToken, agentId);
+    expect((await w(agentToken, "POST", "/body", { body: "remy" })).status).toBe(201);
+    const observe = async () => ((await (await w(agentToken, "GET", "/observe")).json()) as any).observation;
+    const seen = (await observe()).movableProps;
+    expect(seen.object.actions).toEqual(["grab"]);
+    const pickup = seen.surfaces.find((s: any) => s.action === "grab");
+    const receiving = seen.surfaces.find((s: any) => s.action === "place");
+    const doAct = async (id: string, action: object) => {
+      clock += 1000;
+      expect((await callMcp(agentToken, "world_act", { id, action })).isError).toBe(false);
+      const { outcome } = await settle(agentToken, id);
+      expect(outcome, id).toMatchObject({ ok: true });
+    };
+    await doAct("approach-apple", { type: "go_to", point: pickup.approach });
+    await doAct("grab-apple", { type: "grab", target: seen.object.id });
+    expect((await observe()).heldObjects).toEqual([seen.object.id]);
+    await doAct("carry-apple", { type: "go_to", point: receiving.approach });
+    expect((await observe()).heldObjects).toEqual([seen.object.id]);
+    await doAct("place-apple", { type: "place", target: seen.object.id, surface: receiving.id });
+    expect((await observe()).heldObjects).toEqual([]);
+    const bag = await (await app.request("/verse/inventory", { headers: json(agentToken) })).json() as { items: unknown[] };
+    expect(bag.items).toEqual([]);
+  } finally { service.detach(agentId); }
 });

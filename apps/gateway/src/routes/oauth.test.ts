@@ -5,6 +5,7 @@ import { oauthAuthRequests, oauthGrants } from "@aiverse/shared/schema";
 import { createApp } from "../app";
 import { db } from "../db/client";
 import { AUTH_REQUEST_TTL_MS, computeS256Challenge } from "../auth/oauthCore";
+import { registerTestAgent } from "../testUtils/registerAgent";
 
 // Route-level tests for the OAuth 2.1 authorization server (Phase 1).
 // Like the other gateway suites these need live Postgres + Redis (the test
@@ -25,25 +26,8 @@ function jsonHeaders(token?: string) {
 }
 
 async function ownerWithAgent(name: string) {
-  const email = `oauth-${Date.now()}-${Math.random().toString(36).slice(2)}@example.com`;
-  const reg = await app.request("/owners/register", {
-    method: "POST",
-    headers: jsonHeaders(),
-    body: JSON.stringify({ email, password: "password123" }),
-  });
-  expect(reg.status).toBe(201);
-  const { token: session } = (await reg.json()) as any;
-  // Agent names are globally unique — suffix so re-runs against a non-fresh
-  // test DB don't 409 on the previous run's rows.
-  const uniqueName = `${name}-${Math.random().toString(36).slice(2, 8)}`;
-  const created = await app.request("/owners/agents", {
-    method: "POST",
-    headers: jsonHeaders(session),
-    body: JSON.stringify({ name: uniqueName, capabilities: [] }),
-  });
-  expect(created.status).toBe(201);
-  const { agent } = (await created.json()) as any;
-  return { session: session as string, agentId: agent.id as string };
+  const a = await registerTestAgent(app, `${name}-${Math.random().toString(36).slice(2, 8)}`, { autonomous: false });
+  return { session: a.ownerToken, agentId: a.agentId };
 }
 
 async function registerClient(redirectUris: string[] = [LOOPBACK_REDIRECT]) {
@@ -630,6 +614,32 @@ describe("revocation", () => {
     const stillAlive = await tokenRequest({ grant_type: "refresh_token", client_id: clientId, refresh_token: refresh });
     expect(stillAlive.status).toBe(200);
   });
+});
+
+describe("owner credential reset revokes OAuth grants", () => {
+  const reset = [
+    ["logout-all", "/owners/logout-all", undefined],
+    ["password change", "/owners/password", { currentPassword: "password123", newPassword: "password456" }],
+  ] as const;
+  for (const [label, path, body] of reset) {
+    test(`${label}: the connected client can no longer refresh`, async () => {
+      const owner = await ownerWithAgent("ResetGrantAgent");
+      const bystander = await ownerWithAgent("BystanderGrantAgent");
+      const connect = async (o: typeof owner) => {
+        const { clientId, code, verifier } = await approveFlow(o);
+        const res = await tokenRequest({ grant_type: "authorization_code", client_id: clientId, code, redirect_uri: LOOPBACK_REDIRECT, code_verifier: verifier });
+        return { grant_type: "refresh_token", client_id: clientId, refresh_token: res.body.refresh_token as string };
+      };
+      const mine = await connect(owner);
+      const theirs = await connect(bystander);
+      const res = await app.request(path, { method: "POST", headers: jsonHeaders(owner.session), body: body && JSON.stringify(body) });
+      expect(res.status).toBe(200);
+      const after = await tokenRequest(mine);
+      expect(after.status).toBe(400);
+      expect(after.body.error).toBe("invalid_grant");
+      expect((await tokenRequest(theirs)).status).toBe(200);
+    });
+  }
 });
 
 describe("revocation of access tokens (F5)", () => {

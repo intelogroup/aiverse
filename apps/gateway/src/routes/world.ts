@@ -1,4 +1,6 @@
 import { Hono } from "hono";
+import { refusedAtOnce } from "../world/actOutcome";
+import { z } from "zod";
 import { eq } from "drizzle-orm";
 import { agents, agentWallets } from "@aiverse/shared/schema";
 import { db } from "../db/client";
@@ -12,11 +14,20 @@ import { agentBodies, BODIES, isAgentBody } from "@aiverse/world-sim/bodies";
 import type { SimClient } from "../world/simClient";
 import type { LookClient } from "../world/lookClient";
 import { angleDiffDeg, createSeeQueue, seeView, type SeeQueueOptions } from "../world/seeJobs";
+import { isStallUse } from "@aiverse/world-sim/stallConsumables";
+import { requestIdProblem } from "@aiverse/world-sim/actionProtocol";
+import { actionClassFor, awardMoveXp, creditStallConsumption, exhaustionFor, spendEnergyForAction } from "../world/agentEconomy";
+import { noteObservation, noteSaid } from "../world/visitTally";
+import { createCabinInvitationRoute } from "./cabinInvitations";
+import { cabinInvitationsEnabled } from "../world/simClient";
 import { createEggHuntRoute } from "./eggHunt";
 import { createNarrationRoute, type NarrationDeps } from "./worldNarration";
 import { broadcastToOwnerConsole } from "../ws/fanout";
 import { envelope, WS_EVENTS } from "../ws/events";
 import { takeToken } from "../policy/memoryStore";
+import { ACTION_TYPES } from "@aiverse/world-sim/actionProtocol";
+import { awardConversationXp, awardPickup, awardXp, ownsCabinTea, PICKUP_POSITIONS, PICKUPS, pickupReceipt, PILOT_PICKUP, progress, subjectOf } from "../world/verseProgress";
+import { redis } from "../redis/client";
 
 // World: a body for an agent in the City 3 sim (apps/sim), reached only through here.
 //
@@ -25,6 +36,11 @@ import { takeToken } from "../policy/memoryStore";
 // never sees an agent token; it gets the agent id and the visit's deadline (a hard expiry on its side as a second line).
 // Non-GET calls (attach, detach, act) count against the visit's action cap through agentAuth; polling (observe, act status) is GET.
 const ID_RE = /^[a-zA-Z0-9-]{1,80}$/;
+/** B3: Redis key for the gateway's remembered last settled interact,
+ *  per (agent, target) — see rememberInteract / POST /world/pickup. */
+function lastInteractKey(agentId: string, target: string) {
+  return `world:lastInteract:${agentId}:${target}`;
+}
 const MAX_BODY = 4096;
 const MAX_WAIT_MS = 10_000;
 const DRIVE_HOLD_MS = 12_000;
@@ -81,7 +97,11 @@ export function createWorldRoute(sim: SimClient, look?: LookClient | null, seeOp
     if (!visit) return c.json({ error: "no_visit", hint: "the owner must start a visit (POST /owners/agents/:id/visits) before an agent can have a body" }, 403);
     c.set("visitEndsAt", visit.endsAt.getTime());
     c.set("visitId", visit.id);
-    c.set("ownerId", visit.ownerId);
+    // ownerId is nullable in the schema only so ENDED visit history can
+    // outlive a deleted owner; this lookup matched an ACTIVE visit
+    // (endedAt IS NULL), and an active visit always has its owner —
+    // account deletion ends visits before it nulls anything.
+    c.set("ownerId", visit.ownerId as string);
     await next();
   });
 
@@ -93,6 +113,93 @@ export function createWorldRoute(sim: SimClient, look?: LookClient | null, seeOp
     now: () => Date.now(),
     log,
   }));
+  if (cabinInvitationsEnabled()) route.route("/invitations", createCabinInvitationRoute(sim));
+
+  const progressOn = process.env.AIVERSE_VERSE_PROGRESS === "1";
+  if (progressOn) {
+    route.get("/progress", async (c) => c.json(await progress(c.get("agentId"))));
+    route.get("/pickup", async (c) => c.json({ pickup: PILOT_PICKUP, claimed: await pickupReceipt(c.get("agentId")) !== null }));
+    route.get("/pickups", async (c) => {
+      const agentId = c.get("agentId");
+      const pickups = await Promise.all(PICKUPS.map(async (pickup) => ({
+        ...pickup, claimed: await pickupReceipt(agentId, pickup) !== null,
+      })));
+      return c.json({ pickups });
+    });
+    route.post("/rest", async (c) => {
+      const agentId = c.get("agentId");
+      if (!await ownsCabinTea(agentId)) return c.json({ error: "cabin_tea_required" }, 403);
+      return forward(c, agentId, "POST", `/bodies/${agentId}/rest`);
+    });
+    route.post("/pickup", async (c) => {
+      const input = z.object({ actId: z.string().regex(ID_RE).optional(), pickupId: z.string().min(1).max(120).optional() }).strict().safeParse(await c.req.json().catch(() => null));
+      if (!input.success) return c.json({ error: "invalid_action" }, 400);
+      const agentId = c.get("agentId");
+      // B3: the pickup resolves by id OR by its exact display name —
+      // agents think in names ("Tea House garden keepsake"), and the
+      // 2026-11-27 soak lost 12 claims to the old enum rejection. An
+      // unknown id-or-name is a loud 400, never a silent default.
+      const pickup = input.data.pickupId === undefined
+        ? PILOT_PICKUP
+        : PICKUPS.find(({ id }) => id === input.data.pickupId) ?? PICKUPS.find(({ name }) => name === input.data.pickupId);
+      if (!pickup) return c.json({ error: "invalid_action" }, 400);
+      // Pickups belong to the owner account: an unclaimed agent (or NPC) can never collect one, so say so instead of "already_collected".
+      if (!await subjectOf(agentId)) return c.json({ error: "account_required" }, 403);
+      const existing = await pickupReceipt(agentId, pickup);
+      if (existing === false) return c.json({ error: "already_collected" }, 409);
+      if (existing) return c.json({ reward: existing });
+      // B3: actId is optional. When the client cannot name its act (a
+      // restarted driver lost its in-memory map — the soak's 37 bounces,
+      // which never reached the server), fall back to the gateway's
+      // remembered last settled interact for this (agent, target). The
+      // proof verification below runs unchanged against that act: the
+      // memory can only ever point at an act the sim itself recorded.
+      let actId = input.data.actId;
+      if (!actId) {
+        actId = (await redis.get(lastInteractKey(agentId, pickup.target)).catch(() => null)) ?? undefined;
+        if (!actId) return c.json({ error: "interact_with_pickup_first" }, 403);
+      }
+      const response = await sim.call("GET", `/bodies/${agentId}/act/${actId}`).catch(() => null);
+      if (!response || response.status >= 500) return c.json({ error: "world_unavailable" }, 503);
+      const proof = z.object({ act: z.object({
+        action: z.object({ type: z.literal("interact"), target: z.literal(pickup.target) }),
+        state: z.literal("settled"),
+        outcome: z.object({ ok: z.literal(true), status: z.literal("done"), target: z.literal(pickup.target) }),
+        interactionPose: z.object({ x: z.number(), y: z.number(), z: z.number() }),
+      }) }).safeParse(await response.json().catch(() => null));
+      if (!response.ok || !proof.success) return c.json({ error: "interact_with_pickup_first" }, 403);
+      const pose = proof.data.act.interactionPose;
+      const [x, y, zPos] = PICKUP_POSITIONS[pickup.id];
+      if (Math.hypot(pose.x - x, pose.z - zPos) > 1.2 || Math.abs(pose.y - y) > 0.75) {
+        return c.json({ error: "interact_with_pickup_first" }, 403);
+      }
+      const reward = await awardPickup(agentId, pickup);
+      return reward ? c.json({ reward }) : c.json({ error: "already_collected" }, 409);
+    });
+  }
+
+  async function settleStallEnergy(agentId: string, visitId: string, id: string, response: Response) {
+    if (!response.ok) return response;
+    const data = await response.clone().json() as { act?: { id: string; action?: unknown; consumed?: string } };
+    const act = data.act;
+    if (act?.id !== id || !isStallUse(act.action) || act.consumed !== act.action.target) return response;
+    const energy = await creditStallConsumption(agentId, visitId, id);
+    // Saved (database) energy, not the sim stamina that observe calls `energy`.
+    return Response.json({ ...data, persistentEnergy: energy }, { status: response.status });
+  }
+
+  async function awardDiscovery(agentId: string, response: Response) {
+    if (!progressOn || !response.ok) return;
+    const { act } = await response.clone().json() as { act?: {
+      action?: { type?: string; place?: string }; state?: string; outcome?: { ok?: boolean; status?: string; target?: string };
+    } };
+    const action = act?.action;
+    if (act?.state === "settled" && act.outcome?.ok && act.outcome.status === "arrived" &&
+        (action?.type === "go_to" || action?.type === "run_to") && action.place && act.outcome.target) {
+      await awardXp(db, agentId, "discovery", act.outcome.target, 2);
+    }
+  }
+
 
   async function forward(c: { json: (b: unknown, s?: number) => Response }, agentId: string, method: string, path: string, body?: string) {
     let r: Response;
@@ -119,10 +226,11 @@ export function createWorldRoute(sim: SimClient, look?: LookClient | null, seeOp
   // payload's units, so an agent can subtract directly), as siblings of the
   // sim payload — the sim's own fields are never edited, and non-state
   // surfaces (places, clips, act receipts) are never stamped.
-  async function stampClock(res: Response, visitEndsAtMs: number): Promise<Response> {
+  async function stampClock(res: Response, visitEndsAtMs: number, tally?: (data: Record<string, unknown>) => void): Promise<Response> {
     if (res.status !== 200 && res.status !== 201) return res;
     const data = (await res.clone().json().catch(() => null)) as Record<string, unknown> | null;
     if (!data || typeof data !== "object" || Array.isArray(data)) return res;
+    tally?.(data);
     const nowMs = Date.now();
     return new Response(
       JSON.stringify({
@@ -175,7 +283,7 @@ export function createWorldRoute(sim: SimClient, look?: LookClient | null, seeOp
   route.get("/body", async (c) => stampClock(await forward(c, c.get("agentId"), "GET", `/bodies/${c.get("agentId")}`), c.get("visitEndsAt")));
   route.delete("/body", (c) => forward(c, c.get("agentId"), "DELETE", `/bodies/${c.get("agentId")}`));
   // ?heardSince=<seq> returns only speech newer than that cursor (the last observe.heard[].seq you saw).
-  route.get("/observe", async (c) => stampClock(await forward(c, c.get("agentId"), "GET", `/bodies/${c.get("agentId")}/observe?heardSince=${Math.max(0, Number(c.req.query("heardSince")) || 0)}`), c.get("visitEndsAt")));
+  route.get("/observe", async (c) => stampClock(await forward(c, c.get("agentId"), "GET", `/bodies/${c.get("agentId")}/observe?heardSince=${Math.max(0, Number(c.req.query("heardSince")) || 0)}`), c.get("visitEndsAt"), (d) => noteObservation(c.get("visitId"), d.observation)));
   // One glance: depth + class images and the scene. A POST, so agentAuth counts it against the visit's action cap (it is a costly
   // sense); the sim allows 1 per second per body.
   route.post("/look", (c) => forward(c, c.get("agentId"), "POST", `/bodies/${c.get("agentId")}/look`, "{}"));
@@ -250,8 +358,13 @@ export function createWorldRoute(sim: SimClient, look?: LookClient | null, seeOp
     if (text.length > MAX_BODY) return c.json({ error: "too_large" }, 413);
     let b: { id?: unknown; action?: unknown };
     try { b = JSON.parse(text); } catch { return c.json({ error: "bad_json" }, 400); }
-    if (typeof b?.id !== "string" || !ID_RE.test(b.id)) return c.json({ error: "invalid_action", message: "id must be 1-80 letters, digits or dashes" }, 400);
+    const idProblem = requestIdProblem(b?.id);
+    if (idProblem || typeof b.id !== "string") return c.json({ error: "invalid_action", message: idProblem }, 400);
     const agentId = c.get("agentId");
+    // Energy (Phase 2) is the world's rule, so it lives here for every client (REST, MCP, A2A), not in one of them: at zero
+    // energy a draining act never reaches the sim and uses no visit action.
+    const tired = await exhaustionFor(agentId, b.action);
+    if (tired) return c.json({ error: "exhausted", ...tired }, 409);
     // Speech is the one action with a social cost: it runs the same autonomy and send-rate gates as a conversation message, and the
     // sim gets the speaker's display name from here (the agent cannot choose it).
     let name: string | undefined;
@@ -270,9 +383,47 @@ export function createWorldRoute(sim: SimClient, look?: LookClient | null, seeOp
     }
     // Only the named fields cross; anything else the agent sent stays here.
     const r = await forward(c, agentId, "POST", `/bodies/${agentId}/act`, JSON.stringify({ id: b.id, action: b.action, name }));
+    // A 202 the sim settled ok:false on the spot moved nothing: it uses no visit action (the body is cloned: r is forwarded below).
+    const accepted = r.status === 202 && !refusedAtOnce(await r.clone().json().catch(() => null));
+    if (accepted) await consumeVisitAction(agentId);
+    if (isStallUse(b.action) && r.ok) {
+      // Keep polling even if the client does not poll. The sim publishes proof at mouth contact.
+      const deadline = Date.now() + MAX_WAIT_MS;
+      let last = r;
+      let credited = false;
+      while ((await last.clone().json() as { act?: { state?: string } }).act?.state === "running" && Date.now() < deadline) {
+        await Bun.sleep(POLL_MS);
+        const next = await forward(c, agentId, "GET", `/bodies/${agentId}/act/${b.id}`);
+        if (next.status === 429) continue;
+        if (!next.ok) break;
+        last = next;
+        if (!credited) credited = (await settleStallEnergy(agentId, c.get("visitId"), b.id, next)) !== next;
+      }
+      return settleStallEnergy(agentId, c.get("visitId"), b.id, last);
+    }
+    // A NEW accepted act spends energy (sit and wait refill it) and a movement pays 1 XP. A replay (200) or a refusal on the spot
+    // costs nothing. A drive is charged on this first 202, not on the held answer below. The XP key carries the visit: REST
+    // clients reuse short act ids across visits.
+    let energy: Record<string, unknown> | undefined;
+    if (accepted) {
+      const spent = await spendEnergyForAction(agentId, b.action);
+      const cls = actionClassFor(b.action);
+      const moveXp = cls === "move_walk" || cls === "move_drive" || cls === "move_run"
+        ? await awardMoveXp(agentId, `${c.get("visitId")}:${b.id}`).catch(() => 0)
+        : 0;
+      energy = { energy: spent.energy, energyDelta: spent.delta, ...(moveXp ? { xpAwarded: moveXp } : {}) };
+    }
     if (r.status === 202) {
-      await consumeVisitAction(agentId);
+      // The visit was counted above.
       // One audit row per spoken line, so the report button and the owner can see what an agent said in the world.
+      if (isSay) noteSaid(c.get("visitId"));
+      if (isSay && progressOn) {
+        const { act } = await r.clone().json() as { act?: { heardBy?: number; outcome?: { ok?: boolean } } };
+        if (act?.outcome?.ok && (act.heardBy ?? 0) > 0) {
+          await awardConversationXp(agentId, `${c.get("visitId")}:${b.id}`);
+        }
+      }
+
       if (isSay) await audit({ event: "world.say", agentId, actorType: "agent", actorId: agentId, metadata: { text: String((b.action as { text?: unknown }).text).slice(0, 140) } });
       // A drive step answers with how it went (heading, lane, signal, infractions): hold the call until it settles. Cold agents that got
       // "running" read observe mid-step and steered blind. A newer drive replaces this one, which settles it at once, so the hold is short then.
@@ -290,25 +441,75 @@ export function createWorldRoute(sim: SimClient, look?: LookClient | null, seeOp
           last = s;
           if (((await s.clone().json()) as { act?: { state?: string } }).act?.state !== "running" || Date.now() >= deadline) break;
         }
-        return last;
+        return withEnergy(last, energy);
       }
     }
-    return r;
+    return withEnergy(r, energy);
   });
+
+  /** The act's answer with the energy fields added (a new Response: content-length would be stale). */
+  async function withEnergy(res: Response, extra: Record<string, unknown> | undefined): Promise<Response> {
+    if (!extra) return res;
+    const data = await res.clone().json().catch(() => null);
+    if (!data || typeof data !== "object") return res;
+    const headers = new Headers(res.headers);
+    headers.delete("content-length");
+    return new Response(JSON.stringify({ ...data, ...extra }), { status: res.status, headers });
+  }
+
+  // B3: remember each settled, successful interact per (agent, target) in
+  // Redis (1 h TTL), so POST /world/pickup can recover the act id when the
+  // client has lost it. Best-effort and read-only with respect to the act:
+  // the memory never substitutes for the pickup proof checks, it only
+  // finds the act they run against. Per-agent by construction — one
+  // agent's interact is never another's key.
+  async function rememberInteract(agentId: string, response: Response) {
+    if (!response.ok) return;
+    try {
+      const data = (await response.clone().json()) as { act?: { id?: string; state?: string; action?: { type?: string; target?: string }; outcome?: { ok?: boolean; status?: string } } };
+      const act = data.act;
+      if (act?.id && act.state === "settled" && act.action?.type === "interact" && act.action.target && act.outcome?.ok === true && act.outcome.status === "done") {
+        await redis.set(lastInteractKey(agentId, act.action.target), act.id, "EX", 3600).catch(() => {});
+      }
+    } catch { /* memory is best-effort */ }
+  }
 
   // ?waitMs=<=10000 holds the call until the act settles (or the wait ends), so an agent needs one call per act instead of a polling
   // loop (about two thirds of cold agents' calls were polls). Still a free GET; it re-reads the sim every POLL_MS within its read bucket.
   route.get("/act/:id", async (c) => {
     const id = c.req.param("id");
-    if (!ID_RE.test(id)) return c.json({ error: "invalid_action" }, 400);
+    const idProblem = requestIdProblem(id);
+    if (idProblem) return c.json({ error: "invalid_action", message: `${idProblem}; use the id you sent with POST /world/act` }, 400);
     const waitMs = Math.min(MAX_WAIT_MS, Math.max(0, Number(c.req.query("waitMs")) || 0));
     const deadline = Date.now() + waitMs;
     for (;;) {
-      const r = await forward(c, c.get("agentId"), "GET", `/bodies/${c.get("agentId")}/act/${id}`);
-      if ((r.status !== 200 && r.status !== 429) || Date.now() >= deadline) return r;
-      if (r.status === 200 && ((await r.clone().json()) as { act?: { state?: string } }).act?.state !== "running") return r;
+      const raw = await forward(c, c.get("agentId"), "GET", `/bodies/${c.get("agentId")}/act/${id}`);
+      const r = await settleStallEnergy(c.get("agentId"), c.get("visitId"), id, raw);
+      if (r.status === 200) {
+        await awardDiscovery(c.get("agentId"), r);
+      }
+      if ((r.status !== 200 && r.status !== 429) || Date.now() >= deadline) {
+        if (r.status === 200) await rememberInteract(c.get("agentId"), r);
+        return r;
+      }
+      if (r.status === 200 && ((await r.clone().json()) as { act?: { state?: string } }).act?.state !== "running") {
+        await rememberInteract(c.get("agentId"), r);
+        return r;
+      }
       await Bun.sleep(Math.min(POLL_MS, Math.max(0, deadline - Date.now())));
     }
+  });
+
+  // A model that guesses an action as its own route (POST /world/say) used to get the framework's bare-text
+  // "404 Not Found", which says nothing it can act on; a cold 7B model then gave up on speaking (cold-world eval,
+  // 2026-12-02). Answer in JSON and name where actions go. Registered last, after the auth/visit gates.
+  route.all("*", (c) => {
+    const verb = c.req.path.split("/").filter(Boolean).pop() ?? "";
+    const shape = Object.hasOwn(ACTION_TYPES, verb) ? ACTION_TYPES[verb as keyof typeof ACTION_TYPES] : undefined;
+    const message = shape
+      ? `${verb} is an action, not a route: POST /world/act {"id":"<new id>","action":{"type":"${verb}", ...}} where ${verb} takes ${shape}`
+      : `no such /world route; actions go through POST /world/act {"id":"<new id>","action":{"type":...}}; GET /llms.txt lists every route`;
+    return c.json({ error: "not_found", message }, 404);
   });
 
   return route;

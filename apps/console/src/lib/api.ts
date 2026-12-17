@@ -1,3 +1,5 @@
+import { recordWorldEvent } from "./telemetry/blackbox";
+
 export const BASE = import.meta.env.VITE_API_URL ?? "/api";
 
 let ownerToken: string | null = localStorage.getItem("aiverse_owner_token");
@@ -56,18 +58,35 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   // Captured before the await: a concurrent request's 401 may clear
   // ownerToken while this one is still in flight.
   const sentToken = ownerToken;
-  const res = await fetch(`${BASE}${path}`, {
-    ...init,
-    headers: {
-      "content-type": "application/json",
-      ...(sentToken ? { authorization: `Bearer ${sentToken}` } : {}),
-      ...init?.headers,
-    },
-  });
+  const method = (init?.method ?? "GET").toUpperCase();
+  let res: Response;
+  try {
+    res = await fetch(`${BASE}${path}`, {
+      ...init,
+      headers: {
+        "content-type": "application/json",
+        ...(sentToken ? { authorization: `Bearer ${sentToken}` } : {}),
+        ...init?.headers,
+      },
+    });
+  } catch (err) {
+    // Network-level failure (gateway down, offline): the UI can only say
+    // "can't reach the verse" — the black box keeps the specifics (which
+    // call, what error) so a CDP session can see what actually failed.
+    recordWorldEvent("api.error", { method, path, status: 0, message: err instanceof Error ? err.message : String(err) });
+    throw err;
+  }
+  if (!res.ok) {
+    recordWorldEvent("api.error", { method, path, status: res.status });
+  }
   // A 401 on an authed call means the session was revoked (logout-all,
   // password change/reset, account deletion) or expired. Drop it and tell the
   // app, rather than leaving the UI "logged in" with every call failing.
   if (res.status === 401 && sentToken) {
+    // Change-password and delete-account answer 401 "invalid credentials" for a mistyped password: the session is fine.
+    if ((await res.clone().json().catch(() => null))?.error === "invalid credentials") {
+      throw new ApiError(401, "That password is not correct.");
+    }
     // Only clear if nothing newer (a fresh login) replaced the token meanwhile.
     if (ownerToken === sentToken) {
       setOwnerToken(null);
@@ -97,6 +116,8 @@ export interface Agent {
   /** The owner's default verse body (a bodies.ts id); null = platform default. */
   body?: string | null;
   lastSeenAt?: string;
+  /** Set once the owner (or account deletion) killed the agent; terminal. */
+  killedAt?: string | null;
 }
 
 export interface Wallet {
@@ -198,7 +219,36 @@ export interface ConsoleEvent {
   resolvedAt: string | null;
 }
 
+export interface CabinInvitation {
+  id: string;
+  role: "host" | "guest";
+  placeName: string;
+  status: "delivered" | "accepted" | "both_arrived" | "expired";
+  hostArrivedAt: string | null;
+  guestArrivedAt: string | null;
+}
+
+export type JoinOutcome =
+  | { status: "joined"; shardId: string; wsUrl: string; ticket: string; rejoined: boolean }
+  | { status: "same_full"; offerNew: true }
+  | { status: "all_full"; retryAfterMs: number }
+  | { status: "body_active"; activeAgentId: string }
+  | { status: "error"; message: string };
+
+/** POST /shards/join. 409/503 carry a typed body the lobby renders, so they are results, not throws. */
+async function joinShard(agentId: string): Promise<JoinOutcome> {
+  const res = await fetch(`${BASE}/shards/join`, {
+    method: "POST",
+    headers: { "content-type": "application/json", ...(ownerToken ? { authorization: `Bearer ${ownerToken}` } : {}) },
+    body: JSON.stringify({ agentId }),
+  });
+  const body = await res.json().catch(() => null);
+  if (body && typeof body.status === "string") return body as JoinOutcome;
+  return { status: "error", message: body?.error ?? `join failed: ${res.status}` };
+}
+
 export const api = {
+  joinShard,
   register: (email: string, password: string) =>
     request<{ token: string; owner: Owner }>("/owners/register", {
       method: "POST",
@@ -218,6 +268,7 @@ export const api = {
       body: JSON.stringify({ currentPassword, newPassword }),
     }),
   logoutAllSessions: () => request<{ ok: true }>("/owners/logout-all", { method: "POST" }),
+  deleteAccount: (password: string) => request<{ ok: true }>("/owners/me", { method: "DELETE", body: JSON.stringify({ password }) }),
   requestPasswordReset: (email: string) =>
     request<{ ok: true }>("/owners/password-reset/request", { method: "POST", body: JSON.stringify({ email }) }),
   confirmPasswordReset: (token: string, newPassword: string) =>
@@ -270,6 +321,11 @@ export const api = {
     }),
   // Visits — the agent lifecycle UI this file's comment below anticipated:
   // owner starts/stops the agent's time-and-actions window in the Verse.
+  listVerseInventory: (agentId: string, after?: string) =>
+    request<{ items: { id: string; name: string }[]; energy?: number; progress?: { credits: number; xp: number; level?: number; nextLevelXp?: number }; receipts?: { id: string; itemName: string; price: number; side: "bought" | "sold"; purchasedAt: string }[] }>(`/owners/agents/${agentId}/inventory${after ? `?after=${encodeURIComponent(after)}` : ""}`),
+  listCabinInvitations: (agentId: string) =>
+    request<{ enabled: boolean; invitations: CabinInvitation[] }>(`/owners/agents/${agentId}/invitations`),
+  listVerseMemory: (agentId: string) => request<{ memory: { id: string; tier: "note" | "ledger"; kind: string; text: string }[] }>(`/owners/agents/${agentId}/memory`),
   listVisits: (agentId: string) => request<{ visits: Visit[] }>(`/owners/agents/${agentId}/visits`),
   listHuntReceipts: (agentId: string) =>
     request<{ receipts: HuntReceipt[] }>(`/owners/agents/${agentId}/hunt-receipts`),
@@ -280,11 +336,9 @@ export const api = {
     }),
   stopVisit: (agentId: string, visitId: string) =>
     request<{ ok: true }>(`/owners/agents/${agentId}/visits/${visitId}/stop`, { method: "POST" }),
-  // pause/resume/kill exist as real gateway routes (/owners/agents/:id/pause
-  // etc.) but had no console UI caller — removed the dead client bindings
-  // 2026-09-24. Re-add typed wrappers here if/when an agent lifecycle UI
-  // lands (see icons.tsx history for the Pause/Play/Skull icons that were
-  // built for it and never wired up).
+  pauseAgent: (agentId: string) => request<{ agent: { id: string } }>(`/owners/agents/${agentId}/pause`, { method: "POST" }),
+  resumeAgent: (agentId: string) => request<{ agent: { id: string } }>(`/owners/agents/${agentId}/resume`, { method: "POST" }),
+  killAgent: (agentId: string) => request<{ ok: true }>(`/owners/agents/${agentId}/kill`, { method: "POST" }),
   rotateAgentToken: (agentId: string) =>
     request<{ agentToken: string }>(`/owners/agents/${agentId}/rotate-token`, { method: "POST" }),
   // OAuth consent + Connected clients (MCP plan Phase 2). The consent
@@ -375,7 +429,7 @@ export const api = {
       status: "ok" | "degraded" | "down";
       db: "ok" | "down";
       redis: "ok" | "down";
-      natives: "active" | "stale" | "unknown";
+      natives: "active" | "idle" | "stale" | "disabled" | "unknown";
     }>,
 };
 

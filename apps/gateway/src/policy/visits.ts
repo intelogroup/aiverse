@@ -1,8 +1,11 @@
-import { and, eq, gt, isNull, lt, sql } from "drizzle-orm";
+import { and, eq, gt, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { db } from "../db/client";
-import { agentVisits } from "@aiverse/shared/schema";
+import { agentVisits, owners, visitDistillations } from "@aiverse/shared/schema";
 import { redis } from "../redis/client";
 import { activeVisitByAgent, evictVisitById } from "../auth/authCache";
+import { logError } from "../util/log";
+import { recordLedger } from "../world/verseMemory";
+import { summaryText, takeTally } from "../world/visitTally";
 
 // Pure DB logic — no ws/gateway import here, on purpose: ws/gateway.ts's own
 // WS-connect handler needs to call checkAndConsumeVisit too, and it already
@@ -29,13 +32,40 @@ export interface EndedVisit {
 // path and the sweep job, say) ends a visit exactly once — the loser's
 // UPDATE affects zero rows and this returns null for it.
 export async function endVisitRecord(visitId: string, reason: VisitEndReason): Promise<EndedVisit | null> {
+  const endedAt = new Date();
   const [ended] = await db
     .update(agentVisits)
-    .set({ endedAt: new Date(), endedReason: reason })
+    .set({ endedAt, endedReason: reason })
     .where(and(eq(agentVisits.id, visitId), isNull(agentVisits.endedAt)))
-    .returning({ id: agentVisits.id, agentId: agentVisits.agentId, ownerId: agentVisits.ownerId });
+    .returning({ id: agentVisits.id, agentId: agentVisits.agentId, ownerId: agentVisits.ownerId, startedAt: agentVisits.startedAt, actionsUsed: agentVisits.actionsUsed, maxActions: agentVisits.maxActions });
   evictVisitById(visitId);
-  return ended ? { ...ended, reason } : null;
+  if (!ended) return null;
+  const tally = takeTally(visitId);
+  {
+    // Enqueue visit-end memory distillation (jobs/memoryDistillation.ts).
+    // This is the one place every end path funnels through — request-path
+    // cap/deadline, the sweep, owner stop — and only the caller whose
+    // guarded UPDATE landed reaches here, so the enqueue fires exactly
+    // once per visit (visit_distillations.visit_id UNIQUE + ON CONFLICT
+    // DO NOTHING is the backstop, not the mechanism). Failure-isolated by
+    // construction: a failed enqueue is logged and swallowed — it must
+    // never fail or delay the visit end itself, and the visit's record
+    // stays in the durable logs either way.
+    try {
+      await db
+        .insert(visitDistillations)
+        .values({ visitId, agentId: ended.agentId })
+        .onConflictDoNothing();
+    } catch (e) {
+      logError("memory_distillation_enqueue_failed", e as Error, { visitId });
+    }
+  }
+  // ownerId is nullable in the schema only so ENDED history rows can
+  // outlive a deleted owner account; the guarded update above only lands
+  // on an active visit, and an active visit always has its owner.
+  if (ended?.ownerId) await recordLedger(ended.agentId, ended.ownerId, { kind: "visit", visitId, text: `Visit ended: ${reason.replace(/_/g, " ")}.` });
+  if (ended.ownerId) await recordLedger(ended.agentId, ended.ownerId, { kind: "visit_summary", visitId, text: summaryText(tally, ended.startedAt, endedAt, ended.actionsUsed, ended.maxActions) });
+  return { id: ended.id, agentId: ended.agentId, ownerId: ended.ownerId ?? "", reason };
 }
 
 export interface VisitCheckResult {
@@ -85,7 +115,7 @@ export interface VisitCheckOptions {
 /** The agent's active visit, cached for AUTH_CACHE_TTL_MS; every path that ends or extends a visit evicts it. */
 export function getActiveVisit(agentId: string): Promise<typeof agentVisits.$inferSelect | undefined> {
   return activeVisitByAgent.get(agentId, () =>
-    db.query.agentVisits.findFirst({ where: and(eq(agentVisits.agentId, agentId), isNull(agentVisits.endedAt)) }));
+    db.query.agentVisits.findFirst({ where: and(eq(agentVisits.agentId, agentId), isNull(agentVisits.endedAt), gt(agentVisits.endsAt, new Date())) }));
 }
 
 export async function checkAndConsumeVisit(agentId: string, method: string, opts: VisitCheckOptions = {}): Promise<VisitCheckResult> {
@@ -172,7 +202,7 @@ export async function consumeVisitAction(agentId: string): Promise<void> {
   const [row] = await db
     .update(agentVisits)
     .set({ actionsUsed: sql`${agentVisits.actionsUsed} + 1` })
-    .where(and(eq(agentVisits.agentId, agentId), isNull(agentVisits.endedAt)))
+    .where(and(eq(agentVisits.agentId, agentId), isNull(agentVisits.endedAt), gt(agentVisits.endsAt, new Date()), lt(agentVisits.actionsUsed, agentVisits.maxActions)))
     .returning({ actionsUsed: agentVisits.actionsUsed });
   const hot = activeVisitByAgent.peek(agentId);
   if (hot && row) activeVisitByAgent.set(agentId, { ...hot, actionsUsed: row.actionsUsed });
@@ -218,10 +248,61 @@ export async function extendVisitRecord(
   const [updated] = await db
     .update(agentVisits)
     .set({ endsAt })
-    .where(and(eq(agentVisits.id, visit.id), isNull(agentVisits.endedAt), eq(agentVisits.endsAt, visit.endsAt)))
+    .where(and(eq(agentVisits.id, visit.id), isNull(agentVisits.endedAt), eq(agentVisits.endsAt, visit.endsAt), gt(agentVisits.endsAt, new Date())))
     .returning();
   evictVisitById(visit.id);
   return updated ?? null;
+}
+
+/** How many agents one person may have in the world at once. "One person" is the identity key (auth/identity.ts), not the owner id. */
+export const OWNER_MAX_ACTIVE_AGENTS = Number(process.env.OWNER_MAX_ACTIVE_AGENTS ?? 2);
+export type VisitCap = { limit: number; agentIds: string[] };
+
+/** The 409 body every start path returns when the cap is full: says who holds the slots and what frees one. */
+export function ownerCapRefusal(cap: VisitCap) {
+  return {
+    error: "owner_cap",
+    limit: cap.limit,
+    activeAgentIds: cap.agentIds,
+    message: `At most ${cap.limit} of your agents can be in the world at once; ${cap.agentIds.join(", ")} ${cap.agentIds.length === 1 ? "is" : "are"} in. Stop one of those visits first.`,
+  };
+}
+
+/** The one place a visit row is inserted. Counts the person's other live visits under an advisory lock keyed on their identity key, so two
+ * starts at the same moment (even from two accounts that are one mailbox) cannot both get past the count. A unique violation on the
+ * agent's own active-visit index still surfaces as the thrown 23505 for the caller to map. */
+export async function insertVisitUnderCap(
+  agentId: string,
+  ownerId: string,
+  minutes: number,
+  maxActions: number,
+  limit = OWNER_MAX_ACTIVE_AGENTS,   // the verse's own residents (routes/residents.ts) pass their roster size
+): Promise<{ visit: typeof agentVisits.$inferSelect } | { capped: VisitCap }> {
+  const out = await db.transaction(async (tx) => {
+    const owner = await tx.query.owners.findFirst({ where: eq(owners.id, ownerId), columns: { identityKey: true } });
+    const key = owner?.identityKey ?? ownerId;
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`owner-cap:${key}`}, 0))`);
+    const rows = await tx
+      .select({ agentId: agentVisits.agentId })
+      .from(agentVisits)
+      .innerJoin(owners, eq(owners.id, agentVisits.ownerId))
+      .where(and(
+        isNull(agentVisits.endedAt),
+        gt(agentVisits.endsAt, new Date()),     // a visit past its deadline that the sweep has not ended yet holds no slot
+        ne(agentVisits.agentId, agentId),
+        owner?.identityKey ? or(eq(owners.id, ownerId), eq(owners.identityKey, owner.identityKey)) : eq(owners.id, ownerId),
+      ));
+    const agentIds = [...new Set(rows.map((r) => r.agentId))];
+    if (agentIds.length >= limit) return { capped: { limit, agentIds } };
+    const [visit] = await tx
+      .insert(agentVisits)
+      .values({ agentId, ownerId, endsAt: new Date(Date.now() + minutes * 60_000), maxActions })
+      .returning();
+    return { visit };
+  });
+  // After the commit, so a ledger failure can never undo the start.
+  if ("visit" in out && out.visit) await recordLedger(agentId, ownerId, { kind: "visit", visitId: out.visit.id, text: `Visit started: ${minutes} minutes, up to ${maxActions} actions.` });
+  return out;
 }
 
 // Starts a visit unless the agent already has an active one (endedAt IS
@@ -230,22 +311,31 @@ export async function extendVisitRecord(
 // double-starting. The claim route's auto-start uses this; the owner
 // start route keeps its own check-then-insert so its 409 precedence
 // (active-visit before body validation) is unchanged.
+//
+// A person is allowed OWNER_MAX_ACTIVE_AGENTS agents in the world at once (decision 2026-11-21). When the cap is full this returns
+// visit:null with `capped` naming the agents that hold the slots.
 export async function startVisitIfNoneActive(
   agentId: string,
   ownerId: string,
   minutes: number,
   maxActions: number,
-): Promise<{ visit: typeof agentVisits.$inferSelect; created: boolean }> {
+  limit = OWNER_MAX_ACTIVE_AGENTS,
+): Promise<{ visit: typeof agentVisits.$inferSelect | null; created: boolean; capped?: VisitCap }> {
   const active = await db.query.agentVisits.findFirst({
     where: and(eq(agentVisits.agentId, agentId), isNull(agentVisits.endedAt)),
   });
-  if (active) return { visit: active, created: false };
+  if (active) {
+    if (active.endsAt.getTime() > Date.now() && active.actionsUsed < active.maxActions) return { visit: active, created: false };
+    // The envelope already closed (deadline passed or action cap reached)
+    // but the sweep has not ended the row yet: it is not a live visit, and
+    // the one-active index would block a fresh one. End it here with the
+    // sweep's own reasons, then fall through to the insert.
+    await endVisitRecord(active.id, active.actionsUsed >= active.maxActions ? "action_cap" : "time_expired");
+  }
   try {
-    const [visit] = await db
-      .insert(agentVisits)
-      .values({ agentId, ownerId, endsAt: new Date(Date.now() + minutes * 60_000), maxActions })
-      .returning();
-    return { visit, created: true };
+    const out = await insertVisitUnderCap(agentId, ownerId, minutes, maxActions, limit);
+    if ("capped" in out) return { visit: null, created: false, capped: out.capped };
+    return { visit: out.visit, created: true };
   } catch (err: any) {
     // A concurrent start (owner route or another claim) won the race
     // between the check above and this insert: the partial unique index
@@ -259,7 +349,15 @@ export async function startVisitIfNoneActive(
       const winner = await db.query.agentVisits.findFirst({
         where: and(eq(agentVisits.agentId, agentId), isNull(agentVisits.endedAt)),
       });
-      if (winner) return { visit: winner, created: false };
+      if (winner) {
+        if (winner.endsAt.getTime() > Date.now() && winner.actionsUsed < winner.maxActions) return { visit: winner, created: false };
+        // The winning row's envelope already closed too (unswept): end it
+        // and take the fresh visit this call came for.
+        await endVisitRecord(winner.id, winner.actionsUsed >= winner.maxActions ? "action_cap" : "time_expired");
+        const retry = await insertVisitUnderCap(agentId, ownerId, minutes, maxActions, limit);
+        if ("capped" in retry) return { visit: null, created: false, capped: retry.capped };
+        return { visit: retry.visit, created: true };
+      }
     }
     throw err;
   }

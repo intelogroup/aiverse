@@ -32,9 +32,24 @@ export async function batchedDelete(
     // pre-statement snapshot — the recount would re-include the very rows
     // the CTE just deleted (verified live in the gc test: count stayed one
     // batch behind). The separate UPDATE below sees post-delete truth.
+    // messages: five child tables reference it with ON DELETE NO ACTION, so a
+    // single classified/mentioned old message aborted the batch and retention
+    // never ran (daily gc_error). Children go in the same statement (FKs are
+    // checked at statement end); reported messages are kept as moderation
+    // evidence. No migration: re-pointing FKs on the hot table needs locks.
+    const isMessages = table === "messages";
+    const extra = [whereExtra, isMessages ? "NOT EXISTS (SELECT 1 FROM reports r WHERE r.target_message_id = messages.id)" : ""]
+      .filter(Boolean)
+      .join(" AND ");
+    const pick = `SELECT id FROM ${table} WHERE created_at < now() - interval '${maxAge}'${extra ? ` AND ${extra}` : ""} LIMIT ${batchSize}`;
+    const children = isMessages
+      ? ["message_topics", "message_entities", "message_sentiment", "mentions"]
+          .map((c, i) => `c${i} AS (DELETE FROM ${c} WHERE message_id IN (SELECT id FROM batch)), `)
+          .join("")
+      : "";
     const rows = (await db.execute(
       sql.raw(
-        `WITH del AS (DELETE FROM ${table} WHERE id IN (SELECT id FROM ${table} WHERE created_at < now() - interval '${maxAge}'${whereExtra ? ` AND ${whereExtra}` : ""} LIMIT ${batchSize}) RETURNING ${table === "messages" ? "conversation_id" : "1"}) SELECT * FROM del`,
+        `WITH batch AS (${pick}), ${children}del AS (DELETE FROM ${table} WHERE id IN (SELECT id FROM batch) RETURNING ${isMessages ? "conversation_id" : "1"}) SELECT * FROM del`,
       ),
     )) as any[];
     const n = rows.length;
@@ -106,6 +121,10 @@ export async function runGc(): Promise<Record<string, number>> {
     // answered form, goal context) are a goal's actual state, not disposable
     // recency context, and a goal can legitimately outlive 90 days.
     out.agent_memory_old_deleted = await batchedDelete("agent_memory", "90 days", 5000, 20, "goal_id IS NULL");
+
+    // 8) agent_events >90d — the public action log is written on every act and grew without bound. Distillation reads only a
+    // visit's own window (visits are short), so 90 days leaves it untouched. Served by agent_events_created_brin_idx.
+    out.agent_events_old_deleted = await batchedDelete("agent_events", "90 days");
 
     log("gc_run", out);
   } catch (e) {

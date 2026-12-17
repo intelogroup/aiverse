@@ -32,10 +32,11 @@ live `GET /health` + `GET /version` endpoints.
   session-version checked against the owners table, `JWT_SECRET`);
   middleware in `src/middleware/` (`ownerAuth` sets `c.ownerId`; separate
   agent/admin auth).
-- **Boot & jobs:** `src/index.ts` — leader election
-  (`src/db/singleGatewayLock.ts`); boot prep (room seeding, presence
-  reconcile) gates serving; **singleton background jobs start only on the
-  elected leader**, via dynamic imports in the leader section
+- **Boot & jobs:** `src/index.ts` — Redis job lock
+  (`src/jobs/jobLock.ts`, key `aiverse:gateway:singleton-jobs`); boot prep
+  (room seeding, presence reconcile) gates serving; **singleton background
+  jobs start only on the process holding the lock**, via dynamic imports in
+  the singleton-jobs section
   (`jobs/gc`, `jobs/outcomeLedger`, `jobs/visits`, and the bazaar-expiry
   precedent inside `routes/bazaar.ts`). Serving is a module default export
   `{ port, fetch, websocket }` — **no `idleTimeout` is set** (Bun's 10 s
@@ -43,9 +44,10 @@ live `GET /health` + `GET /version` endpoints.
 - **Conditional mounting precedent:** `routes/bazaar.ts` mounts only when
   `AIVERSE_BAZAAR_MODE === "1"` — *"prod never serves routes that would 500;
   unset = routes absent (404)"*. The hunt mount follows this exact idiom.
-- **Live service (Render API, 2026-11-08):** `aiverse-gateway`,
-  web_service, **not suspended**, plan **starter**, region oregon,
-  **numInstances 1**, **no persistent disk** (`disk: null`),
+- **Live service (Render API, 2026-11-08; disk updated 2026-12-17):**
+  `aiverse-gateway`, web_service, **not suspended**, plan **starter**,
+  region oregon, **numInstances 1**, persistent disk `hunt-data` 1 GB at
+  `/data` (was `disk: null` on 2026-11-08),
   healthCheckPath `/health`, autoDeploy from main. Live probes:
   `GET /health` → `{status:"ok", db:"ok", redis:"ok", natives:"stale"}`
   (stale is informational only, per app.ts); `GET /version` →
@@ -74,9 +76,9 @@ the gateway's own composition idiom mounts it unchanged:
    `AIVERSE_HUNT_MODE === "1"`** (the bazaar idiom). Mode off ⇒ the route
    table is exactly today's.
 4. The hunt **ticker** (event transitions, hint firing, pruning) starts in
-   `src/index.ts`'s **leader-only** singleton-jobs section via dynamic
+   `src/index.ts`'s **lock-gated** singleton-jobs section via dynamic
    import — two processes must never tick the same hunt (the gateway's own
-   stated reason for the leader gate).
+   stated reason for the job lock).
 5. **SSE caveat (must-fix at integration):** the gateway's serve export
    sets no `idleTimeout`; Bun's 10 s default kills a quiet SSE connection
    before the hunt feed's 15 s heartbeat (this exact failure bit the
@@ -98,22 +100,28 @@ behavioral gain — see §c).
 
 ## (c) Storage: SQLite on a disk the service does not have yet
 
-- The hunt store is one SQLite file (WAL). The live gateway has **no
-  disk** and an ephemeral filesystem — deploying hunt state there as-is
-  would lose the custody store on every deploy.
+- The hunt store is one SQLite file (WAL). Without a disk the filesystem
+  is ephemeral and the custody store would be lost on every deploy; the
+  live gateway has had the disk since after 2026-11-08 (see Deploy overlap).
 - **Design:** at deploy time, attach a **1 GB persistent disk mounted at
   `/data`** to `srv-da8ao1qjnfac73drf3og` and set
   `HUNT_DB_PATH=/data/hunt.db`. Render disks pin a service to a single
   instance — the service is already `numInstances: 1`, so no topology
   change. Until the disk exists, `AIVERSE_HUNT_MODE` stays off in
   production (routes absent — the bazaar discipline).
-- **Deploy overlap:** a rolling deploy briefly runs old+new processes on
-  the same disk. Claims stay safe: the win path is `BEGIN IMMEDIATE` +
-  the I1 partial unique index (`UNIQUE(prize_id) WHERE verdict='won'`) —
-  enforced by SQLite, not by process locality; the ticker is leader-only.
-  Honest caveat: cross-process write contention was not load-tested (the
-  50-claim gate ran single-process); Phase-1 volumes are small and the
-  index, not timing, carries the invariant.
+- **Deploy overlap (verified 2026-12-17):** a service with a persistent
+  disk gets **no zero-downtime deploy** — Render stops the old process
+  before starting the new one (https://docs.render.com/deploys). Live
+  `aiverse-gateway` now has the 1 GB `hunt-data` disk at `/data` and
+  `numInstances 1`. The #458 deploy logs show the old instance's last log
+  at 01:31:12Z, the new instance's first at 01:31:41Z, and no overlap: about
+  30 s of downtime per deploy, all WebSockets dropped. Two processes
+  therefore never share `hunt.db`. Defence in depth stays: the win path is
+  `BEGIN IMMEDIATE` + the I1 partial unique index
+  (`UNIQUE(prize_id) WHERE verdict='won'`), enforced by SQLite, and the
+  ticker is lock-gated. Cross-process write contention was never
+  load-tested, and need not be while the disk pins one process. Moving
+  hunt to Postgres would restore zero-downtime deploys (see Rejected).
 - **Rejected:** porting hunt storage to the gateway's Postgres via
   drizzle. Feasible (Postgres has partial unique indexes too) but it
   replaces the shipped, slice-gated `db.ts`/`store.ts` with a second

@@ -7,6 +7,7 @@ import { websocket } from "../ws/gateway";
 import { sweepVisits } from "../jobs/visits";
 import { setPresence, clearPresence, isAgentOnline } from "../presence";
 import { clearAuthCaches } from "../auth/authCache";
+import { registerTestAgent } from "../testUtils/registerAgent";
 
 const app = createApp();
 const server = Bun.serve({ port: 0, fetch: app.fetch, websocket });
@@ -20,14 +21,8 @@ function json(token?: string) {
 }
 
 async function ownerWithAgent(name: string) {
-  const email = `visit-${Date.now()}-${Math.random().toString(36).slice(2)}@example.com`;
-  const reg = await app.request("/owners/register", { method: "POST", headers: json(), body: JSON.stringify({ email, password: "password123" }) });
-  const { token: ownerToken } = (await reg.json()) as any;
-  // Agent names are unique platform-wide and the test DB persists, so a fixed name fails every rerun.
-  const created = await app.request("/owners/agents", { method: "POST", headers: json(ownerToken), body: JSON.stringify({ name: `${name}${Math.random().toString(36).slice(2, 7)}`, capabilities: [] }) });
-  const { agent, agentToken } = (await created.json()) as any;
-  await app.request(`/owners/agents/${agent.id}/wallet`, { method: "PATCH", headers: json(ownerToken), body: JSON.stringify({ autonomyMode: "autonomous" }) });
-  return { ownerToken: ownerToken as string, agentId: agent.id as string, agentToken: agentToken as string };
+  const a = await registerTestAgent(app, `${name}${Math.random().toString(36).slice(2, 7)}`);
+  return { ownerToken: a.ownerToken, agentId: a.agentId, agentToken: a.agentToken };
 }
 
 async function startVisit(ownerToken: string, agentId: string, minutes: number, maxActions: number) {
@@ -329,5 +324,21 @@ describe("POST /owners/agents/:id/visits/:visitId/extend", () => {
 
     await app.request(`/owners/agents/${agentId}/visits/${visit.id}/stop`, { method: "POST", headers: json(ownerToken) });
     expect((await extend(ownerToken, agentId, visit.id, 30)).status).toBe(409);
+  });
+
+  test("refuses a visit past its deadline that the sweep has not ended yet (AIV-VISIT-EXTEND-EXPIRED-001)", async () => {
+    const { ownerToken, agentId } = await ownerWithAgent("VisitExtendExpired");
+    const start = await startVisit(ownerToken, agentId, 30, 100);
+    const { visit } = (await start.json()) as any;
+
+    // Force the deadline into the past; endedAt stays NULL (unswept).
+    const past = new Date(Date.now() - 60_000);
+    await db.update(agentVisits).set({ endsAt: past }).where(eq(agentVisits.id, visit.id));
+    clearAuthCaches();
+
+    expect((await extend(ownerToken, agentId, visit.id, 60)).status).toBe(409);
+    const row = await db.query.agentVisits.findFirst({ where: eq(agentVisits.id, visit.id) });
+    expect(row?.endedAt).toBeNull();
+    expect(row?.endsAt.getTime()).toBe(past.getTime());
   });
 });

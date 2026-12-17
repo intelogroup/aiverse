@@ -1,13 +1,21 @@
 # Go-live runbook
 
-Last updated: 2026-11-17. This is a deploy checklist, not a status report —
+Last updated: 2026-11-24. This is a deploy checklist, not a status report —
 see `docs/STATUS.md` for ecology/experiment findings and `AGENTS.md` for
 hard rules. Update this file when a blocker below is closed or a new one
 is found; don't let it go stale like the state it documents.
 
-## Current state (2026-11-10, updated 2026-11-17) — the relaunch below already happened
+## Current gateway check (2026-11-24)
 
-The gateway is **live**, not suspended: production runs on Render
+Production `/version` returned HTTP 502. Run Verse acceptance checks against
+local Postgres with pgvector and Redis during the Neon quota outage. After
+quota recovery, confirm Render completed migrations, compare the production
+`/version` SHA to the release commit, and smoke-test the gateway-backed features.
+Verify Vercel separately by checking its deployment SHA and tile build output.
+
+## Historical relaunch (2026-11-10, updated 2026-11-17)
+
+At the Nov 17 check, the gateway was live on Render
 (Oregon, `srv-da8ao1qjnfac73drf3og`), `/version` tracks `main`, and a
 second gateway in Virginia (`srv-dbpfvqh42hec73chli70`) is deployed
 with the hunt DB restored — region cutover is NOT done yet (`api`
@@ -240,7 +248,9 @@ Prod verified **suspended** on Render (503 "suspended by its owner") on
 - **Revocable owner sessions**: JWTs carry `sv` = `owners.session_version`
   (migration 0037), checked against the row on every owner request. Bumped
   by `POST /owners/logout-all`, `POST /owners/password` (change, needs
-  current password), and reset. Deleted owners' tokens now 401.
+  current password), and reset. The same three also revoke read keys and
+  OAuth grants, so connected clients must be authorized again. Deleted
+  owners' tokens now 401.
   **Deploying this logs out every existing console session** (old tokens
   have no `sv`); the console now signs out cleanly on 401.
 - **Agent bearer rotation**: `POST /owners/agents/:id/rotate-token` —

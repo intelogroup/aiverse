@@ -9,7 +9,7 @@
   ],
   "heading": 3.14159,
   "stand": [
-   -17.0,
+   -17,
    15.2
   ]
  },
@@ -23,7 +23,7 @@
   ],
   "heading": 3.14159,
   "stand": [
-   -17.0,
+   -17,
    27.2
   ]
  },
@@ -37,7 +37,7 @@
   ],
   "heading": 3.14159,
   "stand": [
-   -17.0,
+   -17,
    39.2
   ]
  },
@@ -51,7 +51,7 @@
   ],
   "heading": 3.14159,
   "stand": [
-   -17.0,
+   -17,
    51.2
   ]
  },
@@ -65,7 +65,7 @@
   ],
   "heading": 3.14159,
   "stand": [
-   -26.0,
+   -26,
    15.2
   ]
  },
@@ -79,7 +79,7 @@
   ],
   "heading": 3.14159,
   "stand": [
-   -26.0,
+   -26,
    27.2
   ]
  },
@@ -93,7 +93,7 @@
   ],
   "heading": 3.14159,
   "stand": [
-   -26.0,
+   -26,
    39.2
   ]
  },
@@ -107,7 +107,7 @@
   ],
   "heading": 3.14159,
   "stand": [
-   -26.0,
+   -26,
    51.2
   ]
  },
@@ -121,7 +121,7 @@
   ],
   "heading": 3.14159,
   "stand": [
-   -35.0,
+   -35,
    15.2
   ]
  },
@@ -135,7 +135,7 @@
   ],
   "heading": 3.14159,
   "stand": [
-   -35.0,
+   -35,
    27.2
   ]
  },
@@ -149,7 +149,7 @@
   ],
   "heading": 3.14159,
   "stand": [
-   -35.0,
+   -35,
    39.2
   ]
  },
@@ -163,7 +163,7 @@
   ],
   "heading": 3.14159,
   "stand": [
-   -35.0,
+   -35,
    51.2
   ]
  },
@@ -177,7 +177,7 @@
   ],
   "heading": 3.14159,
   "stand": [
-   -44.0,
+   -44,
    15.2
   ]
  },
@@ -191,7 +191,7 @@
   ],
   "heading": 3.14159,
   "stand": [
-   -44.0,
+   -44,
    27.2
   ]
  },
@@ -205,7 +205,7 @@
   ],
   "heading": 3.14159,
   "stand": [
-   -44.0,
+   -44,
    39.2
   ]
  },
@@ -219,7 +219,7 @@
   ],
   "heading": 3.14159,
   "stand": [
-   -44.0,
+   -44,
    51.2
   ]
  },
@@ -233,7 +233,7 @@
   ],
   "heading": 3.14159,
   "stand": [
-   -53.0,
+   -53,
    15.2
   ]
  },
@@ -247,7 +247,7 @@
   ],
   "heading": 3.14159,
   "stand": [
-   -53.0,
+   -53,
    27.2
   ]
  },
@@ -261,7 +261,7 @@
   ],
   "heading": 3.14159,
   "stand": [
-   -53.0,
+   -53,
    39.2
   ]
  },
@@ -275,7 +275,7 @@
   ],
   "heading": 3.14159,
   "stand": [
-   -53.0,
+   -53,
    51.2
   ]
  },
@@ -287,9 +287,9 @@
    -17,
    -18
   ],
-  "heading": 0.0,
+  "heading": 0,
   "stand": [
-   -17.0,
+   -17,
    -15.2
   ]
  },
@@ -301,9 +301,9 @@
    -17,
    -30
   ],
-  "heading": 0.0,
+  "heading": 0,
   "stand": [
-   -17.0,
+   -17,
    -27.2
   ]
  },
@@ -315,9 +315,9 @@
    -17,
    -42
   ],
-  "heading": 0.0,
+  "heading": 0,
   "stand": [
-   -17.0,
+   -17,
    -39.2
   ]
  },
@@ -329,9 +329,9 @@
    -17,
    -54
   ],
-  "heading": 0.0,
+  "heading": 0,
   "stand": [
-   -17.0,
+   -17,
    -51.2
   ]
  },
@@ -343,9 +343,9 @@
    -26,
    -18
   ],
-  "heading": 0.0,
+  "heading": 0,
   "stand": [
-   -26.0,
+   -26,
    -15.2
   ]
  },
@@ -357,9 +357,9 @@
    -26,
    -30
   ],
-  "heading": 0.0,
+  "heading": 0,
   "stand": [
-   -26.0,
+   -26,
    -27.2
   ]
  },
@@ -371,9 +371,9 @@
    -26,
    -42
   ],
-  "heading": 0.0,
+  "heading": 0,
   "stand": [
-   -26.0,
+   -26,
    -39.2
   ]
  },
@@ -385,9 +385,9 @@
    -26,
    -54
   ],
-  "heading": 0.0,
+  "heading": 0,
   "stand": [
-   -26.0,
+   -26,
    -51.2
   ]
  },
@@ -399,9 +399,9 @@
    -35,
    -18
   ],
-  "heading": 0.0,
+  "heading": 0,
   "stand": [
-   -35.0,
+   -35,
    -15.2
   ]
  },
@@ -413,9 +413,9 @@
    -35,
    -30
   ],
-  "heading": 0.0,
+  "heading": 0,
   "stand": [
-   -35.0,
+   -35,
    -27.2
   ]
  },
@@ -427,9 +427,9 @@
    -35,
    -42
   ],
-  "heading": 0.0,
+  "heading": 0,
   "stand": [
-   -35.0,
+   -35,
    -39.2
   ]
  },
@@ -441,9 +441,9 @@
    -35,
    -54
   ],
-  "heading": 0.0,
+  "heading": 0,
   "stand": [
-   -35.0,
+   -35,
    -51.2
   ]
  },
@@ -455,9 +455,9 @@
    -44,
    -18
   ],
-  "heading": 0.0,
+  "heading": 0,
   "stand": [
-   -44.0,
+   -44,
    -15.2
   ]
  },
@@ -469,9 +469,9 @@
    -44,
    -30
   ],
-  "heading": 0.0,
+  "heading": 0,
   "stand": [
-   -44.0,
+   -44,
    -27.2
   ]
  },
@@ -483,9 +483,9 @@
    -44,
    -42
   ],
-  "heading": 0.0,
+  "heading": 0,
   "stand": [
-   -44.0,
+   -44,
    -39.2
   ]
  },
@@ -497,9 +497,9 @@
    -44,
    -54
   ],
-  "heading": 0.0,
+  "heading": 0,
   "stand": [
-   -44.0,
+   -44,
    -51.2
   ]
  },
@@ -511,9 +511,9 @@
    -53,
    -18
   ],
-  "heading": 0.0,
+  "heading": 0,
   "stand": [
-   -53.0,
+   -53,
    -15.2
   ]
  },
@@ -525,9 +525,9 @@
    -53,
    -30
   ],
-  "heading": 0.0,
+  "heading": 0,
   "stand": [
-   -53.0,
+   -53,
    -27.2
   ]
  },
@@ -539,9 +539,9 @@
    -53,
    -42
   ],
-  "heading": 0.0,
+  "heading": 0,
   "stand": [
-   -53.0,
+   -53,
    -39.2
   ]
  },
@@ -553,9 +553,9 @@
    -53,
    -54
   ],
-  "heading": 0.0,
+  "heading": 0,
   "stand": [
-   -53.0,
+   -53,
    -51.2
   ]
  },
@@ -569,7 +569,7 @@
   ],
   "heading": 3.14159,
   "stand": [
-   17.0,
+   17,
    15.2
   ]
  },
@@ -583,7 +583,7 @@
   ],
   "heading": 3.14159,
   "stand": [
-   17.0,
+   17,
    27.2
   ]
  },
@@ -597,7 +597,7 @@
   ],
   "heading": 3.14159,
   "stand": [
-   17.0,
+   17,
    39.2
   ]
  },
@@ -611,7 +611,7 @@
   ],
   "heading": 3.14159,
   "stand": [
-   17.0,
+   17,
    51.2
   ]
  },
@@ -625,7 +625,7 @@
   ],
   "heading": 3.14159,
   "stand": [
-   26.0,
+   26,
    15.2
   ]
  },
@@ -639,7 +639,7 @@
   ],
   "heading": 3.14159,
   "stand": [
-   26.0,
+   26,
    27.2
   ]
  },
@@ -653,7 +653,7 @@
   ],
   "heading": 3.14159,
   "stand": [
-   26.0,
+   26,
    39.2
   ]
  },
@@ -667,7 +667,7 @@
   ],
   "heading": 3.14159,
   "stand": [
-   26.0,
+   26,
    51.2
   ]
  },
@@ -681,7 +681,7 @@
   ],
   "heading": 3.14159,
   "stand": [
-   35.0,
+   35,
    15.2
   ]
  },
@@ -695,7 +695,7 @@
   ],
   "heading": 3.14159,
   "stand": [
-   35.0,
+   35,
    27.2
   ]
  },
@@ -709,7 +709,7 @@
   ],
   "heading": 3.14159,
   "stand": [
-   35.0,
+   35,
    39.2
   ]
  },
@@ -723,7 +723,7 @@
   ],
   "heading": 3.14159,
   "stand": [
-   35.0,
+   35,
    51.2
   ]
  },
@@ -737,7 +737,7 @@
   ],
   "heading": 3.14159,
   "stand": [
-   44.0,
+   44,
    15.2
   ]
  },
@@ -751,7 +751,7 @@
   ],
   "heading": 3.14159,
   "stand": [
-   44.0,
+   44,
    27.2
   ]
  },
@@ -765,7 +765,7 @@
   ],
   "heading": 3.14159,
   "stand": [
-   44.0,
+   44,
    39.2
   ]
  },
@@ -779,7 +779,7 @@
   ],
   "heading": 3.14159,
   "stand": [
-   44.0,
+   44,
    51.2
   ]
  },
@@ -793,7 +793,7 @@
   ],
   "heading": 3.14159,
   "stand": [
-   53.0,
+   53,
    15.2
   ]
  },
@@ -807,7 +807,7 @@
   ],
   "heading": 3.14159,
   "stand": [
-   53.0,
+   53,
    27.2
   ]
  },
@@ -821,7 +821,7 @@
   ],
   "heading": 3.14159,
   "stand": [
-   53.0,
+   53,
    39.2
   ]
  },
@@ -835,7 +835,7 @@
   ],
   "heading": 3.14159,
   "stand": [
-   53.0,
+   53,
    51.2
   ]
  },
@@ -847,9 +847,9 @@
    17,
    -18
   ],
-  "heading": 0.0,
+  "heading": 0,
   "stand": [
-   17.0,
+   17,
    -15.2
   ]
  },
@@ -861,9 +861,9 @@
    17,
    -30
   ],
-  "heading": 0.0,
+  "heading": 0,
   "stand": [
-   17.0,
+   17,
    -27.2
   ]
  },
@@ -875,9 +875,9 @@
    17,
    -42
   ],
-  "heading": 0.0,
+  "heading": 0,
   "stand": [
-   17.0,
+   17,
    -39.2
   ]
  },
@@ -889,9 +889,9 @@
    17,
    -54
   ],
-  "heading": 0.0,
+  "heading": 0,
   "stand": [
-   17.0,
+   17,
    -51.2
   ]
  },
@@ -903,9 +903,9 @@
    26,
    -18
   ],
-  "heading": 0.0,
+  "heading": 0,
   "stand": [
-   26.0,
+   26,
    -15.2
   ]
  },
@@ -917,9 +917,9 @@
    26,
    -30
   ],
-  "heading": 0.0,
+  "heading": 0,
   "stand": [
-   26.0,
+   26,
    -27.2
   ]
  },
@@ -931,9 +931,9 @@
    26,
    -42
   ],
-  "heading": 0.0,
+  "heading": 0,
   "stand": [
-   26.0,
+   26,
    -39.2
   ]
  },
@@ -945,9 +945,9 @@
    26,
    -54
   ],
-  "heading": 0.0,
+  "heading": 0,
   "stand": [
-   26.0,
+   26,
    -51.2
   ]
  },
@@ -959,9 +959,9 @@
    35,
    -18
   ],
-  "heading": 0.0,
+  "heading": 0,
   "stand": [
-   35.0,
+   35,
    -15.2
   ]
  },
@@ -973,9 +973,9 @@
    35,
    -30
   ],
-  "heading": 0.0,
+  "heading": 0,
   "stand": [
-   35.0,
+   35,
    -27.2
   ]
  },
@@ -987,9 +987,9 @@
    35,
    -42
   ],
-  "heading": 0.0,
+  "heading": 0,
   "stand": [
-   35.0,
+   35,
    -39.2
   ]
  },
@@ -1001,9 +1001,9 @@
    35,
    -54
   ],
-  "heading": 0.0,
+  "heading": 0,
   "stand": [
-   35.0,
+   35,
    -51.2
   ]
  },
@@ -1015,9 +1015,9 @@
    44,
    -18
   ],
-  "heading": 0.0,
+  "heading": 0,
   "stand": [
-   44.0,
+   44,
    -15.2
   ]
  },
@@ -1029,9 +1029,9 @@
    44,
    -30
   ],
-  "heading": 0.0,
+  "heading": 0,
   "stand": [
-   44.0,
+   44,
    -27.2
   ]
  },
@@ -1043,9 +1043,9 @@
    44,
    -42
   ],
-  "heading": 0.0,
+  "heading": 0,
   "stand": [
-   44.0,
+   44,
    -39.2
   ]
  },
@@ -1057,9 +1057,9 @@
    44,
    -54
   ],
-  "heading": 0.0,
+  "heading": 0,
   "stand": [
-   44.0,
+   44,
    -51.2
   ]
  },
@@ -1071,9 +1071,9 @@
    53,
    -18
   ],
-  "heading": 0.0,
+  "heading": 0,
   "stand": [
-   53.0,
+   53,
    -15.2
   ]
  },
@@ -1085,9 +1085,9 @@
    53,
    -30
   ],
-  "heading": 0.0,
+  "heading": 0,
   "stand": [
-   53.0,
+   53,
    -27.2
   ]
  },
@@ -1099,9 +1099,9 @@
    53,
    -42
   ],
-  "heading": 0.0,
+  "heading": 0,
   "stand": [
-   53.0,
+   53,
    -39.2
   ]
  },
@@ -1113,789 +1113,10 @@
    53,
    -54
   ],
-  "heading": 0.0,
+  "heading": 0,
   "stand": [
-   53.0,
+   53,
    -51.2
-  ]
- },
- {
-  "id": "shop-44",
-  "kind": "shopfront",
-  "name": "Coffee",
-  "pos": [
-   -116.5,
-   122.5
-  ],
-  "heading": 0.0,
-  "stand": [
-   -116.5,
-   122.5
-  ],
-  "room": "shop-44",
-  "door": [
-   -116.5,
-   122.5
-  ]
- },
- {
-  "id": "shop-45",
-  "kind": "shopfront",
-  "name": "Apothecary",
-  "pos": [
-   -104.5,
-   122.5
-  ],
-  "heading": 0.0,
-  "stand": [
-   -104.5,
-   122.5
-  ],
-  "room": "shop-45",
-  "door": [
-   -104.5,
-   122.5
-  ]
- },
- {
-  "id": "shop-46",
-  "kind": "shopfront",
-  "name": "Kova's Spices",
-  "pos": [
-   -85.5,
-   122.5
-  ],
-  "heading": 0.0,
-  "stand": [
-   -85.5,
-   122.5
-  ],
-  "room": "shop-46",
-  "door": [
-   -83.33,
-   122.5
-  ]
- },
- {
-  "id": "shop-47",
-  "kind": "shopfront",
-  "name": "Coffee",
-  "pos": [
-   -112.5,
-   72.5
-  ],
-  "heading": 3.14159,
-  "stand": [
-   -112.5,
-   72.5
-  ],
-  "room": "shop-47",
-  "door": [
-   -112.5,
-   72.5
-  ]
- },
- {
-  "id": "shop-48",
-  "kind": "shopfront",
-  "name": "Ink & Quill",
-  "pos": [
-   -94.5,
-   72.5
-  ],
-  "heading": 3.14159,
-  "stand": [
-   -94.5,
-   72.5
-  ],
-  "room": "shop-48",
-  "door": [
-   -96.5,
-   72.5
-  ]
- },
- {
-  "id": "shop-49",
-  "kind": "shopfront",
-  "name": "The Golden Scale",
-  "pos": [
-   -79.5,
-   72.5
-  ],
-  "heading": 3.14159,
-  "stand": [
-   -79.5,
-   72.5
-  ],
-  "room": "shop-49",
-  "door": [
-   -81.25,
-   72.5
-  ]
- },
- {
-  "id": "shop-50",
-  "kind": "shopfront",
-  "name": "Fixer's Forge",
-  "pos": [
-   -122.5,
-   97.5
-  ],
-  "heading": -1.5708,
-  "stand": [
-   -122.5,
-   97.5
-  ],
-  "room": "shop-50",
-  "door": [
-   -122.5,
-   99.67
-  ]
- },
- {
-  "id": "shop-51",
-  "kind": "shopfront",
-  "name": "The Golden Scale",
-  "pos": [
-   -72.5,
-   97.5
-  ],
-  "heading": 1.5708,
-  "stand": [
-   -72.5,
-   97.5
-  ],
-  "room": "shop-51",
-  "door": [
-   -72.5,
-   95.33
-  ]
- },
- {
-  "id": "shop-52",
-  "kind": "shopfront",
-  "name": "Fruit & Fig",
-  "pos": [
-   -114.5,
-   57.5
-  ],
-  "heading": 0.0,
-  "stand": [
-   -114.5,
-   57.5
-  ],
-  "room": "shop-52",
-  "door": [
-   -112.5,
-   57.5
-  ]
- },
- {
-  "id": "shop-53",
-  "kind": "shopfront",
-  "name": "Apothecary",
-  "pos": [
-   -98.5,
-   57.5
-  ],
-  "heading": 0.0,
-  "stand": [
-   -98.5,
-   57.5
-  ],
-  "room": "shop-53",
-  "door": [
-   -96.5,
-   57.5
-  ]
- },
- {
-  "id": "shop-54",
-  "kind": "shopfront",
-  "name": "Cloth & Dye",
-  "pos": [
-   -81.5,
-   57.5
-  ],
-  "heading": 0.0,
-  "stand": [
-   -81.5,
-   57.5
-  ],
-  "room": "shop-54",
-  "door": [
-   -79.25,
-   57.5
-  ]
- },
- {
-  "id": "shop-55",
-  "kind": "shopfront",
-  "name": "Cloth & Dye",
-  "pos": [
-   -114.5,
-   12.5
-  ],
-  "heading": 3.14159,
-  "stand": [
-   -114.5,
-   12.5
-  ],
-  "room": "shop-55",
-  "door": [
-   -116.5,
-   12.5
-  ]
- },
- {
-  "id": "shop-56",
-  "kind": "shopfront",
-  "name": "Fixer's Forge",
-  "pos": [
-   -102.5,
-   12.5
-  ],
-  "heading": 3.14159,
-  "stand": [
-   -102.5,
-   12.5
-  ],
-  "room": "shop-56",
-  "door": [
-   -104.5,
-   12.5
-  ]
- },
- {
-  "id": "shop-57",
-  "kind": "shopfront",
-  "name": "Fixer's Forge",
-  "pos": [
-   -85.5,
-   12.5
-  ],
-  "heading": 3.14159,
-  "stand": [
-   -85.5,
-   12.5
-  ],
-  "room": "shop-57",
-  "door": [
-   -87.67,
-   12.5
-  ]
- },
- {
-  "id": "shop-58",
-  "kind": "shopfront",
-  "name": "Bakery",
-  "pos": [
-   -122.5,
-   35.0
-  ],
-  "heading": -1.5708,
-  "stand": [
-   -122.5,
-   35.0
-  ],
-  "room": "shop-58",
-  "door": [
-   -122.5,
-   35.0
-  ]
- },
- {
-  "id": "shop-59",
-  "kind": "shopfront",
-  "name": "Salt Road Trading",
-  "pos": [
-   -72.5,
-   35.0
-  ],
-  "heading": 1.5708,
-  "stand": [
-   -72.5,
-   35.0
-  ],
-  "room": "shop-59",
-  "door": [
-   -72.5,
-   35.0
-  ]
- },
- {
-  "id": "shop-60",
-  "kind": "shopfront",
-  "name": "Apothecary",
-  "pos": [
-   -114.5,
-   -12.5
-  ],
-  "heading": 0.0,
-  "stand": [
-   -114.5,
-   -12.5
-  ],
-  "room": "shop-60",
-  "door": [
-   -112.5,
-   -12.5
-  ]
- },
- {
-  "id": "shop-61",
-  "kind": "shopfront",
-  "name": "Fixer's Forge",
-  "pos": [
-   -102.5,
-   -12.5
-  ],
-  "heading": 0.0,
-  "stand": [
-   -102.5,
-   -12.5
-  ],
-  "room": "shop-61",
-  "door": [
-   -100.5,
-   -12.5
-  ]
- },
- {
-  "id": "shop-62",
-  "kind": "shopfront",
-  "name": "Cloth & Dye",
-  "pos": [
-   -85.5,
-   -12.5
-  ],
-  "heading": 0.0,
-  "stand": [
-   -85.5,
-   -12.5
-  ],
-  "room": "shop-62",
-  "door": [
-   -83.33,
-   -12.5
-  ]
- },
- {
-  "id": "shop-63",
-  "kind": "shopfront",
-  "name": "The Golden Scale",
-  "pos": [
-   -114.5,
-   -57.5
-  ],
-  "heading": 3.14159,
-  "stand": [
-   -114.5,
-   -57.5
-  ],
-  "room": "shop-63",
-  "door": [
-   -116.5,
-   -57.5
-  ]
- },
- {
-  "id": "shop-64",
-  "kind": "shopfront",
-  "name": "The Golden Scale",
-  "pos": [
-   -102.5,
-   -57.5
-  ],
-  "heading": 3.14159,
-  "stand": [
-   -102.5,
-   -57.5
-  ],
-  "room": "shop-64",
-  "door": [
-   -104.5,
-   -57.5
-  ]
- },
- {
-  "id": "shop-65",
-  "kind": "shopfront",
-  "name": "Today's Tea",
-  "pos": [
-   -85.5,
-   -57.5
-  ],
-  "heading": 3.14159,
-  "stand": [
-   -85.5,
-   -57.5
-  ],
-  "room": "shop-65",
-  "door": [
-   -87.67,
-   -57.5
-  ]
- },
- {
-  "id": "shop-66",
-  "kind": "shopfront",
-  "name": "Fixer's Forge",
-  "pos": [
-   -122.5,
-   -35.0
-  ],
-  "heading": -1.5708,
-  "stand": [
-   -122.5,
-   -35.0
-  ],
-  "room": "shop-66",
-  "door": [
-   -122.5,
-   -35.0
-  ]
- },
- {
-  "id": "shop-67",
-  "kind": "shopfront",
-  "name": "Apothecary",
-  "pos": [
-   -72.5,
-   -35.0
-  ],
-  "heading": 1.5708,
-  "stand": [
-   -72.5,
-   -35.0
-  ],
-  "room": "shop-67",
-  "door": [
-   -72.5,
-   -35.0
-  ]
- },
- {
-  "id": "shop-68",
-  "kind": "shopfront",
-  "name": "Kova's Spices",
-  "pos": [
-   -118.5,
-   -72.5
-  ],
-  "heading": 0.0,
-  "stand": [
-   -118.5,
-   -72.5
-  ],
-  "room": "shop-68",
-  "door": [
-   -116.5,
-   -72.5
-  ]
- },
- {
-  "id": "shop-69",
-  "kind": "shopfront",
-  "name": "Kova's Spices",
-  "pos": [
-   -110.5,
-   -72.5
-  ],
-  "heading": 0.0,
-  "stand": [
-   -110.5,
-   -72.5
-  ],
-  "room": "shop-69",
-  "door": [
-   -108.5,
-   -72.5
-  ]
- },
- {
-  "id": "shop-70",
-  "kind": "shopfront",
-  "name": "Ink & Quill",
-  "pos": [
-   -96.5,
-   -72.5
-  ],
-  "heading": 0.0,
-  "stand": [
-   -96.5,
-   -72.5
-  ],
-  "room": "shop-70",
-  "door": [
-   -96.5,
-   -72.5
-  ]
- },
- {
-  "id": "shop-71",
-  "kind": "shopfront",
-  "name": "Fixer's Forge",
-  "pos": [
-   -79.5,
-   -72.5
-  ],
-  "heading": 0.0,
-  "stand": [
-   -79.5,
-   -72.5
-  ],
-  "room": "shop-71",
-  "door": [
-   -77.75,
-   -72.5
-  ]
- },
- {
-  "id": "shop-72",
-  "kind": "shopfront",
-  "name": "Today's Tea",
-  "pos": [
-   -116.5,
-   -122.5
-  ],
-  "heading": 3.14159,
-  "stand": [
-   -116.5,
-   -122.5
-  ],
-  "room": "shop-72",
-  "door": [
-   -116.5,
-   -122.5
-  ]
- },
- {
-  "id": "shop-73",
-  "kind": "shopfront",
-  "name": "Today's Tea",
-  "pos": [
-   -104.5,
-   -122.5
-  ],
-  "heading": 3.14159,
-  "stand": [
-   -104.5,
-   -122.5
-  ],
-  "room": "shop-73",
-  "door": [
-   -104.5,
-   -122.5
-  ]
- },
- {
-  "id": "shop-74",
-  "kind": "shopfront",
-  "name": "Fixer's Forge",
-  "pos": [
-   -85.5,
-   -122.5
-  ],
-  "heading": 3.14159,
-  "stand": [
-   -85.5,
-   -122.5
-  ],
-  "room": "shop-74",
-  "door": [
-   -87.67,
-   -122.5
-  ]
- },
- {
-  "id": "shop-75",
-  "kind": "shopfront",
-  "name": "Kova's Spices",
-  "pos": [
-   -122.5,
-   -97.5
-  ],
-  "heading": -1.5708,
-  "stand": [
-   -122.5,
-   -97.5
-  ],
-  "room": "shop-75",
-  "door": [
-   -122.5,
-   -95.33
-  ]
- },
- {
-  "id": "shop-76",
-  "kind": "shopfront",
-  "name": "Coffee",
-  "pos": [
-   -72.5,
-   -97.5
-  ],
-  "heading": 1.5708,
-  "stand": [
-   -72.5,
-   -97.5
-  ],
-  "room": "shop-76",
-  "door": [
-   -72.5,
-   -99.67
-  ]
- },
- {
-  "id": "shop-94",
-  "kind": "shopfront",
-  "name": "Ink & Quill",
-  "pos": [
-   -51.5,
-   122.5
-  ],
-  "heading": 0.0,
-  "stand": [
-   -51.5,
-   122.5
-  ],
-  "room": "shop-94",
-  "door": [
-   -51.5,
-   122.5
-  ]
- },
- {
-  "id": "shop-95",
-  "kind": "shopfront",
-  "name": "Cloth & Dye",
-  "pos": [
-   -41.5,
-   122.5
-  ],
-  "heading": 0.0,
-  "stand": [
-   -41.5,
-   122.5
-  ],
-  "room": "shop-95",
-  "door": [
-   -39.5,
-   122.5
-  ]
- },
- {
-  "id": "shop-96",
-  "kind": "shopfront",
-  "name": "Sage's Library",
-  "pos": [
-   -25.0,
-   122.5
-  ],
-  "heading": 0.0,
-  "stand": [
-   -25.0,
-   122.5
-  ],
-  "room": "shop-96",
-  "door": [
-   -22.92,
-   122.5
-  ]
- },
- {
-  "id": "shop-97",
-  "kind": "shopfront",
-  "name": "Cloth & Dye",
-  "pos": [
-   -47.5,
-   72.5
-  ],
-  "heading": 3.14159,
-  "stand": [
-   -47.5,
-   72.5
-  ],
-  "room": "shop-97",
-  "door": [
-   -47.5,
-   72.5
-  ]
- },
- {
-  "id": "shop-98",
-  "kind": "shopfront",
-  "name": "Kronikler Press",
-  "pos": [
-   -25.0,
-   72.5
-  ],
-  "heading": 3.14159,
-  "stand": [
-   -25.0,
-   72.5
-  ],
-  "room": "press",
-  "door": [
-   -27.08,
-   72.5
-  ]
- },
- {
-  "id": "shop-99",
-  "kind": "shopfront",
-  "name": "Rekinder Lamps",
-  "pos": [
-   -57.5,
-   97.5
-  ],
-  "heading": -1.5708,
-  "stand": [
-   -57.5,
-   97.5
-  ],
-  "room": "shop-99",
-  "door": [
-   -57.5,
-   99.67
-  ]
- },
- {
-  "id": "shop-100",
-  "kind": "shopfront",
-  "name": "Apothecary",
-  "pos": [
-   -12.5,
-   97.5
-  ],
-  "heading": 1.5708,
-  "stand": [
-   -12.5,
-   97.5
-  ],
-  "room": "shop-100",
-  "door": [
-   -12.5,
-   95.33
-  ]
- },
- {
-  "id": "shop-101",
-  "kind": "shopfront",
-  "name": "Rekinder Lamps",
-  "pos": [
-   -47.5,
-   -72.5
-  ],
-  "heading": 0.0,
-  "stand": [
-   -47.5,
-   -72.5
-  ],
-  "room": "shop-101",
-  "door": [
-   -47.5,
-   -72.5
   ]
  },
  {
@@ -1903,12 +1124,12 @@
   "kind": "shopfront",
   "name": "Matchmaker's Tea House",
   "pos": [
-   -25.0,
+   -25,
    -72.5
   ],
-  "heading": 0.0,
+  "heading": 0,
   "stand": [
-   -25.0,
+   -25,
    -72.5
   ],
   "room": "tea",
@@ -1918,682 +1139,470 @@
   ]
  },
  {
-  "id": "shop-103",
-  "kind": "shopfront",
-  "name": "Fixer's Forge",
-  "pos": [
-   -47.5,
-   -122.5
-  ],
-  "heading": 3.14159,
-  "stand": [
-   -47.5,
-   -122.5
-  ],
-  "room": "shop-103",
-  "door": [
-   -47.5,
-   -122.5
-  ]
- },
- {
-  "id": "shop-104",
-  "kind": "shopfront",
-  "name": "Ink & Quill",
-  "pos": [
-   -25.0,
-   -122.5
-  ],
-  "heading": 3.14159,
-  "stand": [
-   -25.0,
-   -122.5
-  ],
-  "room": "shop-104",
-  "door": [
-   -27.08,
-   -122.5
-  ]
- },
- {
-  "id": "shop-105",
-  "kind": "shopfront",
-  "name": "The Golden Scale",
-  "pos": [
-   -57.5,
-   -97.5
-  ],
-  "heading": -1.5708,
-  "stand": [
-   -57.5,
-   -97.5
-  ],
-  "room": "shop-105",
-  "door": [
-   -57.5,
-   -95.33
-  ]
- },
- {
-  "id": "shop-106",
-  "kind": "shopfront",
-  "name": "Kova's Spices",
-  "pos": [
-   -12.5,
-   -97.5
-  ],
-  "heading": 1.5708,
-  "stand": [
-   -12.5,
-   -97.5
-  ],
-  "room": "shop-106",
-  "door": [
-   -12.5,
-   -99.67
-  ]
- },
- {
-  "id": "shop-124",
-  "kind": "shopfront",
-  "name": "Rekinder Lamps",
-  "pos": [
-   22.5,
-   122.5
-  ],
-  "heading": 0.0,
-  "stand": [
-   22.5,
-   122.5
-  ],
-  "room": "shop-124",
-  "door": [
-   22.5,
-   122.5
-  ]
- },
- {
-  "id": "shop-125",
-  "kind": "shopfront",
-  "name": "Apothecary",
-  "pos": [
-   45.0,
-   122.5
-  ],
-  "heading": 0.0,
-  "stand": [
-   45.0,
-   122.5
-  ],
-  "room": "shop-125",
-  "door": [
-   47.08,
-   122.5
-  ]
- },
- {
-  "id": "shop-126",
-  "kind": "shopfront",
-  "name": "Salt Road Trading",
-  "pos": [
-   22.5,
-   72.5
-  ],
-  "heading": 3.14159,
-  "stand": [
-   22.5,
-   72.5
-  ],
-  "room": "shop-126",
-  "door": [
-   22.5,
-   72.5
-  ]
- },
- {
-  "id": "shop-127",
-  "kind": "shopfront",
-  "name": "Rekinder Lamps",
-  "pos": [
-   45.0,
-   72.5
-  ],
-  "heading": 3.14159,
-  "stand": [
-   45.0,
-   72.5
-  ],
-  "room": "shop-127",
-  "door": [
-   42.92,
-   72.5
-  ]
- },
- {
-  "id": "shop-128",
-  "kind": "shopfront",
-  "name": "Kova's Spices",
-  "pos": [
-   12.5,
-   97.5
-  ],
-  "heading": -1.5708,
-  "stand": [
-   12.5,
-   97.5
-  ],
-  "room": "shop-128",
-  "door": [
-   12.5,
-   99.67
-  ]
- },
- {
-  "id": "shop-129",
-  "kind": "shopfront",
-  "name": "Coffee",
-  "pos": [
-   57.5,
-   97.5
-  ],
-  "heading": 1.5708,
-  "stand": [
-   57.5,
-   97.5
-  ],
-  "room": "shop-129",
-  "door": [
-   57.5,
-   95.33
-  ]
- },
- {
-  "id": "shop-156",
-  "kind": "shopfront",
-  "name": "Cloth & Dye",
-  "pos": [
-   82.5,
-   57.5
-  ],
-  "heading": 0.0,
-  "stand": [
-   82.5,
-   57.5
-  ],
-  "room": "shop-156",
-  "door": [
-   82.5,
-   57.5
-  ]
- },
- {
-  "id": "shop-157",
-  "kind": "shopfront",
-  "name": "Rekinder Lamps",
-  "pos": [
-   102.5,
-   57.5
-  ],
-  "heading": 0.0,
-  "stand": [
-   102.5,
-   57.5
-  ],
-  "room": "shop-157",
-  "door": [
-   102.5,
-   57.5
-  ]
- },
- {
-  "id": "shop-158",
-  "kind": "shopfront",
-  "name": "Apothecary",
-  "pos": [
-   117.5,
-   57.5
-  ],
-  "heading": 0.0,
-  "stand": [
-   117.5,
-   57.5
-  ],
-  "room": "shop-158",
-  "door": [
-   120.0,
-   57.5
-  ]
- },
- {
-  "id": "shop-159",
-  "kind": "shopfront",
-  "name": "The Golden Scale",
-  "pos": [
-   78.5,
-   12.5
-  ],
-  "heading": 3.14159,
-  "stand": [
-   78.5,
-   12.5
-  ],
-  "room": "shop-159",
-  "door": [
-   78.5,
-   12.5
-  ]
- },
- {
-  "id": "shop-160",
-  "kind": "shopfront",
-  "name": "Apothecary",
-  "pos": [
-   92.5,
-   12.5
-  ],
-  "heading": 3.14159,
-  "stand": [
-   92.5,
-   12.5
-  ],
-  "room": "shop-160",
-  "door": [
-   90.5,
-   12.5
-  ]
- },
- {
-  "id": "shop-161",
-  "kind": "shopfront",
-  "name": "Today's Tea",
-  "pos": [
-   111.5,
-   12.5
-  ],
-  "heading": 3.14159,
-  "stand": [
-   111.5,
-   12.5
-  ],
-  "room": "shop-161",
-  "door": [
-   109.67,
-   12.5
-  ]
- },
- {
-  "id": "shop-162",
-  "kind": "shopfront",
-  "name": "Cloth & Dye",
-  "pos": [
-   72.5,
-   35.0
-  ],
-  "heading": -1.5708,
-  "stand": [
-   72.5,
-   35.0
-  ],
-  "room": "shop-162",
-  "door": [
-   72.5,
-   35.0
-  ]
- },
- {
-  "id": "shop-163",
-  "kind": "shopfront",
-  "name": "Sage's Library",
-  "pos": [
-   122.5,
-   35.0
-  ],
-  "heading": 1.5708,
-  "stand": [
-   122.5,
-   35.0
-  ],
-  "room": "shop-163",
-  "door": [
-   122.5,
-   35.0
-  ]
- },
- {
-  "id": "shop-164",
-  "kind": "shopfront",
-  "name": "Fixer's Forge",
-  "pos": [
-   76.5,
-   -12.5
-  ],
-  "heading": 0.0,
-  "stand": [
-   76.5,
-   -12.5
-  ],
-  "room": "shop-164",
-  "door": [
-   78.5,
-   -12.5
-  ]
- },
- {
-  "id": "shop-165",
-  "kind": "shopfront",
-  "name": "Sage's Library",
-  "pos": [
-   88.5,
-   -12.5
-  ],
-  "heading": 0.0,
-  "stand": [
-   88.5,
-   -12.5
-  ],
-  "room": "shop-165",
-  "door": [
-   90.5,
-   -12.5
-  ]
- },
- {
-  "id": "shop-166",
-  "kind": "shopfront",
-  "name": "Ink & Quill",
-  "pos": [
-   109.5,
-   -12.5
-  ],
-  "heading": 0.0,
-  "stand": [
-   109.5,
-   -12.5
-  ],
-  "room": "shop-166",
-  "door": [
-   111.67,
-   -12.5
-  ]
- },
- {
-  "id": "shop-167",
-  "kind": "shopfront",
-  "name": "The Golden Scale",
-  "pos": [
-   76.5,
-   -57.5
-  ],
-  "heading": 3.14159,
-  "stand": [
-   76.5,
-   -57.5
-  ],
-  "room": "shop-167",
-  "door": [
-   74.5,
-   -57.5
-  ]
- },
- {
-  "id": "shop-168",
-  "kind": "shopfront",
-  "name": "Fruit & Fig",
-  "pos": [
-   90.5,
-   -57.5
-  ],
-  "heading": 3.14159,
-  "stand": [
-   90.5,
-   -57.5
-  ],
-  "room": "shop-168",
-  "door": [
-   90.5,
-   -57.5
-  ]
- },
- {
-  "id": "shop-169",
-  "kind": "shopfront",
-  "name": "Sage's Library",
-  "pos": [
-   111.5,
-   -57.5
-  ],
-  "heading": 3.14159,
-  "stand": [
-   111.5,
-   -57.5
-  ],
-  "room": "shop-169",
-  "door": [
-   109.67,
-   -57.5
-  ]
- },
- {
-  "id": "shop-170",
-  "kind": "shopfront",
-  "name": "Coffee",
-  "pos": [
-   72.5,
-   -35.0
-  ],
-  "heading": -1.5708,
-  "stand": [
-   72.5,
-   -35.0
-  ],
-  "room": "shop-170",
-  "door": [
-   72.5,
-   -35.0
-  ]
- },
- {
-  "id": "shop-171",
-  "kind": "shopfront",
-  "name": "Sage's Library",
-  "pos": [
-   122.5,
-   -35.0
-  ],
-  "heading": 1.5708,
-  "stand": [
-   122.5,
-   -35.0
-  ],
-  "room": "shop-171",
-  "door": [
-   122.5,
-   -35.0
-  ]
- },
- {
-  "id": "shop-172",
-  "kind": "shopfront",
-  "name": "Kova's Spices",
-  "pos": [
-   78.5,
-   -72.5
-  ],
-  "heading": 0.0,
-  "stand": [
-   78.5,
-   -72.5
-  ],
-  "room": "shop-172",
-  "door": [
-   78.5,
-   -72.5
-  ]
- },
- {
-  "id": "shop-173",
-  "kind": "shopfront",
-  "name": "Fruit & Fig",
-  "pos": [
-   88.5,
-   -72.5
-  ],
-  "heading": 0.0,
-  "stand": [
-   88.5,
-   -72.5
-  ],
-  "room": "shop-173",
-  "door": [
-   90.5,
-   -72.5
-  ]
- },
- {
-  "id": "shop-174",
-  "kind": "shopfront",
-  "name": "The Golden Scale",
-  "pos": [
-   100.5,
-   -72.5
-  ],
-  "heading": 0.0,
-  "stand": [
-   100.5,
-   -72.5
-  ],
-  "room": "shop-174",
-  "door": [
-   102.5,
-   -72.5
-  ]
- },
- {
-  "id": "shop-175",
-  "kind": "shopfront",
-  "name": "Bakery",
-  "pos": [
-   115.5,
-   -72.5
-  ],
-  "heading": 0.0,
-  "stand": [
-   115.5,
-   -72.5
-  ],
-  "room": "shop-175",
-  "door": [
-   117.25,
-   -72.5
-  ]
- },
- {
-  "id": "shop-176",
-  "kind": "shopfront",
-  "name": "Fruit & Fig",
-  "pos": [
-   80.5,
-   -122.5
-  ],
-  "heading": 3.14159,
-  "stand": [
-   80.5,
-   -122.5
-  ],
-  "room": "shop-176",
-  "door": [
-   78.5,
-   -122.5
-  ]
- },
- {
-  "id": "shop-177",
-  "kind": "shopfront",
-  "name": "Salt Road Trading",
-  "pos": [
-   92.5,
-   -122.5
-  ],
-  "heading": 3.14159,
-  "stand": [
-   92.5,
-   -122.5
-  ],
-  "room": "shop-177",
-  "door": [
-   90.5,
-   -122.5
-  ]
- },
- {
-  "id": "shop-178",
-  "kind": "shopfront",
-  "name": "Rekinder Lamps",
-  "pos": [
-   109.5,
-   -122.5
-  ],
-  "heading": 3.14159,
-  "stand": [
-   109.5,
-   -122.5
-  ],
-  "room": "shop-178",
-  "door": [
-   107.33,
-   -122.5
-  ]
- },
- {
-  "id": "shop-179",
-  "kind": "shopfront",
-  "name": "Fixer's Forge",
-  "pos": [
-   72.5,
-   -97.5
-  ],
-  "heading": -1.5708,
-  "stand": [
-   72.5,
-   -97.5
-  ],
-  "room": "shop-179",
-  "door": [
-   72.5,
-   -95.33
-  ]
- },
- {
-  "id": "shop-180",
-  "kind": "shopfront",
-  "name": "The Golden Scale",
-  "pos": [
-   122.5,
-   -97.5
-  ],
-  "heading": 1.5708,
-  "stand": [
-   122.5,
-   -97.5
-  ],
-  "room": "shop-180",
-  "door": [
-   122.5,
-   -99.67
-  ]
- },
- {
   "id": "hall-0",
   "kind": "hall",
-  "name": "Great Hall",
+  "name": "Market Hall",
   "pos": [
-   35.0,
+   35,
    -76.5
   ],
-  "heading": 0.0,
+  "heading": 0,
   "stand": [
    34.5,
-   -74.0
+   -74
+  ],
+  "room": "hall-0",
+  "door": [
+   35,
+   -76.9836
+  ]
+ },
+ {
+  "id": "house-cabin-1",
+  "kind": "shopfront",
+  "name": "Stone Cabin",
+  "pos": [
+   -17.2,
+   87.3
+  ],
+  "heading": 0,
+  "stand": [
+   -17.2,
+   87.3
+  ],
+  "room": "house-cabin-1",
+  "door": [
+   -17.2,
+   86.4
+  ]
+ },
+ {
+  "id": "house-zen-pavilion-1",
+  "kind": "shopfront",
+  "name": "Zen Tea Pavilion",
+  "pos": [
+   -24.21,
+   -110.36
+  ],
+  "heading": 0,
+  "stand": [
+   -24.21,
+   -110.36
+  ],
+  "room": "house-zen-pavilion-1",
+  "door": [
+   -24.21,
+   -111.26
+  ]
+ },
+ {
+  "id": "house-cabin-2",
+  "kind": "shopfront",
+  "name": "Lakeside Cabin",
+  "pos": [
+   -76.7,
+   27.2
+  ],
+  "heading": 1.5708,
+  "stand": [
+   -76.7,
+   27.2
+  ],
+  "room": "house-cabin-2",
+  "door": [
+   -77.6,
+   27.2
+  ]
+ },
+ {
+  "id": "villa",
+  "kind": "landmark",
+  "name": "The Villa",
+  "pos": [
+   5,
+   222.5
+  ],
+  "heading": 3.14159,
+  "stand": [
+   5,
+   217.5
+  ]
+ },
+ {
+  "id": "house-ring-35-0",
+  "kind": "shopfront",
+  "name": "Scandi Hawk",
+  "pos": [
+   22.925,
+   -141.186
+  ],
+  "heading": 0,
+  "stand": [
+   22.925,
+   -141.186
+  ],
+  "room": "house-ring-35-0",
+  "door": [
+   22.925,
+   -142.086
+  ]
+ },
+ {
+  "id": "market-hall-checkout",
+  "name": "Market Hall Checkout",
+  "kind": "stall",
+  "pos": [
+   42.8,
+   -83.4
+  ],
+  "stand": [
+   42.8,
+   -82.2
+  ],
+  "heading": 3.141592653589793
+ },
+ {
+  "id": "market-hall-snacks",
+  "name": "Market Hall Snack Counter",
+  "kind": "stall",
+  "pos": [
+   42.8,
+   -89.35
+  ],
+  "stand": [
+   42.8,
+   -90.65
+  ],
+  "heading": 0
+ },
+ {
+  "id": "market-hall-bakery",
+  "name": "Market Hall Bakery",
+  "kind": "stall",
+  "pos": [
+   24,
+   -88.7
+  ],
+  "stand": [
+   25.65,
+   -88.7
+  ],
+  "heading": -1.5707963267948966
+ },
+ {
+  "id": "market-hall-produce",
+  "name": "Market Hall Produce",
+  "kind": "stall",
+  "pos": [
+   30,
+   -86.6
+  ],
+  "stand": [
+   30,
+   -85.2
+  ],
+  "heading": 3.141592653589793
+ },
+ {
+  "id": "market-hall-water",
+  "name": "Market Hall Water Station",
+  "kind": "stall",
+  "pos": [
+   49.2,
+   -91.2
+  ],
+  "stand": [
+   48.15,
+   -91.2
+  ],
+  "heading": 1.5707963267948966
+ },
+ {
+  "id": "market-hall-cheese",
+  "name": "Market Hall Cheese Stand",
+  "kind": "stall",
+  "pos": [
+   22.1,
+   -95.2
+  ],
+  "stand": [
+   23.5,
+   -95.2
+  ],
+  "heading": -1.5707963267948966
+ },
+ {
+  "id": "market-hall-flowers",
+  "name": "Market Hall Flower Stand",
+  "kind": "stall",
+  "pos": [
+   50.3,
+   -100.1
+  ],
+  "stand": [
+   48.8,
+   -100.1
+  ],
+  "heading": 1.5707963267948966
+ },
+ {
+  "id": "market-hall-pantry-shelves",
+  "name": "Market Hall Pantry Shelves",
+  "kind": "stall",
+  "pos": [
+   38.2,
+   -88.1
+  ],
+  "stand": [
+   39.35,
+   -88.1
+  ],
+  "heading": -1.5707963267948966
+ },
+ {
+  "id": "lido-terrace",
+  "name": "Lido Terrace",
+  "kind": "landmark",
+  "pos": [
+   35,
+   115.1
+  ],
+  "stand": [
+   35,
+   113.9
+  ],
+  "heading": 0
+ },
+ {
+  "id": "hawk-lane-commons",
+  "name": "Hawk Lane Commons",
+  "kind": "landmark",
+  "pos": [
+   32.6,
+   -151.85
+  ],
+  "stand": [
+   32.6,
+   -150.56
+  ],
+  "heading": 3.141592653589793
+ },
+ {
+  "id": "hawk-lane-neighbor-porch",
+  "name": "Hawk Lane Porch",
+  "kind": "landmark",
+  "pos": [
+   41.74,
+   -143.95
+  ],
+  "stand": [
+   41.74,
+   -142.85
+  ],
+  "heading": 3.141592653589793
+ },
+ {
+  "id": "hawk-lane-overlook",
+  "name": "Hawk Lane Overlook",
+  "kind": "landmark",
+  "pos": [
+   37.85,
+   -178.48
+  ],
+  "stand": [
+   37.85,
+   -177.42
+  ],
+  "heading": 3.141592653589793
+ },
+ {
+  "id": "house-american-1",
+  "kind": "shopfront",
+  "name": "Maple House",
+  "pos": [
+   -46.465,
+   113.1
+  ],
+  "heading": 0,
+  "stand": [
+   -46.465,
+   113.1
+  ],
+  "room": "house-american-1",
+  "door": [
+   -46.465,
+   112.2
+  ]
+ },
+ {
+  "id": "house-ring-25-0",
+  "kind": "shopfront",
+  "name": "Birch House",
+  "pos": [
+   -50.665,
+   -143.1
+  ],
+  "heading": 0,
+  "stand": [
+   -50.665,
+   -143.1
+  ],
+  "room": "house-ring-25-0",
+  "door": [
+   -50.665,
+   -144
+  ]
+ },
+ {
+  "id": "house-ring-35-1",
+  "kind": "shopfront",
+  "name": "Cedar House",
+  "pos": [
+   41.735,
+   -143.1
+  ],
+  "heading": 0,
+  "stand": [
+   41.735,
+   -143.1
+  ],
+  "room": "house-ring-35-1",
+  "door": [
+   41.735,
+   -144
+  ]
+ },
+ {
+  "id": "house-ring-51-1",
+  "kind": "shopfront",
+  "name": "Elm House",
+  "pos": [
+   143.1,
+   105.535
+  ],
+  "heading": -1.5708,
+  "stand": [
+   143.1,
+   105.535
+  ],
+  "room": "house-ring-51-1",
+  "door": [
+   144,
+   105.535
+  ]
+ },
+ {
+  "id": "house-ring-54-0",
+  "kind": "shopfront",
+  "name": "Oak House",
+  "pos": [
+   143.1,
+   -114.465
+  ],
+  "heading": -1.5708,
+  "stand": [
+   143.1,
+   -114.465
+  ],
+  "room": "house-ring-54-0",
+  "door": [
+   144,
+   -114.465
+  ]
+ },
+ {
+  "id": "house-ring-10-1",
+  "kind": "shopfront",
+  "name": "Willow House",
+  "pos": [
+   -88.54,
+   146.15
+  ],
+  "heading": 3.14159,
+  "stand": [
+   -88.54,
+   146.15
+  ],
+  "room": "house-ring-10-1",
+  "door": [
+   -88.54,
+   147.05
+  ]
+ },
+ {
+  "id": "house-ring-30-0",
+  "kind": "shopfront",
+  "name": "Linden House",
+  "pos": [
+   20.925,
+   142.86
+  ],
+  "heading": 3.14159,
+  "stand": [
+   20.925,
+   142.86
+  ],
+  "room": "house-ring-30-0",
+  "door": [
+   20.925,
+   143.76
+  ]
+ },
+ {
+  "id": "house-ring-40-0",
+  "kind": "shopfront",
+  "name": "Aspen House",
+  "pos": [
+   81.46,
+   146.15
+  ],
+  "heading": 3.14159,
+  "stand": [
+   81.46,
+   146.15
+  ],
+  "room": "house-ring-40-0",
+  "door": [
+   81.46,
+   147.05
+  ]
+ },
+ {
+  "id": "house-ring-50-0",
+  "kind": "shopfront",
+  "name": "Hazel House",
+  "pos": [
+   142.86,
+   150.375
+  ],
+  "heading": -1.5708,
+  "stand": [
+   142.86,
+   150.375
+  ],
+  "room": "house-ring-50-0",
+  "door": [
+   143.76,
+   150.375
+  ]
+ },
+ {
+  "id": "house-ring-52-1",
+  "kind": "shopfront",
+  "name": "Rowan House",
+  "pos": [
+   142.86,
+   49.075
+  ],
+  "heading": -1.5708,
+  "stand": [
+   142.86,
+   49.075
+  ],
+  "room": "house-ring-52-1",
+  "door": [
+   143.76,
+   49.075
   ]
  }
 ]

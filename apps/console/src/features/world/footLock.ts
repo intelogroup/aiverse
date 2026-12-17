@@ -89,6 +89,7 @@ export function solveTwoBone(
   fallbackPole: THREE.Vector3,
   outKnee: THREE.Vector3,
   outAnkle: THREE.Vector3,
+  poleBias = 0,
 ): number {
   const l1 = a.distanceTo(b);
   const l2 = b.distanceTo(c);
@@ -99,6 +100,7 @@ export function solveTwoBone(
   const d = at.length();
   const dir = d > 1e-9 ? at.divideScalar(d) : acN.clone();
   if (pole.lengthSq() < 1e-8) pole.copy(fallbackPole);
+  else if (poleBias > 0) pole.normalize().lerp(fallbackPole, poleBias);
   pole.addScaledVector(dir, -pole.dot(dir));
   if (pole.lengthSq() < 1e-12) pole.set(0, 0, 1).addScaledVector(dir, -dir.z);
   pole.normalize();
@@ -111,7 +113,7 @@ export function solveTwoBone(
 }
 
 /** Rotate `bone` (world-space shortest arc) so the direction pivot -> `from` points at pivot -> `to`; matrices must be current. */
-function aim(bone: THREE.Object3D, pivot: THREE.Vector3, from: THREE.Vector3, to: THREE.Vector3): void {
+export function aim(bone: THREE.Object3D, pivot: THREE.Vector3, from: THREE.Vector3, to: THREE.Vector3): void {
   const u = tmpV.copy(from).sub(pivot).normalize();
   const v = new THREE.Vector3().copy(to).sub(pivot).normalize();
   tmpQ.setFromUnitVectors(u, v);
@@ -120,7 +122,7 @@ function aim(bone: THREE.Object3D, pivot: THREE.Vector3, from: THREE.Vector3, to
   setWorldQuaternion(bone, tmpQ2);
 }
 
-function setWorldQuaternion(bone: THREE.Object3D, world: THREE.Quaternion): void {
+export function setWorldQuaternion(bone: THREE.Object3D, world: THREE.Quaternion): void {
   const parent = bone.parent;
   if (parent) {
     parent.getWorldQuaternion(tmpQ);

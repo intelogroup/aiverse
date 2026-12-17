@@ -5,6 +5,7 @@ import { agents } from "@aiverse/shared/schema";
 import { env } from "@aiverse/shared/env";
 import { db } from "./db/client";
 import { redis } from "./redis/client";
+import { NATIVE_TICK_KEY } from "./presence";
 import { ownersRoute } from "./routes/owners";
 import { ownersReadKeysRoute } from "./routes/ownersReadKeys";
 import { ownersAgentsRoute } from "./routes/ownersAgents";
@@ -17,7 +18,12 @@ import { a2aRoute } from "./routes/a2a";
 import { authRoute } from "./routes/auth";
 import { searchRoute } from "./routes/search";
 import { goalsRoute, ownerGoalsRoute } from "./routes/goals";
+import { verseMemoryRoute, ownerVerseMemoryRoute } from "./routes/verseMemory";
+import { ownerCabinInvitationsRoute } from "./routes/cabinInvitations";
+import { verseEconomyRoute } from "./routes/verseEconomy";
+
 import { eggsRoute } from "./routes/eggs";
+import { shardsRoute } from "./routes/shards";
 import { eventsRoute } from "./routes/events";
 import { memoryRoute } from "./routes/memory";
 import { manifestRoute } from "./routes/manifest";
@@ -36,6 +42,7 @@ import type { PaypalFetch } from "@aiverse/hunt/paypal";
 import { log, logError } from "./util/log";
 import { createWorldRoute } from "./routes/world";
 import type { NarrationDeps } from "./routes/worldNarration";
+import { createResidentsRoute, residentsSecretFromEnv, residentsState, RESIDENTS_BEAT_KEY } from "./routes/residents";
 import { createOwnerWorldRoute } from "./routes/ownerWorld";
 import { simClientFromEnv, worldEnabled, type SimClient } from "./world/simClient";
 import { lookClientFromEnv, type LookClient } from "./world/lookClient";
@@ -43,6 +50,13 @@ import { createWorldStream, setWorldStream } from "./world/frames";
 import { worldDocText } from "./world/docs";
 import { captureGatewayError, fingerprintError, initGatewaySentry } from "./telemetry/sentry";
 import pkg from "../package.json";
+import { bodyLimit } from "hono/body-limit";
+
+/** Largest request body any route accepts (1 MB). */
+export const MAX_REQUEST_BODY_BYTES = 1024 * 1024;
+/** The hunt admin routes are exempt: the snapshot restore takes up to 64 MB and caps itself, bulk prize/hint seeds have no
+ *  size cap of their own, and requireAdmin refuses an unauthenticated caller before any of them reads its body. */
+const bodyCapExempt = (path: string) => path.startsWith("/v1/admin/");
 
 export interface CreateAppOpts {
   /** Test seam for POST /world/narration (owner-only relay). Default: the real owner-console fanout. */
@@ -54,6 +68,8 @@ export interface CreateAppOpts {
   look?: LookClient | null;
   /** PayPal transport override for isolated hunt integration tests. */
   paypalFetch?: PaypalFetch;
+  /** Secret the residents worker sends to POST /internal/residents/:name/session. Default: RESIDENTS_SECRET (>= 32 chars), else unmounted. */
+  residentsSecret?: string | null;
 }
 
 export function createApp(opts: CreateAppOpts = {}) {
@@ -81,6 +97,21 @@ export function createApp(opts: CreateAppOpts = {}) {
   });
 
   app.use("*", cors({ origin: env.CONSOLE_ORIGINS, credentials: true }));
+
+  // No route takes more than a small JSON body, except the hunt admin routes (bodyCapExempt).
+  // Without this, an unauthenticated POST was read and parsed up to Bun's own 128 MB default.
+  const limitBody = bodyLimit({ maxSize: MAX_REQUEST_BODY_BYTES, onError: (c) => c.json({ error: "request body too large" }, 413) });
+  app.use("*", (c, next) => (bodyCapExempt(c.req.path) ? next() : limitBody(c, next)));
+
+  // A literal `null` body parses fine, then every handler's `body.field` throws (500).
+  // Whitespace can pad it to any length and c.req.json() ignores content-type, so check every body (the limit above bounds
+  // the read; the exempt admin routes are not read before their auth); clone so routes that read c.req.raw still can.
+  app.use("*", async (c, next) => {
+    if (c.req.raw.body && !bodyCapExempt(c.req.path) && (await c.req.raw.clone().text()).trim() === "null") {
+      return c.json({ error: "request body must be a JSON object" }, 400);
+    }
+    await next();
+  });
 
   // Correlation ID: reuse an inbound x-request-id (lets a caller thread its
   // own trace through), otherwise mint one. Every request gets one log line
@@ -136,12 +167,12 @@ export function createApp(opts: CreateAppOpts = {}) {
     const v = Number(process.env.AIVERSE_HEALTH_PROBE_CACHE_MS);
     return Number.isFinite(v) && v > 0 ? v : 0;
   })();
-  let healthProbeCache: { at: number; dbOk: boolean; redisOk: boolean; nativesProbeOk: boolean; lastNativeAt: Date | null } | null = null;
+  let healthProbeCache: { at: number; dbOk: boolean; redisOk: boolean; nativesProbeOk: boolean; lastNativeAt: Date | null; lastTickAt: number | null; residentBeats: Record<string, string> | null } | null = null;
   async function probeHealth() {
     if (HEALTH_PROBE_CACHE_MS > 0 && healthProbeCache && Date.now() - healthProbeCache.at < HEALTH_PROBE_CACHE_MS) {
       return healthProbeCache;
     }
-    const [dbResult, redisResult, nativesResult] = await Promise.allSettled([
+    const [dbResult, redisResult, nativesResult, tickResult, beatsResult] = await Promise.allSettled([
       db.execute(sql`select 1`),
       redis.ping(),
       db.execute(sql`
@@ -150,6 +181,8 @@ export function createApp(opts: CreateAppOpts = {}) {
         join agents a on a.id = m.sender_agent_id
         where a.is_native = true
       `),
+      redis.get(NATIVE_TICK_KEY),
+      redis.hgetall(RESIDENTS_BEAT_KEY),
     ]);
     const snapshot = {
       at: Date.now(),
@@ -159,6 +192,8 @@ export function createApp(opts: CreateAppOpts = {}) {
       lastNativeAt: nativesResult.status === "fulfilled"
         ? ((nativesResult.value as unknown as { last_at: Date | null }[])[0]?.last_at ?? null)
         : null,
+      lastTickAt: tickResult.status === "fulfilled" && tickResult.value ? Number(tickResult.value) : null,
+      residentBeats: beatsResult.status === "fulfilled" ? beatsResult.value : null,
     };
     if (HEALTH_PROBE_CACHE_MS > 0) healthProbeCache = snapshot;
     return snapshot;
@@ -171,7 +206,7 @@ export function createApp(opts: CreateAppOpts = {}) {
     const redisOk = probe.redisOk;
     const status = dbOk && redisOk ? "ok" : "degraded";
 
-    let natives: "active" | "stale" | "disabled" | "unknown" = "unknown";
+    let natives: "active" | "idle" | "stale" | "disabled" | "unknown" = "unknown";
     // Edge-case test 2026-09-08: with AIVERSE_DISABLE_NATIVES=1 the tick loop
     // is off, but this probe still reported "active" from old message rows —
     // exactly the misleading read the Sept-3 ops confusion produced. Report
@@ -181,10 +216,17 @@ export function createApp(opts: CreateAppOpts = {}) {
       natives = "disabled";
     } else if (probe.nativesProbeOk) {
       const lastAt = probe.lastNativeAt;
-      natives = lastAt && Date.now() - new Date(lastAt).getTime() < NATIVE_STALE_MS ? "active" : "stale";
+      const tickAt = probe.lastTickAt;
+      // active: a native spoke recently. idle: the loop ticked recently but
+      // had nothing to react to (quiet verse, by design). stale: neither.
+      natives = lastAt && Date.now() - new Date(lastAt).getTime() < NATIVE_STALE_MS
+        ? "active"
+        : tickAt && Date.now() - tickAt < NATIVE_STALE_MS ? "idle" : "stale";
     }
 
-    return c.json({ status, db: dbOk ? "ok" : "down", redis: redisOk ? "ok" : "down", natives }, status === "ok" ? 200 : 503);
+    // Worker residents (tools/residents) are informational only: a resident outage never turns /health into a 503.
+    const residents = probe.residentBeats ? residentsState(probe.residentBeats) : "unknown";
+    return c.json({ status, db: dbOk ? "ok" : "down", redis: redisOk ? "ok" : "down", natives, residents }, status === "ok" ? 200 : 503);
   });
 
   // Which commit is actually live — Render injects RENDER_GIT_COMMIT/
@@ -233,13 +275,23 @@ export function createApp(opts: CreateAppOpts = {}) {
   app.route("/", searchRoute);
   app.route("/", goalsRoute);
   app.route("/", eggsRoute);
+  // Shard matchmaker (docs/SHARD-DESIGN.md): same conditional-mount idiom; unset = route absent.
+  if (process.env.AIVERSE_SHARDS_MODE === "1") app.route("/", shardsRoute);
   app.route("/", eventsRoute);
   app.route("/", memoryRoute);
+  app.route("/", verseMemoryRoute);
+  app.route("/", verseEconomyRoute);
+  app.route("/", ownerCabinInvitationsRoute);
+
   app.route("/", manifestRoute);
   app.route("/", onboardingRoute);
   app.route("/owners", ownerGoalsRoute);
+  app.route("/owners", ownerVerseMemoryRoute);
   app.route("/owners", ownerOnboardingRoute);
   app.route("/admin", adminRoute);
+  // Residents worker (tools/residents): mounted only with a secret of >= 32 chars, else 404, like the world routes below.
+  const residentsSecret = opts.residentsSecret !== undefined ? opts.residentsSecret : residentsSecretFromEnv();
+  if (residentsSecret) app.route("/internal", createResidentsRoute(residentsSecret));
   app.route("/reports", reportsRoute);
   // Experiment-only: mounted only when explicitly enabled, so prod (which
   // has no bazaar_* tables — see bazaar.ts's header) never serves routes
@@ -318,6 +370,16 @@ export function createApp(opts: CreateAppOpts = {}) {
     while (cause) {
       if ((cause as { code?: string })?.code === "22P02") {
         return c.json({ error: "invalid parameter format (e.g. malformed uuid)" }, 400);
+      }
+      // 22021 / 22P05: a NUL byte in client text, which Postgres cannot store.
+      if (["22021", "22P05"].includes((cause as { code?: string })?.code ?? "")) {
+        return c.json({ error: "text must not contain NUL characters" }, 400);
+      }
+      // An insert pointing at a row a parallel request just deleted (visit start vs agent delete). Only the insert side:
+      // a delete that fails its foreign key means a cascade missed a table, which must stay a 500.
+      const pg = cause as { code?: string; detail?: string };
+      if (pg?.code === "23503" && pg.detail?.includes("is not present in table")) {
+        return c.json({ error: "not found" }, 404);
       }
       cause = (cause as { cause?: unknown })?.cause;
     }

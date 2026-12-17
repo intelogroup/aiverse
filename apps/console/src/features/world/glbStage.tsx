@@ -4,8 +4,15 @@ import { useEffect, useRef, useSyncExternalStore } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import { RGBELoader } from "three/addons/loaders/RGBELoader.js";
+import { assetUrl } from "../../lib/assetUrl";
 import { qualityStore, shadowMapForTier } from "./quality";
 import { CITY3_CENTER } from "./glbConstants";
+import { softenTreeFoliage } from "./districtTree";
+import { interiorLook, insideRoom } from "./interiorStage";
+import type { City3Room } from "./city3";
+
+export const SKY_HDRI_URL = "/assets/env/sky_1k.hdr";
 
 /**
  * Environment for the stage. City 3 uses three's built-in
@@ -25,10 +32,19 @@ export function StageEnvironment() {
     // different curve than the one it was authored under.
     gl.toneMapping = THREE.AgXToneMapping;
     gl.toneMappingExposure = 1.1;
-    const envMap = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    // RoomEnvironment (an indoor studio) until the outdoor sky arrives: Poly Haven's CC0 "Kloofendal 48d Partly Cloudy (Pure Sky)",
+    // 1k. Facades, glass and foliage then take their fill and reflections from a sky, not from studio panels.
+    let envMap = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     scene.environment = envMap;
     scene.environmentIntensity = 0.6;
+    let live = true;
+    new RGBELoader().load(assetUrl(SKY_HDRI_URL), (hdr) => {
+      if (!live) { hdr.dispose(); return; }
+      const sky = pmrem.fromEquirectangular(hdr).texture; hdr.dispose();
+      envMap.dispose(); envMap = sky; scene.environment = sky;
+    }, undefined, () => { /* keep the studio fallback */ });
     return () => {
+      live = false;
       scene.environment = null;
       envMap.dispose();
       pmrem.dispose();
@@ -88,6 +104,21 @@ export function KeyLight({ lightRef }: { lightRef?: React.RefObject<THREE.Direct
 }
 
 /**
+ * KHR_materials_transmission glass (a placed house's windows, the drinkware) as plain alpha glass. While one transmissive mesh is on
+ * screen three re-renders every opaque object into a transmission target each frame: at the cabin that was ~1,700 extra draw calls
+ * for a few window panes. Plain glass loses only the refraction blur.
+ */
+export function plainGlass(m: THREE.Material | undefined) {
+  const p = m as THREE.MeshPhysicalMaterial | undefined;
+  if (!p?.isMeshPhysicalMaterial || !(p.transmission > 0)) return;
+  p.transmission = 0;
+  p.transparent = true;
+  p.opacity = Math.min(p.opacity, 0.3);
+  p.depthWrite = false;
+  p.needsUpdate = true;
+}
+
+/**
  * Flags every mesh in the stage as a shadow caster/receiver. The world
  * GLB and the cast figures both arrive as raw primitives (neither sets
  * shadow flags), so the stage tags them itself: opaque meshes cast and
@@ -106,11 +137,78 @@ export function ShadowTagger() {
     scene.traverse((o) => {
       const mesh = o as THREE.Mesh;
       if (!mesh.isMesh || mesh.userData.__glbShadowTagged) return;
+      let ready = true;
+      for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+        plainGlass(material);
+        if (!softenTreeFoliage(material)) ready = false;
+      }
       const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
-      mesh.castShadow = !mat?.transparent;
+      // the Troyes hall's walls are opaque: with a sun strong enough to cast readable shadows its roof left the hall interior black
+      mesh.castShadow = !mat?.transparent && !mat?.userData.city3BasinWater && !/^Kit_hall/.test(mesh.name);
       mesh.receiveShadow = true;
-      mesh.userData.__glbShadowTagged = true;
+      mesh.userData.__glbShadowTagged = ready;
     });
+  });
+  return null;
+}
+
+/**
+ * The interior light rig: inside a streamed interior the noon-outdoor stage (AgX exposure 1.1,
+ * env 0.6, key at [120, 220, 90] over a +-220 m shadow box) leaves rooms nearly black — measured
+ * loft entry p50 18 against the Cycles reference 147-166. While the camera stands inside a room
+ * rect this applies the interior profile (sun from the room's street-facing side at the 22 deg
+ * authoring elevation, a room-fitted static shadow box, exposure/env calibrated to bring the
+ * interior into the Cycles p50 band) and restores the stage base on exit. The profile applies
+ * once per transition (ref-guarded), so it costs nothing while held.
+ * `?interiorlook=0` disables it (A/B against the outdoor stage).
+ */
+export function interiorLookWanted(search: string): boolean {
+  return new URLSearchParams(search).get("interiorlook") !== "0";
+}
+
+export function InteriorLightRig({
+  lightRef,
+  rooms,
+  enabled,
+  posRef,
+}: {
+  lightRef: React.RefObject<THREE.DirectionalLight | null>;
+  rooms: City3Room[];
+  enabled: boolean;
+  /** The walker's live ground position (botPosRef). In walk mode the camera trails ~2 m behind the
+   *  player, so keying the engage test on the camera missed the room at the entry spawn (measured
+   *  2026-11-25: rig never engaged, A/B p50 18.4 -> 18.2). Walker first, camera when not walking. */
+  posRef?: React.RefObject<{ x: number; z: number } | null>;
+}) {
+  // Runs AFTER DistrictWorld's theme tick (this component mounts later in the Canvas), so the
+  // interior profile wins over the outdoor theme while the player stands inside a room. Outside
+  // it writes nothing - the theme owns the stage. (Measured 2026-11-25: a one-shot rig with an
+  // exit-restore lost every value to DistrictWorld's 0.25 s theme write; the A/B was bit-identical.)
+  useFrame(({ camera, gl, scene }) => {
+    const l = lightRef.current;
+    if (!l || !enabled) return;
+    const p = posRef?.current ?? camera.position;
+    const room = insideRoom(rooms, p.x, p.z);
+    if (!room) return;
+    const look = interiorLook(room);
+    gl.toneMappingExposure = look.exposure;
+    scene.environmentIntensity = look.envIntensity;
+    const sd = new THREE.Vector3(...look.sunDir);
+    l.color.setRGB(1, 0.97, 0.92); // warm-white key, like the interior practicals
+    l.intensity = look.sunIntensity;
+    l.target.position.set(...look.shadowCenter);
+    l.target.updateMatrixWorld();
+    l.position.copy(l.target.position).addScaledVector(sd, 40);
+    const sc = l.shadow.camera;
+    if (sc.right !== look.shadowHalf) {
+      sc.left = -look.shadowHalf;
+      sc.right = look.shadowHalf;
+      sc.top = look.shadowHalf;
+      sc.bottom = -look.shadowHalf;
+      sc.updateProjectionMatrix();
+    }
+    l.shadow.normalBias = ((2 * look.shadowHalf) / (l.shadow.mapSize.width || 2048)) * 1.5; // same texel rule as shadowFit
+    l.shadow.bias = -0.0005;
   });
   return null;
 }

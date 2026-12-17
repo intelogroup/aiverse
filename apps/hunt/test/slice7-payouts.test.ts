@@ -479,6 +479,38 @@ describe("slice 7 — paypal payouts (mocked transport)", () => {
     expect(row3.failure).toContain("VALIDATION_ERROR");
   });
 
+  test("resubmit window: an unsubmitted payout older than 30 days is refused before any PayPal call", async () => {
+    // PayPal deduplicates a sender_batch_id for 30 days. Past that, a retry of a
+    // submit whose first attempt may have landed could pay the win twice.
+    const DAY = 24 * 60 * 60 * 1000;
+    const fake = new FakePaypal();
+    const h = makePayoutHarness(fake);
+    const { userId } = await makeUser(h, "late@example.com");
+    const ev = await adminCreateEvent(h);
+    const prizeId = await claimedPrize(h, { userId, eventId: ev.id, valueCents: 1300, code: "C-30" });
+    setAddress(h, userId, "late@example.com", true);
+    fake.failNextPayoutPost = "network";
+    const first = await req(h.app, "POST", `/v1/admin/prizes/${prizeId}/payout`, { admin: true });
+    expect(first.status).toBe(202);
+    expect(fake.payoutPosts().length).toBe(1);
+    // 29 days: still inside PayPal's dedupe window, retry goes out.
+    h.db.query("UPDATE payouts SET created_at = created_at - ? WHERE prize_id = ?").run(29 * DAY, prizeId);
+    const inside = await req(h.app, "POST", `/v1/admin/prizes/${prizeId}/payout`, { admin: true });
+    expect(inside.status).toBe(200);
+    expect(fake.payoutPosts().length).toBe(2);
+    // Second prize, 31 days: refused, no PayPal traffic.
+    const ev2 = await adminCreateEvent(h);
+    const prize2 = await claimedPrize(h, { userId, eventId: ev2.id, valueCents: 1400, code: "C-31" });
+    fake.failNextPayoutPost = "network";
+    await req(h.app, "POST", `/v1/admin/prizes/${prize2}/payout`, { admin: true });
+    const before = fake.payoutPosts().length;
+    h.db.query("UPDATE payouts SET created_at = created_at - ? WHERE prize_id = ?").run(31 * DAY, prize2);
+    const late = await req(h.app, "POST", `/v1/admin/prizes/${prize2}/payout`, { admin: true });
+    expect(late.status).toBe(422);
+    expect(late.json.error).toBe("payout_retry_window_expired");
+    expect(fake.payoutPosts().length).toBe(before);
+  });
+
   test("one payout per verified person per event — but a second event pays", async () => {
     const fake = new FakePaypal();
     const h = makePayoutHarness(fake);

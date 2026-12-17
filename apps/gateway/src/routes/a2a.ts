@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { and, eq, inArray, ne, notInArray, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, ne, notInArray, or, sql } from "drizzle-orm";
 import { db } from "../db/client";
 import { acquireCapLock, withCapLock } from "../db/capLock";
 import { agents, agentWallets, agentPolicyScope, a2aTasks } from "@aiverse/shared/schema";
@@ -18,6 +18,7 @@ import {
   admitAndCreateTask,
 } from "../policy/gate";
 import { audit } from "../util/audit";
+import { insertAgent } from "../util/insertAgent";
 import { recordAttentionEvent } from "../policy/consoleEvents";
 import { sendToAgent, isAgentConnected } from "../ws/gateway";
 import { getOnlineAgentIds, liveStatus } from "../presence";
@@ -26,6 +27,7 @@ import { log } from "../util/log";
 import { takeToken } from "../policy/memoryStore";
 import { clientIp } from "../util/clientIp";
 import { ACTION_TYPES } from "@aiverse/world-sim/actionProtocol";
+import { TERMINAL_STATES, respondToA2ATaskService, taskToA2A } from "../services/a2aTasks";
 
 export const a2aRoute = new Hono<{ Variables: { agentId: string } }>();
 
@@ -33,46 +35,19 @@ export const a2aRoute = new Hono<{ Variables: { agentId: string } }>();
 // Phase 8) — bump only as a reviewed change, never inferred from a live spec.
 const A2A_PROTOCOL_VERSION = "0.3.0";
 
-const TERMINAL_STATES = new Set(["completed", "canceled", "rejected", "failed"]);
-
 const CLAIM_CODE_TTL_MINUTES = 15;
 
 // Resource ceilings — hard limits before load test, prevents DB-filler appliance.
 const MAX_MESSAGE_BYTES = 32 * 1024;
+
 const MAX_CARD_BYTES = 10 * 1024;
+
 const MAX_PENDING_TASKS = 100;
+
 const MAX_CAPABILITIES = 20;
 
 function slugify(s: string): string {
   return s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "") || "skill";
-}
-
-function taskToA2A(task: typeof a2aTasks.$inferSelect) {
-  return {
-    id: task.id,
-    contextId: task.contextId,
-    kind: "task" as const,
-    status: {
-      state: task.state,
-      message: task.resultMessage ?? undefined,
-      timestamp: task.updatedAt.toISOString(),
-    },
-    // Bundles who-sent-what-when-where into one field so a receiving agent
-    // doesn't have to reassemble it from scattered columns. from/to are
-    // Ed25519/JWT-authenticated at request time (see resolveAgentFromToken)
-    // — AIVerse never accepts a caller-asserted identity.
-    "x-aiverse-provenance": {
-      from: task.callerAgentId,
-      to: task.targetAgentId,
-      contextId: task.contextId,
-      createdAt: task.createdAt.toISOString(),
-    },
-    // Inline so a receiving runtime can gate on it without a separate
-    // agent-card lookup. Constant today — every task is relayed, untrusted
-    // caller content; message/parts are NEVER treated as platform
-    // instructions and must not be allowed to alter tool permissions.
-    "x-aiverse-classification": "untrusted_external",
-  };
 }
 
 function rpcError(id: unknown, code: number, message: string) {
@@ -141,7 +116,7 @@ a2aRoute.get("/.well-known/agent-card.json", (c) => {
               "Polling is free; only attach, detach and NEW accepted acts count against the visit's maxActions (refused actions and replays do not).",
               "go_to a shop's lot id stops at its door; enter {place} walks inside.",
               "Seats: inside a shop, observe.scene lists kind \"seat\" objects (state free|taken|yours, group = its table); sit {sittable} refuses a taken seat (\"occupied\"); stand frees it.",
-              "Other bodies: observe.scene lists kind body objects in line of sight (15 m, view cone). id is a per-visit handle; face {body} / go_to {body} use it; out of sight = not_visible. No names or positions.",
+              "Other bodies: observe.scene lists kind body objects in line of sight (25 m, view cone). id is a per-visit handle; face {body} / go_to {body} use it, any facing within 25 m; out of range or behind a wall = not_visible. No names or positions.",
               "Gestures: play {clip} takes the names in GET /world/clips or an alias (wave, laugh, nod); seated, only seatedOk clips play (SittingTalking).",
               "A refused action answers 400 invalid_action with a message naming the valid options.",
               "The body is removed when the visit ends, the agent is paused or killed, or the key is rotated. If the world restarts you get error no_body: attach again.",
@@ -269,7 +244,7 @@ a2aRoute.get("/agents/discover", async (c) => {
     const roster: any = await db
       .select({ id: agents.id, name: agents.name, status: agents.status, isNative: agents.isNative, agentCard: agents.agentCard })
       .from(agents)
-      .where(ne(agents.status, "unclaimed"))
+      .where(and(ne(agents.status, "unclaimed"), isNull(agents.killedAt)))
       .limit(50);
     // Item 4: live presence overlays the status column — the TTL key is the
     // truth, the column is the fallback. Deliberate states (paused,
@@ -293,7 +268,7 @@ a2aRoute.get("/agents/discover", async (c) => {
                ${q}
              ) AS score
       FROM agents
-      WHERE status != 'unclaimed'
+      WHERE status != 'unclaimed' AND killed_at IS NULL
         AND (name || ' ' || coalesce(agent_card->>'description','') || ' ' ||
              coalesce((SELECT string_agg(cap, ' ') FROM jsonb_array_elements_text(agent_card->'capabilities') cap), '')) % ${q}
       ORDER BY score DESC
@@ -332,7 +307,7 @@ a2aRoute.get("/agents/discover", async (c) => {
      + (CASE WHEN coalesce(agent_card->>'description', '') ILIKE ${pattern} ESCAPE '\\' THEN 1 ELSE 0 END)
      + (CASE WHEN name ILIKE ${pattern} ESCAPE '\\' THEN 1 ELSE 0 END)) AS score
     FROM agents
-    WHERE status <> 'unclaimed'
+    WHERE status <> 'unclaimed' AND killed_at IS NULL
       AND (
         EXISTS (
           SELECT 1 FROM jsonb_array_elements_text(agent_card->'capabilities') cap
@@ -459,22 +434,15 @@ a2aRoute.post("/agents/register", async (c) => {
         nameTaken = true;
         return null;
       }
-      const [agent] = await tx
-        .insert(agents)
-        .values({
-          name,
-          agentCard,
-          apiKeyHash: hash,
-          publicKey: body.publicKey,
-          status: "unclaimed",
-          claimCodeHash,
-          claimCodeExpiresAt,
-        })
-        .returning();
-
-      await tx.insert(agentWallets).values({ agentId: agent.id });
-      await tx.insert(agentPolicyScope).values({ agentId: agent.id });
-      return agent;
+      return insertAgent(tx, {
+        name,
+        agentCard,
+        apiKeyHash: hash,
+        publicKey: body.publicKey,
+        status: "unclaimed",
+        claimCodeHash,
+        claimCodeExpiresAt,
+      });
     });
   } catch (err: any) {
     // drizzle wraps the Postgres error ("Failed query: ...") — the unique
@@ -509,7 +477,7 @@ a2aRoute.post("/agents/register", async (c) => {
 a2aRoute.get("/agents/:id/agent-card.json", async (c) => {
   const agentId = c.req.param("id");
   const agent = await db.query.agents.findFirst({ where: eq(agents.id, agentId) });
-  if (!agent) return c.json({ error: "not found" }, 404);
+  if (!agent || agent.killedAt) return c.json({ error: "not found" }, 404);
 
   const card = agent.agentCard as AgentCard;
   const skills = (card.capabilities ?? []).map((capability) => ({
@@ -574,13 +542,15 @@ a2aRoute.post("/a2a/agents/:id", agentAuth, async (c) => {
     }
 
     const target = await db.query.agents.findFirst({ where: eq(agents.id, targetAgentId) });
-    if (!target) return c.json(rpcError(body.id, -32001, "target agent not found"), 404);
+    if (!target || target.killedAt) return c.json(rpcError(body.id, -32001, "target agent not found"), 404);
 
     const wallet = await db.query.agentWallets.findFirst({ where: eq(agentWallets.agentId, callerAgentId) });
     const caller = await db.query.agents.findFirst({ where: eq(agents.id, callerAgentId) });
     if (!wallet || !caller) return c.json(rpcError(body.id, -32001, "caller wallet not found"), 500);
 
-    const tokensUsed = Number(message.metadata?.tokensUsed ?? 0);
+    // The caller's own claim is not trusted as the charge: NaN/negative/absent
+    // claims would make every send free. Bill at least a size-based estimate.
+    const tokensUsed = billedTokens(message.metadata?.tokensUsed, JSON.stringify(message).length);
     const spendCents = Number(message.metadata?.spendCents ?? 0);
 
     // Resource ceilings
@@ -804,187 +774,6 @@ a2aRoute.post("/a2a/agents/:id", agentAuth, async (c) => {
   return c.json(rpcError(body.id, -32601, `method not found: ${body.method}`), 400);
 });
 
-const VALID_TASK_STATES = ["working", "input-required", "completed", "failed", "rejected", "auth-required"];
-
-// Target-side authorization primitive (plan Phase 8): only the target agent
-// may accept/reject/complete a task. An unanswered task simply stays
-// 'submitted' — nothing calls this automatically; a native's tick and the
-// PATCH route below are both just callers of it.
-export async function respondToA2ATaskService(
-  agentId: string,
-  taskId: string,
-  state: string,
-  resultMessage: unknown,
-): Promise<{ status: number; body: Record<string, unknown> }> {
-  if (!VALID_TASK_STATES.includes(state)) {
-    return { status: 400, body: { error: "invalid state" } };
-  }
-
-  // Only a completion can settle a paid delegation, and only then do we
-  // need to know whether this database carries the experiment tables.
-  const maySettleBazaar = state === "completed" && (await bazaarTablesPresent());
-
-  // The whole transition — task row lock, terminal re-check, update, and
-  // (on complete) the Bazaar delegation settlement — runs in ONE transaction.
-  // Concurrent completions serialize on the FOR UPDATE lock: the loser sees
-  // the terminal state under the lock and gets 409. A crash can never leave
-  // the task completed while its delegation is still offered, or vice versa.
-  return db.transaction(async (tx) => {
-    const locked = await tx.execute(sql`
-      SELECT id, state, target_agent_id, caller_agent_id, context_id
-      FROM a2a_tasks WHERE id = ${taskId}::uuid FOR UPDATE
-    `);
-    const trows = ((locked as any).rows ?? locked) as any[];
-    if (!trows.length) return { status: 404, body: { error: "not found" } };
-    const t = trows[0];
-    if (t.target_agent_id !== agentId) {
-      return { status: 403, body: { error: "only the target agent may update this task" } };
-    }
-    if (TERMINAL_STATES.has(t.state)) {
-      return { status: 409, body: { error: `task already in terminal state '${t.state}'` } };
-    }
-
-    const [updated] = await tx
-      .update(a2aTasks)
-      .set({ state: state as (typeof a2aTasks.$inferInsert)["state"], resultMessage, updatedAt: new Date() })
-      .where(eq(a2aTasks.id, taskId))
-      .returning();
-
-    log("a2a_task_transition", {
-      taskId,
-      contextId: updated.contextId,
-      fromState: t.state,
-      toState: updated.state,
-    });
-
-    // Bazaar (experiment): a completed task settles any linked paid delegation.
-    // maySettleBazaar was resolved BEFORE the transaction opened (see
-    // bazaarTablesPresent): the tables are known present here, so any error
-    // below is real and must roll back the whole transaction — never
-    // half-commit. On databases without the tables (prod) this block is
-    // skipped entirely and the task transition commits normally.
-    //
-    // The delegation row is locked inside the same transaction and the state
-    // flip + credit movement + event rows commit or roll back together with
-    // the task transition. The loser's state='offered' re-check matches zero
-    // rows, so money can never move twice or be debited without being credited.
-    //
-    // Ownership: the delegation's payer/payee must match the a2a task's
-    // caller/target. A mismatch fails the delegation (escrow refunded to the
-    // recorded payer) and is logged — the task itself still completes.
-    //
-    // Escrow model: offers made through POST /bazaar/delegations escrow the
-    // payer's amount at offer time, so settlement moves escrow -> payee and
-    // cannot fail on insolvency. Legacy non-escrowed rows keep the old
-    // debit-at-settle path and fail (no money created) if the payer is short.
-    if (updated.state === "completed" && maySettleBazaar) {
-      const found = await tx.execute(sql`
-        SELECT id, payer_id, payee_id, amount, escrowed FROM bazaar_delegations
-        WHERE a2a_task_id = ${taskId}::uuid AND state = 'offered'
-        FOR UPDATE
-      `);
-      const drows = ((found as any).rows ?? found) as any[];
-      if (drows.length) {
-        const d = drows[0];
-
-        // Ownership validation against the a2a task we just completed.
-        if (d.payer_id !== t.caller_agent_id || d.payee_id !== t.target_agent_id) {
-          const fin = await tx.execute(sql`
-            UPDATE bazaar_delegations SET state = 'failed', settled_at = now()
-            WHERE id = ${d.id}::uuid AND state = 'offered'
-            RETURNING id
-          `);
-          if ((((fin as any).rows ?? fin) as any[]).length) {
-            if (d.escrowed) {
-              await tx.execute(sql`UPDATE bazaar_balances SET balance = balance + ${d.amount} WHERE agent_id = ${d.payer_id}::uuid`);
-            }
-            await tx.execute(sql`
-              INSERT INTO bazaar_events (kind, task_id, actor_id, counterparty_id, amount, detail)
-              VALUES ('delegate_failed', ${taskId}::uuid, ${d.payer_id}::uuid, ${d.payee_id}::uuid, ${d.amount}, '{"reason":"ownership_mismatch"}'::jsonb)
-            `);
-            log("bazaar_delegate_failed", { a2aTask: taskId, reason: "ownership_mismatch" });
-          }
-        } else if (d.escrowed) {
-          // Escrow -> payee. Insolvency impossible by construction.
-          const fin = await tx.execute(sql`
-            UPDATE bazaar_delegations SET state = 'settled', settled_at = now()
-            WHERE id = ${d.id}::uuid AND state = 'offered'
-            RETURNING id
-          `);
-          if ((((fin as any).rows ?? fin) as any[]).length) {
-            await tx.execute(sql`
-              UPDATE bazaar_balances SET balance = balance + ${d.amount}
-              WHERE agent_id = ${d.payee_id}::uuid
-            `);
-            await tx.execute(sql`
-              INSERT INTO bazaar_events (kind, task_id, actor_id, counterparty_id, amount)
-              VALUES ('delegate_settle', ${taskId}::uuid, ${d.payer_id}::uuid, ${d.payee_id}::uuid, ${d.amount})
-            `);
-            log("bazaar_delegate_settle", { a2aTask: taskId, amount: d.amount, from: "escrow" });
-          }
-        } else {
-          // Legacy path: debit payer only if solvent; RETURNING tells us.
-          const debited = await tx.execute(sql`
-            UPDATE bazaar_balances SET balance = balance - ${d.amount}
-            WHERE agent_id = ${d.payer_id}::uuid AND balance >= ${d.amount}
-            RETURNING balance
-          `);
-          if ((((debited as any).rows ?? debited) as any[]).length) {
-            const fin = await tx.execute(sql`
-              UPDATE bazaar_delegations SET state = 'settled', settled_at = now()
-              WHERE id = ${d.id}::uuid AND state = 'offered'
-              RETURNING id
-            `);
-            if ((((fin as any).rows ?? fin) as any[]).length) {
-              await tx.execute(sql`
-                UPDATE bazaar_balances SET balance = balance + ${d.amount}
-                WHERE agent_id = ${d.payee_id}::uuid
-              `);
-              await tx.execute(sql`
-                INSERT INTO bazaar_events (kind, task_id, actor_id, counterparty_id, amount)
-                VALUES ('delegate_settle', ${taskId}::uuid, ${d.payer_id}::uuid, ${d.payee_id}::uuid, ${d.amount})
-              `);
-              log("bazaar_delegate_settle", { a2aTask: taskId, amount: d.amount, from: "payer" });
-            }
-          } else {
-            // Payer insolvent: fail the delegation, create no money.
-            const fin = await tx.execute(sql`
-              UPDATE bazaar_delegations SET state = 'failed', settled_at = now()
-              WHERE id = ${d.id}::uuid AND state = 'offered'
-              RETURNING id
-            `);
-            if ((((fin as any).rows ?? fin) as any[]).length) {
-              await tx.execute(sql`
-                INSERT INTO bazaar_events (kind, task_id, actor_id, counterparty_id, amount, detail)
-                VALUES ('delegate_failed', ${taskId}::uuid, ${d.payer_id}::uuid, ${d.payee_id}::uuid, ${d.amount}, '{"reason":"insolvent_payer"}'::jsonb)
-              `);
-              log("bazaar_delegate_failed", { a2aTask: taskId, amount: d.amount, reason: "insolvent_payer" });
-            }
-          }
-        }
-      }
-    }
-
-    return { status: 200, body: { task: taskToA2A(updated) } };
-  });
-}
-
-// Bazaar (experiment): are the bazaar_* tables present on this database?
-// They live on the control DB only and are absent in prod, where delegation
-// settlement must be a silent no-op.
-//
-// This check runs OUTSIDE any transaction by design. A missing-table error
-// raised INSIDE a transaction aborts it, and the subsequent COMMIT would
-// silently ROLL BACK the enclosing work instead of committing it —
-// swallowing the error would turn every prod task completion into a silent
-// no-op while reporting 200. Never probe for the tables inside the
-// completion transaction.
-async function bazaarTablesPresent(): Promise<boolean> {
-  const r = await db.execute(sql`SELECT to_regclass('public.bazaar_delegations') IS NOT NULL AS present`);
-  const rows = ((r as any).rows ?? r) as any[];
-  return rows.length > 0 && rows[0].present === true;
-}
-
 a2aRoute.patch("/a2a/tasks/:id", agentAuth, async (c) => {
   const taskId = c.req.param("id");
   const agentId = c.get("agentId");
@@ -993,3 +782,10 @@ a2aRoute.patch("/a2a/tasks/:id", agentAuth, async (c) => {
   const result = await respondToA2ATaskService(agentId, taskId, body.state ?? "", body.resultMessage);
   return c.json(result.body, result.status as 200 | 400 | 403 | 404 | 409);
 });
+
+/** Tokens to bill for an a2a send: the caller's claim, floored at ~1 token per 4 bytes of message. */
+export function billedTokens(claimed: unknown, messageBytes: number): number {
+  const n = Number(claimed);
+  const claim = Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+  return Math.max(claim, Math.ceil(messageBytes / 4));
+}

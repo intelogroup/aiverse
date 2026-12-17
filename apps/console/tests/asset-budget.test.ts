@@ -28,7 +28,7 @@ const ASSETS = "../public/assets/";
 
 function assetPath(urlPath: string): URL {
   // Manifest URLs are site-absolute ("/assets/world-city3.glb").
-  return new URL(ASSETS + urlPath.split("/").pop(), import.meta.url);
+  return new URL(ASSETS + urlPath.replace(/^\/assets\//, ""), import.meta.url); // keeps subfolders (tiles/, houses/)
 }
 
 interface GlbDoc {
@@ -142,18 +142,27 @@ interface DistrictMeasure {
   estTextureVram: number;
 }
 
-const measured = new Map<string, DistrictMeasure>();
+// Placed houses may share a visual GLB across lots. Count that file once and
+// count each distinct collision GLB used by those lots. Other districts are keyed by id.
+const budgetKey = (d: DistrictEntry) => (d.id.startsWith("house-") ? d.url : d.id);
+const byKey = new Map(manifest.districts.map((d) => [budgetKey(d), d]));
+const collisionUrls = new Map<string, Set<string>>();
 for (const d of manifest.districts) {
+  const key = budgetKey(d);
+  const urls = collisionUrls.get(key) ?? new Set<string>();
+  if (d.collisionUrl) urls.add(d.collisionUrl);
+  collisionUrls.set(key, urls);
+}
+const measured = new Map<string, DistrictMeasure>();
+for (const [key, d] of byKey) {
   const main = measureGlb(assetPath(d.url));
-  const coll = d.collisionUrl
-    ? measureGlb(assetPath(d.collisionUrl))
-    : { bytes: 0, triangles: 0, estTextureVram: 0 };
-  measured.set(d.id, {
+  const coll = [...(collisionUrls.get(key) ?? [])].map(url => measureGlb(assetPath(url)));
+  measured.set(key, {
     glbBytes: main.bytes,
-    collisionBytes: coll.bytes,
+    collisionBytes: coll.reduce((total, file) => total + file.bytes, 0),
     triangles: main.triangles,
-    collisionTriangles: coll.triangles,
-    estTextureVram: main.estTextureVram + coll.estTextureVram,
+    collisionTriangles: coll.reduce((total, file) => total + file.triangles, 0),
+    estTextureVram: coll.reduce((total, file) => total + file.estTextureVram, main.estTextureVram),
   });
 }
 
@@ -181,10 +190,10 @@ describe("district asset budgets", () => {
       "",
       "district        glb MB   coll MB   triangles   est tex VRAM",
     ];
-    for (const d of manifest.districts) {
-      const m = measured.get(d.id)!;
+    for (const [key, d] of byKey) {
+      const m = measured.get(key)!;
       lines.push(
-        `${d.id.padEnd(14)} ${mb(m.glbBytes).padStart(8)} ${mb(m.collisionBytes).padStart(9)} ` +
+        `${key.padEnd(14)} ${mb(m.glbBytes).padStart(8)} ${mb(m.collisionBytes).padStart(9)} ` +
           `${fmt(m.triangles).padStart(10)} ${mb(m.estTextureVram).padStart(13)}${d.resident ? "  (spawn)" : ""}`,
       );
     }
@@ -194,6 +203,7 @@ describe("district asset budgets", () => {
       { id: "links (shared)", url: manifest.links },
       { id: "shell (shared)", url: manifest.shell },
     ]) {
+      if (!extra.url) continue;   // links dropped 2026-11-24 (bridges to islands that no longer exist)
       const m = measureGlb(assetPath(extra.url));
       lines.push(`${extra.id.padEnd(14)} ${mb(m.bytes).padStart(8)} ${"—".padStart(9)} ${fmt(m.triangles).padStart(10)} ${mb(m.estTextureVram).padStart(13)}  (reported, not budgeted)`);
     }
@@ -202,26 +212,26 @@ describe("district asset budgets", () => {
   });
 
   it("every manifest district has a budget entry, and every budget entry names a live district", () => {
-    const manifestIds = manifest.districts.map((d) => d.id).sort();
+    const manifestIds = [...byKey.keys()].sort();
     expect(
       manifestIds,
       "a district without a budget entry would grow ungated — add it to tests/asset-budgets.ts deliberately",
     ).toEqual(Object.keys(DISTRICT_BUDGETS).sort());
   });
 
-  for (const d of manifest.districts) {
-    it(`${d.id}: GLB bytes, collision bytes and triangles stay within budget`, () => {
-      const m = measured.get(d.id)!;
-      const b = DISTRICT_BUDGETS[d.id];
-      expect(b, `no budget entry for district ${d.id}`).toBeDefined();
-      expect(m.glbBytes, gateMessage(d.id, "glbBytes", m.glbBytes, b.budget.glbBytes, b.measured.glbBytes)).toBeLessThanOrEqual(b.budget.glbBytes);
+  for (const key of byKey.keys()) {
+    it(`${key}: GLB bytes, collision bytes and triangles stay within budget`, () => {
+      const m = measured.get(key)!;
+      const b = DISTRICT_BUDGETS[key];
+      expect(b, `no budget entry for district ${key}`).toBeDefined();
+      expect(m.glbBytes, gateMessage(key, "glbBytes", m.glbBytes, b.budget.glbBytes, b.measured.glbBytes)).toBeLessThanOrEqual(b.budget.glbBytes);
       expect(
         m.collisionBytes,
-        gateMessage(d.id, "collisionBytes", m.collisionBytes, b.budget.collisionBytes, b.measured.collisionBytes),
+        gateMessage(key, "collisionBytes", m.collisionBytes, b.budget.collisionBytes, b.measured.collisionBytes),
       ).toBeLessThanOrEqual(b.budget.collisionBytes);
       expect(
         m.triangles,
-        gateMessage(d.id, "triangles", m.triangles, b.budget.triangles, b.measured.triangles),
+        gateMessage(key, "triangles", m.triangles, b.budget.triangles, b.measured.triangles),
       ).toBeLessThanOrEqual(b.budget.triangles);
     });
   }
