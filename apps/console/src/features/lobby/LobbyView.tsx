@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, getOwnerEmail, type Agent, type ConsoleEvent, type OwnerProgress, type ShardCard } from "../../lib/api";
+import { api, getOwnerEmail, type Agent, type ConsoleEvent, type JoinOutcome, type OwnerProgress, type ShardCard } from "../../lib/api";
 import { describeJoin, enterGate, pickActiveBody } from "./lobbyState";
 
 interface Props {
@@ -7,7 +7,7 @@ interface Props {
   platform: string;
   appVersion: string;
   emailVerified?: boolean;
-  onEnter: () => void;
+  onEnter: (joined: JoinOutcome, agentId: string) => void;
   onMap: () => void;
   onLogout: () => void;
 }
@@ -49,7 +49,7 @@ export function LobbyView({ agents, platform, appVersion, emailVerified = true, 
     setMessage(null);
     try {
       const r = await api.joinShard(body.id);
-      if (r.status === "joined") onEnter();
+      if (r.status === "joined") onEnter(r, body.id);
       else setMessage(describeJoin(r));
     } catch {
       setMessage("Cannot reach the gateway. Try again.");
