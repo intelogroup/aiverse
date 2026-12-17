@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { api, getOwnerEmail, type Agent, type ConsoleEvent, type JoinOutcome, type OwnerProgress, type ShardCard } from "../../lib/api";
 import { describeJoin, enterGate, pickActiveBody } from "./lobbyState";
 
@@ -11,6 +11,8 @@ interface Props {
   onMap: () => void;
   onLogout: () => void;
 }
+
+const HeroBody = lazy(() => import("./LobbyHeroBody"));
 
 export function LobbyView({ agents, platform, appVersion, emailVerified = true, onEnter, onMap, onLogout }: Props) {
   const body = pickActiveBody(agents);
@@ -94,6 +96,7 @@ export function LobbyView({ agents, platform, appVersion, emailVerified = true, 
           <button type="button" className="lobby-link" onClick={onLogout}>Sign out</button>
         </header>
         <section className="lobby-hero" aria-labelledby="lobby-welcome">
+          {body && <Suspense fallback={null}><HeroBody bodyId={body.body} /></Suspense>}
           <h1 id="lobby-welcome">Welcome, <span className="lobby-title-accent">{who}</span></h1>
           {body ? (
             <p className="lobby-body" data-testid="lobby-body">Your body: <b>{body.name}</b> ({body.status.replace("_", " ")})</p>
