@@ -18,6 +18,7 @@ import {
 } from "./lib/queries";
 import { useConsoleWs } from "./lib/consoleWs";
 import { pushToast } from "./lib/toast";
+import { getDesktopBridge } from "./lib/desktopBridge";
 import { ToastStack } from "./components/ToastStack";
 
 const WorldView = lazy(() => import("./features/world/WorldView").then(m => ({ default: m.WorldView })));
@@ -115,6 +116,8 @@ export default function App() {
     void api.endWorldPresence().catch(() => {});
     setOwnerToken(null);
     setOwnerEmail(null);
+    // Desktop shell: also wipe the partition (cookies, caches), not just the token.
+    void getDesktopBridge()?.signOut().catch(() => {});
     setAuthed(false);
     queryClient.setQueryData(queryKeys.agents, { agents: [] });
     queryClient.removeQueries({ queryKey: queryKeys.owner });
