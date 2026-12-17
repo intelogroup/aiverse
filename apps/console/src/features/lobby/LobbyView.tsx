@@ -111,19 +111,22 @@ export function LobbyView({ agents, platform, appVersion, emailVerified = true, 
         </section>
         <section className="lobby-shards" aria-label="Where to go" data-testid="lobby-shards">
           <h2>Where to go</h2>
-          {shards && shards.length > 0 ? (
-            <ul className="lobby-cards">
-              {shards.map((sh) => (
-                <li key={sh.id} className="lobby-card" data-testid="lobby-shard">
-                  <b>{sh.id}</b>
-                  <span>{sh.population} / {sh.softCap} players</span>
-                  <span className={sh.open ? "lobby-open" : "lobby-closed"}>{sh.open ? "Open" : "Full"}</span>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="lobby-note" data-testid="lobby-world-card">The Verse: one world.</p>
-          )}
+          <ul className="lobby-cards">
+            <li className="lobby-card lobby-card-map">
+              <b>Map</b>
+              <span>See the whole Verse</span>
+              <button type="button" className="lobby-link" onClick={onMap}>Open map</button>
+            </li>
+            {(shards ?? []).map((sh) => (
+              <li key={sh.id} className="lobby-card" data-testid="lobby-shard">
+                <b>{sh.id}</b>
+                <span>{sh.population} / {sh.softCap} players</span>
+                <progress className="lobby-fill" value={sh.population} max={sh.hardCap} aria-label={`${sh.id} fill`} />
+                <span className={sh.open ? "lobby-open" : "lobby-closed"}>{sh.open ? "Open" : "Full"}</span>
+              </li>
+            ))}
+          </ul>
+          {!(shards && shards.length > 0) && <p className="lobby-note" data-testid="lobby-world-card">The Verse: one world.</p>}
         </section>
       </main>
       <footer className="lobby-foot">Desktop {appVersion} · {platform}</footer>
