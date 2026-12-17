@@ -332,7 +332,7 @@ export function WorldView({
     <div className={`world-root${touchUi ? " w-shell-touch" : ""}${hudOn ? " w-hud" : ""}`}>
       <header className="w-top">
         <div className="w-brand">
-          <span className="mark" />
+          <img className="mark" src="/dot-cluster-light.svg" alt="" width={26} height={26} />
           AIVERSE
         </div>
         <div className="w-universe">
