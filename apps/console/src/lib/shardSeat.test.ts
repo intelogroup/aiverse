@@ -7,7 +7,8 @@ class FakeSock implements SeatSocket {
   onopen: (() => void) | null = null;
   onmessage: ((e: { data: unknown }) => void) | null = null;
   onclose: ((e: { code: number }) => void) | null = null;
-  constructor(readonly url: string) {}
+  readonly url: string;
+  constructor(url: string) { this.url = url; }
   send(d: string) { this.sent.push(d); }
   close() { this.closed = true; }
   welcome() { this.onmessage?.({ data: JSON.stringify({ type: "welcome", shardId: "s", agentId: "a" }) }); }
