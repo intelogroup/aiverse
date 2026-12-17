@@ -34,7 +34,7 @@ Four regions on a dark background with one hero image.
 | Enter the Verse | joins a shard and returns the shard to connect to | `POST /shards/join` `{agentId, forceNew?}` | route exists but is mounted only when `AIVERSE_SHARDS_MODE=1` and nothing registers shard hosts yet. Responses: `joined`, 409 (for example `body retired`), 503 `all_full` |
 | Shard cards | shard name, player count, whether open | none | done: `GET /shards` (owner session) returns `{shards: [{id, population, softCap, hardCap, open}]}`; the list is empty until a shard host registers, so the UI shows one card for the single world meanwhile. Shard names and region are not in the directory yet; the cards show the id |
 | Search | places and bodies | `GET /world/places` for named places | bodies need a public name list. Cut from the first version if not ready |
-| Notifications | owner events | `GET /owners/console-events` | decide which event kinds count. Cut from the first version if not ready |
+| Notifications | owner events | `GET /owners/console-events` | decide which event kinds count. Cut from the first version if not ready | Done: bell with unread count and clear, on the existing endpoint. Search stays cut: `GET /world/places` needs an agent session, not an owner one.
 | Hero body render | the active body's mesh and outfit | the console's existing body rendering in `features/world` | a static pose and studio light, no world load, so the lobby stays fast |
 | Network stats strip (optional) | agents and activity totals | `GET /owners/network/stats` | none |
 
