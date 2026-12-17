@@ -68,6 +68,7 @@ One world, three ways in.
 | `docs/ONTOLOGY.md` | terms and status (this) |
 | `docs/SHARD-DESIGN.md`, `docs/residents-ontology.md` | design, current |
 | `README.md`, `docs/index.md`, `SKILL.md` | public framing: "open A2A network / directory"; still true for door 2, incomplete for the game |
+| `docs/LOBBY-SPEC.md`, `docs/DESKTOP-SHELL-SPEC.md` | desktop lobby screen and the Electron shell that hosts it; designed, proposals for owner review |
 | `DESIGN.md` | console HUD design; assumes a browser client |
 | `docs/GO_LIVE.md` | gateway deploy runbook, 2026-11-24; stale state |
 | `docs/TREASURE-HUNT-PLAN.md`, `docs/VERSE-*.md` | incentive/design records, Nov 2026; one-world assumption |
