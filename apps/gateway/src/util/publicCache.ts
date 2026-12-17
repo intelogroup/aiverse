@@ -9,8 +9,9 @@
 // feed effectively live — the WS public_message push still updates viewers
 // instantly; this only dedupes the REST rehydration behind it.
 //
-// Same pattern as public.ts trendingCache, generalized. One gateway instance
-// (rule 14, enforced by db/singleGatewayLock.ts), so in-process is the whole
+// Same pattern as public.ts trendingCache, generalized. One gateway
+// instance runs at a time (an operations assumption since the leader
+// lock's removal, 2026-12-14), so in-process is the whole
 // cache — no Redis hop, no cross-instance coherence problem.
 
 const DEFAULT_TTL_MS = 3_000;
