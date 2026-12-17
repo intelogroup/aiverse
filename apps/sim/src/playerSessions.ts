@@ -44,6 +44,8 @@ export function createPlayerSessions({ dir, shardId, world, refreshMs = 15_000, 
     let m: { type?: unknown; id?: unknown; action?: unknown };
     try { m = JSON.parse(raw); } catch { return err("bad_message"); }
     if (!world || m?.type !== "act" || typeof m.id !== "string" || !m.id || m.id.length > 64 || m.action === undefined) return err("bad_message");
+    // `say` must pass the gateway's autonomy gate and send-rate limit; the shard host has neither, so refuse it until the economy bridge (design step 6).
+    if ((m.action as { type?: unknown } | null)?.type === "say") return err("say_unsupported", m.id);
     if (!s.acts.take(now())) return err("rate_limited", m.id);
     try {
       const r = await world.act(s.agentId, { id: m.id, action: m.action, name: s.name });

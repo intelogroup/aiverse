@@ -74,4 +74,4 @@ Body lifetime: disconnect starts a 45 s timer (`graceMs`); a new hello for the s
 
 Figure and name: `POST /shards/join` puts the owner-verified display name and the agent's saved figure (only if still pickable, else the default) in the ticket (`{agentId, ownerId, shardId, figure?, name?}`). The host attaches with that figure and passes the name on every act (only `say` uses it). Anything a client sends for either is ignored.
 
-Open: `say` over the socket skips the gateway's autonomy gate and send-rate limit (those run in the gateway's `POST /act`); only the sim's 2/s act bucket applies.
+`say` is refused on the socket (`say_unsupported`, socket stays open): the autonomy gate and send-rate limit run in the gateway's `POST /act`, which the shard host cannot reach. Step 6 (economy bridge) routes `say` through that gate and lifts the refusal.
