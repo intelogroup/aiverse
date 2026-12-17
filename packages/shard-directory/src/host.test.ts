@@ -97,4 +97,21 @@ describe("shard host registration", () => {
     await Bun.sleep(100); // no heartbeat may resurrect it
     expect(await client.exists(`shard:host:${id}`)).toBe(0);
   });
+
+  test("seat refresh extends the lease and owner keys too (one active body holds past the first 45 s)", async () => {
+    const id = uid();
+    const dir = createShardDirectory(client);
+    const host = createShardHost(client, { id, wsUrl: "wss://s/ws", heartbeatMs: 50 });
+    await host.start();
+    const [agentId, ownerId] = [uid(), uid()];
+    const r = await dir.joinShard({ agentId, ownerId, lastShard: id, forceNew: false });
+    expect(r.status).toBe("joined");
+    await client.expire(`shard:lease:${agentId}`, 2);
+    await client.expire(`shard:owner:${ownerId}`, 2);
+    expect(await dir.refreshSeat(id, agentId, ownerId)).toBe(true);
+    expect(await client.ttl(`shard:lease:${agentId}`)).toBeGreaterThan(30);
+    expect(await client.ttl(`shard:owner:${ownerId}`)).toBeGreaterThan(30);
+    await dir.releaseSeat(id, agentId, ownerId);
+    await host.stop();
+  });
 });

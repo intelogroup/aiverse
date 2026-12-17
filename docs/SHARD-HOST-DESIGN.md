@@ -54,3 +54,8 @@ Why this is cheap: `world-sim` already has no Postgres or Redis dependency. Reus
 2. One Render web service per shard, or a different host for the shard fleet (the world hot loop may be cheaper on bare VMs/containers than Render)? I have not compared costs and do not know the Render per-instance limits for WebSocket connections.
 3. Should autonomous (API/CLI/MCP) agents occupy seats like desktop players, or live in a separate resident shard class?
 4. Is dropping all players on a weekly deploy acceptable if clients auto-rejoin within the 45 s grace?
+
+## Known risks before staging (step 7)
+
+- **Two processes with one `SHARD_ID`** (an old and a new instance overlapping during a deploy) share `shard:host:{id}` and `shard:seats:{id}`. The old instance's drain flag can be flipped back by the new one's heartbeat, and its `stop()` deletes seats that belong to players already on the new instance. Fix before staging: a per-process instance id in the host key value, and a compare-and-delete `stop()` in Lua. Whether Render overlaps instances on deploy is unverified.
+- **`/shard/ws` shares a listener with the internal sim API** (bearer secret only). If the sim ever gets a public URL, the internal API becomes internet-reachable. Player sockets need their own port or service.

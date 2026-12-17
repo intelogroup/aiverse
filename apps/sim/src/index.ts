@@ -7,6 +7,7 @@ import { AmbientWorld } from "@aiverse/world-sim/ambientWorld";
 import { WorldService } from "@aiverse/world-sim/worldService";
 import { createSimServer } from "./server";
 import { startShardHost } from "./shardHost";
+import { SHARD_WS_PATH, shardWsHandlers, upgradeShardWs } from "./shardWs";
 
 const secret = process.env.SIM_INTERNAL_SECRET ?? "";
 if (secret.length < 32) throw new Error("SIM_INTERNAL_SECRET must contain at least 32 characters");
@@ -20,7 +21,16 @@ const TICK_MS = 50;
 const service = new WorldService({ sim, maxBodies, movableProps: process.env.SIM_MOVABLE_PROPS === "1", stallConsumables: process.env.SIM_STALL_CONSUMABLES === "1", movementEnergy: process.env.SIM_MOVEMENT_ENERGY === "1", ambient: process.env.SIM_AMBIENT === "0" ? undefined : new AmbientWorld() });
 const app = createSimServer({ service, secret, maxBodies, tickMs: TICK_MS });
 
-const server = Bun.serve({ hostname: process.env.SIM_HOST ?? "127.0.0.1", port: Number(process.env.SIM_PORT ?? 3020), fetch: app.fetch });
+// SHARD_ID set = this sim is a shard host: it registers in the directory and accepts ticketed player sockets on /shard/ws.
+// Unset = unchanged behavior (no Redis, no socket path). Registered before listening is harmless: tickets live 30 s.
+const shardHost = await startShardHost(process.env);
+
+const server = Bun.serve({
+  hostname: process.env.SIM_HOST ?? "127.0.0.1",
+  port: Number(process.env.SIM_PORT ?? 3020),
+  fetch: (req, srv) => (shardHost && new URL(req.url).pathname === SHARD_WS_PATH ? upgradeShardWs(req, srv) : app.fetch(req)),
+  websocket: shardHost ? shardWsHandlers(shardHost.sessions) : { message() {} },
+});
 console.log(JSON.stringify({ event: "sim_listening", url: server.url.toString() }));
 
 // Real-time loop: advance the world by the wall time since the last tick, capped so one stall cannot become a burst of catch-up work.
@@ -36,9 +46,6 @@ const loop = setInterval(() => {
   app.recordTick(cost);
   if (cost > 100 && ++slow % 20 === 1) console.warn(JSON.stringify({ event: "sim_slow_tick", ms: Math.round(cost), bodies: service.bodyCount }));
 }, TICK_MS);
-
-// SHARD_ID set = this sim is a shard host (registers in the directory); unset = unchanged behavior.
-const shardHost = await startShardHost(process.env);
 
 let stopping = false;
 const stop = async () => {
