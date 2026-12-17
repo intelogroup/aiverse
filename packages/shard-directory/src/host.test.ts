@@ -54,9 +54,35 @@ describe("shard host registration", () => {
     await host.drain();
     await Bun.sleep(100);
     expect((await dir.listLiveShards()).find((s) => s.id === id)?.draining).toBe(true);
-    const r = await dir.joinShard({ agentId: uid(), ownerId: uid(), lastShard: id, forceNew: true });
-    if (r.status === "joined") expect(r.shardId).not.toBe(id);
+    const r = await dir.joinShard({ agentId: uid(), ownerId: uid(), lastShard: id, forceNew: false });
+    expect(r.status === "joined" ? r.shardId : null).not.toBe(id); // draining shards take no one, even as the last shard
     await host.stop();
+  });
+
+  test("heartbeat re-adds the id to shard:ids if it was pruned", async () => {
+    const id = uid();
+    const host = createShardHost(client, { id, wsUrl: "wss://s/ws", heartbeatMs: 30 });
+    await host.start();
+    await client.srem("shard:ids", id);
+    await Bun.sleep(100);
+    expect(await client.sismember("shard:ids", id)).toBe(1);
+    await host.stop();
+  });
+
+  test("a body seated on a stopped shard rejoins another shard at once (no lease lockout)", async () => {
+    const dir = createShardDirectory(client);
+    const [a, b] = [uid(), uid()];
+    const [agent, owner] = [uid(), uid()];
+    const hostA = createShardHost(client, { id: a, wsUrl: "wss://a/ws", heartbeatMs: 50 });
+    await hostA.start();
+    const first = await dir.joinShard({ agentId: agent, ownerId: owner, lastShard: a, forceNew: false });
+    expect(first.status === "joined" ? first.shardId : null).toBe(a);
+    await hostA.stop();
+    const hostB = createShardHost(client, { id: b, wsUrl: "wss://b/ws", heartbeatMs: 50 });
+    await hostB.start();
+    const again = await dir.joinShard({ agentId: agent, ownerId: owner, lastShard: a, forceNew: false });
+    expect(again.status === "joined" ? again.shardId : again.status).toBe(b);
+    await hostB.stop();
   });
 
   test("stop deregisters and clears the shard's seats", async () => {

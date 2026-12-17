@@ -18,7 +18,8 @@ export function createShardHost(redis: Redis, opts: ShardHostOptions) {
 
   const publish = async () => {
     if (stopped) return;
-    await redis.set(`shard:host:${id}`, JSON.stringify({ wsUrl, draining }), "EX", ttlS);
+    // SADD every beat: a pruned or lost set entry heals itself instead of orphaning a live host
+    await redis.multi().sadd("shard:ids", id).set(`shard:host:${id}`, JSON.stringify({ wsUrl, draining }), "EX", ttlS).exec();
   };
   const beat = () => { publish().catch(() => {}); }; // a missed beat is covered by the TTL margin; the next one retries
 
@@ -28,7 +29,6 @@ export function createShardHost(redis: Redis, opts: ShardHostOptions) {
     async start() {
       if (!stopped) return;
       stopped = false;
-      await redis.sadd("shard:ids", id);
       await publish();
       timer = setInterval(beat, heartbeatMs);
     },
