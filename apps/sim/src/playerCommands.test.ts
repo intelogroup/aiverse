@@ -165,9 +165,19 @@ describe("player commands", () => {
   test("the ticket's figure is used on attach and its name on every act; the client cannot override either", async () => {
     const t = await setup();
     const { c, h } = await t.seat(undefined, { figure: "remy", name: "Ada" });
-    await t.send(h, { type: "act", id: "s1", action: { type: "say", text: "hi" }, name: "Mallory", figure: "evil" });
+    await t.send(h, { type: "act", id: "s1", action: { type: "go_to", place: "stall-0" }, name: "Mallory", figure: "evil" });
     expect(c.sent.at(-1).type).toBe("ack");
     expect(t.w.calls).toEqual([{ attach: "remy" }, { act: "Ada" }]);
+    await t.done();
+  });
+
+  test("say is refused on the socket (it would skip the gateway's autonomy gate and send limit) and the socket stays open", async () => {
+    const t = await setup();
+    const { c, h } = await t.seat();
+    await t.send(h, { type: "act", id: "s1", action: { type: "say", text: "hi" } });
+    expect(c.sent.at(-1)).toEqual({ type: "error", code: "say_unsupported", id: "s1" });
+    expect(t.w.calls.some((x: any) => "act" in x)).toBe(false);
+    expect(c.closed()).toBeNull();
     await t.done();
   });
 });
