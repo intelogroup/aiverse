@@ -1297,6 +1297,10 @@ input:focus {
 .lobby-main { padding: 16px; display: flex; flex-direction: column; gap: 16px; }
 .lobby-top { display: flex; justify-content: flex-end; gap: 12px; align-items: center; }
 .lobby-chip { border: 1px solid var(--lobby-edge); border-radius: 999px; padding: 6px 14px; }
+.lobby-bell { background: transparent; color: inherit; cursor: pointer; font: inherit; }
+.lobby-top { position: relative; }
+.lobby-notes { position: absolute; top: 100%; right: 0; z-index: 5; list-style: none; margin: 8px 0 0; padding: 8px; min-width: 280px; display: flex; flex-direction: column; gap: 8px; background: var(--lobby-glass); backdrop-filter: blur(12px); border: 1px solid var(--lobby-edge); border-radius: 12px; }
+.lobby-notes li { display: flex; justify-content: space-between; gap: 12px; align-items: center; }
 .lobby-shards { display: flex; flex-direction: column; gap: 8px; }
 .lobby-cards { list-style: none; margin: 0; padding: 0; display: flex; gap: 12px; flex-wrap: wrap; }
 .lobby-card { display: flex; flex-direction: column; gap: 4px; padding: 12px 16px; background: var(--lobby-glass); border: 1px solid var(--lobby-edge); border-radius: 12px; }

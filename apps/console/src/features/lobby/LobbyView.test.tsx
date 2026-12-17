@@ -11,6 +11,7 @@ const props = { platform: "darwin", appVersion: "0.1.0", onEnter: vi.fn(), onMap
 beforeEach(() => {
   vi.spyOn(api, "ownerProgress").mockRejectedValue(new Error("off"));
   vi.spyOn(api, "shards").mockRejectedValue(new Error("off"));
+  vi.spyOn(api, "listConsoleEvents").mockRejectedValue(new Error("off"));
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); props.onEnter.mockReset(); });
 
@@ -83,5 +84,24 @@ describe("LobbyView", () => {
     expect(a.textContent).toMatch(/s1.*3 \/ 80.*Open/);
     expect(b.textContent).toMatch(/s2.*80 \/ 80.*Full/);
     expect(screen.queryByTestId("lobby-world-card")).toBeNull();
+  });
+  const ev = (id: string, summary: string) => ({ id, agentId: "a1", ownerId: "o1", severity: "attention" as const, summary, refConversationId: null, createdAt: "t", resolvedAt: null });
+  it("bell counts unread events, lists them, and clears one", async () => {
+    vi.spyOn(api, "listConsoleEvents").mockResolvedValue({ events: [ev("e1", "Nova needs you"), ev("e2", "Cabin ready")] });
+    const resolve = vi.spyOn(api, "resolveConsoleEvent").mockResolvedValue({ event: ev("e1", "x") });
+    render(<LobbyView {...props} agents={[agent()]} />);
+    await waitFor(() => expect(screen.getByTestId("lobby-bell").textContent).toBe("Alerts (2)"));
+    fireEvent.click(screen.getByTestId("lobby-bell"));
+    expect(screen.getAllByTestId("lobby-note")).toHaveLength(2);
+    fireEvent.click(screen.getAllByRole("button", { name: "Clear" })[0]);
+    await waitFor(() => expect(screen.getAllByTestId("lobby-note")).toHaveLength(1));
+    expect(resolve).toHaveBeenCalledWith("e1");
+  });
+  it("bell shows nothing new when the read fails, and Enter still works", () => {
+    render(<LobbyView {...props} agents={[agent()]} />);
+    expect(screen.getByTestId("lobby-bell").textContent).toBe("Alerts");
+    fireEvent.click(screen.getByTestId("lobby-bell"));
+    expect(screen.getByTestId("lobby-notes").textContent).toMatch(/nothing new/i);
+    expect((screen.getByRole("button", { name: "Enter the Verse" }) as HTMLButtonElement).disabled).toBe(false);
   });
 });

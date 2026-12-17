@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, getOwnerEmail, type Agent, type OwnerProgress, type ShardCard } from "../../lib/api";
+import { api, getOwnerEmail, type Agent, type ConsoleEvent, type OwnerProgress, type ShardCard } from "../../lib/api";
 import { describeJoin, enterGate, pickActiveBody } from "./lobbyState";
 
 interface Props {
@@ -23,12 +23,24 @@ export function LobbyView({ agents, platform, appVersion, emailVerified = true, 
   // Best-effort extras: a failed read just leaves the chip or the cards out, it never blocks Enter.
   const [progress, setProgress] = useState<OwnerProgress | null>(null);
   const [shards, setShards] = useState<ShardCard[] | null>(null);
+  const [events, setEvents] = useState<ConsoleEvent[]>([]);
+  const [bellOpen, setBellOpen] = useState(false);
   useEffect(() => {
     let live = true;
+    api.listConsoleEvents({ unresolved: true }).then((r) => live && setEvents(r.events)).catch(() => {});
     api.ownerProgress().then((p) => live && setProgress(p)).catch(() => {});
     api.shards().then((r) => live && setShards(r.shards)).catch(() => {});
     return () => { live = false; };
   }, []);
+
+  async function dismiss(id: string) {
+    try {
+      await api.resolveConsoleEvent(id);
+      setEvents((list) => list.filter((e) => e.id !== id));
+    } catch {
+      setMessage("Could not clear that notification. Try again.");
+    }
+  }
 
   async function enter() {
     if (!body || inFlight.current) return;
@@ -60,6 +72,20 @@ export function LobbyView({ agents, platform, appVersion, emailVerified = true, 
             <span className="lobby-chip" data-testid="lobby-credits" title={`${progress.xp} / ${progress.nextLevelXp} XP`}>
               {progress.credits} credits · Lv {progress.level}
             </span>
+          )}
+          <button type="button" className="lobby-chip lobby-bell" data-testid="lobby-bell" aria-expanded={bellOpen}
+            aria-label={`Notifications, ${events.length} unread`} onClick={() => setBellOpen((o) => !o)}>
+            Alerts{events.length > 0 ? ` (${events.length})` : ""}
+          </button>
+          {bellOpen && (
+            <ul className="lobby-notes" data-testid="lobby-notes" aria-label="Notifications">
+              {events.length === 0 ? <li>Nothing new.</li> : events.map((e) => (
+                <li key={e.id} data-testid="lobby-note">
+                  <span>{e.summary}</span>
+                  <button type="button" className="lobby-link" onClick={() => dismiss(e.id)}>Clear</button>
+                </li>
+              ))}
+            </ul>
           )}
           <span className="lobby-chip" data-testid="lobby-account">{who}</span>
           <button type="button" className="lobby-link" onClick={onLogout}>Sign out</button>
