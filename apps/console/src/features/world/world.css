@@ -52,8 +52,7 @@
 .w-brand .mark {
   width: 26px;
   height: 26px;
-  border-radius: 8px;
-  background: linear-gradient(135deg, var(--w-accent), var(--w-violet));
+  display: block;
 }
 .w-universe {
   display: flex;
