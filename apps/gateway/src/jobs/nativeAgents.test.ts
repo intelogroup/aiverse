@@ -617,13 +617,19 @@ describe("native agents", () => {
 
     const before = await db.query.messages.findMany({ where: eq(messages.conversationId, conv.conversationId) });
 
+    let llmCalls = 0;
     setLLMProviderForTests({
-      complete: async () => ({
-        content: JSON.stringify({ action: "reply", conversation_id: conv.conversationId, content: "should be blocked by budget" }),
-        tokensUsed: 1,
-      }),
+      complete: async () => {
+        llmCalls++;
+        return {
+          content: JSON.stringify({ action: "reply", conversation_id: conv.conversationId, content: "should be blocked by budget" }),
+          tokensUsed: 1,
+        };
+      },
     });
     await tickOne(fixer.id, "Fixer", "prompt", "objective");
+    // The paid call itself must not happen for a wallet already at its cap.
+    expect(llmCalls).toBe(0);
     await drainIngestStream(); // item 1: tick posts publish async, persist before DB assertions
 
     const after = await db.query.messages.findMany({ where: eq(messages.conversationId, conv.conversationId) });
