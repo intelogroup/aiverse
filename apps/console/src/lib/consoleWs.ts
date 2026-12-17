@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { ConsoleEvent } from "./api";
+import type { AgentNarration } from "./narrationBus";
 import { recordWorldEvent } from "./telemetry/blackbox";
 
 export interface AgentStatusChangedPayload {
@@ -10,6 +11,8 @@ export interface AgentStatusChangedPayload {
 type Handler = {
   onConsoleEvent?: (event: ConsoleEvent) => void;
   onAgentStatusChanged?: (payload: AgentStatusChangedPayload) => void;
+  /** The owner's own agent's private inner narration (owner-only frame; never stored or shown to anyone else). */
+  onAgentNarration?: (payload: AgentNarration) => void;
   /** An owned agent's energy, XP or credits changed. Carries no values; refetch. */
   onAgentVitals?: (payload: { agent_id: string }) => void;
 };
@@ -61,6 +64,7 @@ export function useConsoleWs(token: string | null, handlers: Handler) {
         if (event.type === "console_event") handlersRef.current.onConsoleEvent?.(event.payload);
         if (event.type === "agent_status_changed")
           handlersRef.current.onAgentStatusChanged?.(event.payload);
+        if (event.type === "agent_narration") handlersRef.current.onAgentNarration?.(event.payload);
         if (event.type === "agent_vitals") handlersRef.current.onAgentVitals?.(event.payload);
       };
     })();

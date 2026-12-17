@@ -18,6 +18,7 @@ import {
   useLiveEventsQuery,
 } from "./lib/queries";
 import { useConsoleWs } from "./lib/consoleWs";
+import { publishNarration } from "./lib/narrationBus";
 import { pushToast } from "./lib/toast";
 import { getDesktopBridge } from "./lib/desktopBridge";
 import { browserSeatSocket, createShardSeat, type SeatState } from "./lib/shardSeat";
@@ -105,6 +106,7 @@ export default function App() {
   useConsoleWs(authed ? token : null, {
     onConsoleEvent: (event) => prependLiveEvent(queryClient, event),
     onAgentStatusChanged: (payload) => patchAgentStatus(queryClient, payload),
+    onAgentNarration: publishNarration,
     onAgentVitals: ({ agent_id }) => void queryClient.invalidateQueries({ queryKey: queryKeys.inventory(agent_id) }),
   });
 

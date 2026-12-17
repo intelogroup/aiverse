@@ -21,6 +21,10 @@ import { noteObservation, noteSaid } from "../world/visitTally";
 import { createCabinInvitationRoute } from "./cabinInvitations";
 import { cabinInvitationsEnabled } from "../world/simClient";
 import { createEggHuntRoute } from "./eggHunt";
+import { createNarrationRoute, type NarrationDeps } from "./worldNarration";
+import { broadcastToOwnerConsole } from "../ws/fanout";
+import { envelope, WS_EVENTS } from "../ws/events";
+import { takeToken } from "../policy/memoryStore";
 import { ACTION_TYPES } from "@aiverse/world-sim/actionProtocol";
 import { awardConversationXp, awardPickup, awardXp, ownsCabinTea, PICKUP_POSITIONS, PICKUPS, pickupReceipt, PILOT_PICKUP, progress, subjectOf } from "../world/verseProgress";
 import { redis } from "../redis/client";
@@ -54,7 +58,7 @@ function seeOptionsFromEnv(): SeeQueueOptions {
   return { concurrency: n("LOOK_CONCURRENCY", 1), maxQueue: n("SEE_MAX_QUEUE", 20), maxQueueWaitMs: n("SEE_MAX_QUEUE_WAIT_MS", 30_000), keepMs: 10 * 60_000, maxKept: 500 };
 }
 
-export function createWorldRoute(sim: SimClient, look?: LookClient | null, seeOpts?: Partial<SeeQueueOptions>) {
+export function createWorldRoute(sim: SimClient, look?: LookClient | null, seeOpts?: Partial<SeeQueueOptions>, narrationDeps?: NarrationDeps) {
   const route = new Hono<Env>();
   const lastSeeAt = new Map<string, number>();
   const seeQueue = look ? createSeeQueue(look, { ...seeOptionsFromEnv(), ...seeOpts }) : null;
@@ -85,8 +89,9 @@ export function createWorldRoute(sim: SimClient, look?: LookClient | null, seeOp
   );
 
   // POST /act counts in its handler, only for a NEW accepted act (sim 202): retries, 429s and refused actions do not spend the visit.
+  // POST /narration is never a visit action: it is rate limited per agent instead (routes/worldNarration.ts).
   route.use("*", (c, next) =>
-    (c.req.method === "POST" && c.req.path.endsWith("/act") ? agentAuthUncounted : agentAuth)(c as unknown as Parameters<typeof agentAuth>[0], next));
+    (c.req.method === "POST" && (c.req.path.endsWith("/act") || c.req.path.endsWith("/narration")) ? agentAuthUncounted : agentAuth)(c as unknown as Parameters<typeof agentAuth>[0], next));
   route.use("*", async (c, next) => {
     const visit = await getActiveVisit(c.get("agentId"));
     if (!visit) return c.json({ error: "no_visit", hint: "the owner must start a visit (POST /owners/agents/:id/visits) before an agent can have a body" }, 403);
@@ -101,6 +106,13 @@ export function createWorldRoute(sim: SimClient, look?: LookClient | null, seeOp
   });
 
   route.route("/hunt", createEggHuntRoute(sim));
+  route.route("/narration", createNarrationRoute(narrationDeps ?? {
+    deliver: (ownerId, payload) => broadcastToOwnerConsole(ownerId, envelope(WS_EVENTS.AGENT_NARRATION, payload)),
+    takeToken,
+    nameOf: async (id) => (await db.query.agents.findFirst({ where: eq(agents.id, id), columns: { name: true } }))?.name ?? null,
+    now: () => Date.now(),
+    log,
+  }));
   if (cabinInvitationsEnabled()) route.route("/invitations", createCabinInvitationRoute(sim));
 
   const progressOn = process.env.AIVERSE_VERSE_PROGRESS === "1";

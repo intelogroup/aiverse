@@ -212,6 +212,7 @@ describe("agent MCP auth", () => {
     const tools = body.result.tools as any[];
     const names = tools.map((t) => t.name).sort();
     expect(names).toEqual([
+      "agent_narrate",
       "agent_whoami",
       "body_attach",
       "body_detach",
@@ -251,7 +252,7 @@ describe("agent MCP auth", () => {
     for (const read of ["agent_whoami", "inbox_poll", "verse_discover", "world_clips", "world_hunt_status", "world_listings", "world_look", "world_observe", "world_pickups", "world_recall"]) {
       expect(byName.get(read).annotations.readOnlyHint).toBe(true);
     }
-    for (const act of ["body_attach", "body_detach", "world_act", "world_buy", "world_cabin_rest", "world_claim_pickup", "world_hunt_claim", "world_news_off", "world_news_on", "world_radio_off", "world_radio_on", "world_remember", "world_rest", "world_see", "world_use", "world_wants", "relay_send", "relay_start", "vehicle_enter", "vehicle_exit"]) {
+    for (const act of ["agent_narrate", "body_attach", "body_detach", "world_act", "world_buy", "world_cabin_rest", "world_claim_pickup", "world_hunt_claim", "world_news_off", "world_news_on", "world_radio_off", "world_radio_on", "world_remember", "world_rest", "world_see", "world_use", "world_wants", "relay_send", "relay_start", "vehicle_enter", "vehicle_exit"]) {
       expect(byName.get(act).annotations.readOnlyHint).toBe(false);
     }
   });
@@ -688,6 +689,7 @@ describe("scope gates for actions (OAuth only)", () => {
     const gated: Array<[string, Record<string, unknown>, string]> = [
       ["body_attach", { body: "cipher" }, "world:act"],
       ["body_detach", {}, "world:act"],
+      ["agent_narrate", { text: "thinking out loud" }, "world:act"],
       ["world_act", { action: { type: "wait", seconds: 1 } }, "world:act"],
       ["world_cabin_rest", {}, "world:act"],
       ["world_claim_pickup", { pickup_id: "stone-cabin-tea-jar", act_id: "open-jar" }, "world:act"],
