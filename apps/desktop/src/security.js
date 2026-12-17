@@ -37,9 +37,19 @@ function navigationDecision(url, origins, externalHosts) {
   return "deny";
 }
 
-/** Permissions the page may get. Microphone is added in build step 3, not here. */
-function isPermissionGranted(permission) {
-  return permission === "fullscreen";
+/**
+ * Permissions the page may get, only for a frame on the app's own origin:
+ * fullscreen, and the microphone (a `media` request asking for audio and
+ * nothing else: no camera, no screen). `ctx` is {url, mediaTypes}.
+ */
+function isPermissionGranted(permission, ctx, origins) {
+  if (!ctx || !isAppUrl(ctx.url, origins)) return false;
+  if (permission === "fullscreen") return true;
+  if (permission === "media") {
+    const t = ctx.mediaTypes;
+    return Array.isArray(t) && t.length > 0 && t.every((x) => x === "audio");
+  }
+  return false;
 }
 
 module.exports = {
