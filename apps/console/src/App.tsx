@@ -123,6 +123,8 @@ export default function App() {
     // Desktop shell: also wipe the partition (cookies, caches), not just the token.
     void getDesktopBridge()?.signOut().catch(() => {});
     setAuthed(false);
+    // Desktop: the next sign-in lands on the lobby again, not the world.
+    if (getDesktopBridge()) setView("lobby");
     queryClient.setQueryData(queryKeys.agents, { agents: [] });
     queryClient.removeQueries({ queryKey: queryKeys.owner });
   }
