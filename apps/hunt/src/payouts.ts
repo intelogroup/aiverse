@@ -62,6 +62,9 @@ export interface PayoutRow {
   paid_at: number | null;
 }
 
+/** PayPal's duplicate-batch (sender_batch_id) window. */
+const PAYPAL_BATCH_DEDUPE_MS = 30 * 24 * 60 * 60 * 1000;
+
 export class PayoutError extends Error {
   code: string;
   constructor(code: string, message?: string) {
@@ -270,6 +273,14 @@ export async function initiatePayout(
     row = getPayoutByPrize(db, prizeId)!;
   }
 
+  // PayPal deduplicates a sender_batch_id for 30 days. Past that, a resubmit
+  // of an attempt that may have landed (ambiguous failure) could pay twice.
+  if (now - row.created_at >= PAYPAL_BATCH_DEDUPE_MS) {
+    throw new PayoutError(
+      "payout_retry_window_expired",
+      "the original submit is outside PayPal's 30-day duplicate-batch window; reconcile by hand",
+    );
+  }
   // Submit (or resubmit after an ambiguous failure — same key, see header).
   let res: any;
   try {
