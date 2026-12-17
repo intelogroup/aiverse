@@ -810,6 +810,7 @@ export function GlbWorld({ ownerAgentNames, hud = false }: { /** Names of the si
           data-testid="follow-sound"
           onClick={() => {
             const sound = soundRef.current;
+            if (!sound) return;
             if (sound.consent !== "granted") sound.grantConsent();
             else sound.setMuted(!sound.muted);
             bumpFollowSound((n) => n + 1);

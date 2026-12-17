@@ -121,7 +121,7 @@ describe("AgentSpeech", () => {
     const slept: number[] = [];
     const r = rig({
       now: () => t,
-      sleep: async (ms) => { slept.push(ms); t += ms; },
+      sleep: async (ms: number) => { slept.push(ms); t += ms; },
       speak: async () => { t += 500; return { shape: "live", seconds: 3, firstChunkMs: 120, startMs: 200, rate: 2.5, buffered: false }; },
       prepare: async () => { throw new Error("must not be used when streaming works"); },
     } as never);
