@@ -228,7 +228,27 @@ export interface CabinInvitation {
   guestArrivedAt: string | null;
 }
 
+export type JoinOutcome =
+  | { status: "joined"; shardId: string; wsUrl: string; ticket: string; rejoined: boolean }
+  | { status: "same_full"; offerNew: true }
+  | { status: "all_full"; retryAfterMs: number }
+  | { status: "body_active"; activeAgentId: string }
+  | { status: "error"; message: string };
+
+/** POST /shards/join. 409/503 carry a typed body the lobby renders, so they are results, not throws. */
+async function joinShard(agentId: string): Promise<JoinOutcome> {
+  const res = await fetch(`${BASE}/shards/join`, {
+    method: "POST",
+    headers: { "content-type": "application/json", ...(ownerToken ? { authorization: `Bearer ${ownerToken}` } : {}) },
+    body: JSON.stringify({ agentId }),
+  });
+  const body = await res.json().catch(() => null);
+  if (body && typeof body.status === "string") return body as JoinOutcome;
+  return { status: "error", message: body?.error ?? `join failed: ${res.status}` };
+}
+
 export const api = {
+  joinShard,
   register: (email: string, password: string) =>
     request<{ token: string; owner: Owner }>("/owners/register", {
       method: "POST",
