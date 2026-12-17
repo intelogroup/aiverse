@@ -26,7 +26,7 @@ import { ScoutAgent } from "./ScoutAgent";
 import { RemoteCast } from "./RemoteCast";
 import { OwnerFollowCam } from "./OwnerFollowCam";
 import { CameraFocus } from "./CameraFocus";
-import { pickOwnBody, type RosterBody } from "./ownerFollow";
+import type { RosterBody } from "./ownerFollow";
 import { RemoteBodies } from "./remoteFrames";
 import { hudBridge } from "./hud/hudBridge";
 import { hop, resolveTarget, spectatable } from "./spectate";

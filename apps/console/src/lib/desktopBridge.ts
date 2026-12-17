@@ -9,7 +9,7 @@ export interface AiverseDesktopBridge {
   readonly signOut: () => Promise<boolean>;
 }
 
-export function getDesktopBridge(w: { aiverseDesktop?: unknown } = window): AiverseDesktopBridge | null {
+export function getDesktopBridge(w: { aiverseDesktop?: unknown } = window as unknown as { aiverseDesktop?: unknown }): AiverseDesktopBridge | null {
   const b = w.aiverseDesktop as Partial<AiverseDesktopBridge> | undefined;
   if (!b || typeof b.platform !== "string" || typeof b.appVersion !== "string") return null;
   const signOut = typeof b.signOut === "function" ? b.signOut : async () => false;
