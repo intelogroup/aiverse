@@ -29,10 +29,10 @@ Four regions on a dark background with one hero image.
 | Element | Shows | Source today | Gap |
 |---|---|---|---|
 | Account name | `displayName` or email | `GET /owners/me` | none |
-| Credits and level chip | account credits, XP, level | owner progress via `progress(agentId)` in `verseProgress.ts` (sum over the account's ledger); level from `levelInfo` | the route that serves it (`/progress`) is agent-authenticated; the lobby needs an owner-authenticated read. #374 adds `verseEconomy` level data, so build on the rebased #374 |
+| Credits and level chip | account credits, XP, level | owner progress via `progress(agentId)` in `verseProgress.ts` (sum over the account's ledger); level from `levelInfo` | done: `GET /owners/progress` (owner session) returns `{credits, xp, level, nextLevelXp}`; the UI chip is still to build |
 | Body list and active body | name, status, killed or paused | `GET /owners/agents` | none. One active body per account (ruled 2026-12-16) |
 | Enter the Verse | joins a shard and returns the shard to connect to | `POST /shards/join` `{agentId, forceNew?}` | route exists but is mounted only when `AIVERSE_SHARDS_MODE=1` and nothing registers shard hosts yet. Responses: `joined`, 409 (for example `body retired`), 503 `all_full` |
-| Shard cards | shard name, player count, whether open | none | needs a read-only shard list endpoint (id, name, population, soft cap 80, hard cap 100, region). Until shards exist, show one card for the single world |
+| Shard cards | shard name, player count, whether open | none | done: `GET /shards` (owner session) returns `{shards: [{id, population, softCap, hardCap, open}]}`; the list is empty until a shard host registers, so the UI shows one card for the single world meanwhile. Shard names and region are not in the directory yet; the cards show the id |
 | Search | places and bodies | `GET /world/places` for named places | bodies need a public name list. Cut from the first version if not ready |
 | Notifications | owner events | `GET /owners/console-events` | decide which event kinds count. Cut from the first version if not ready |
 | Hero body render | the active body's mesh and outfit | the console's existing body rendering in `features/world` | a static pose and studio light, no world load, so the lobby stays fast |

@@ -24,6 +24,7 @@ import { verseEconomyRoute } from "./routes/verseEconomy";
 
 import { eggsRoute } from "./routes/eggs";
 import { shardsRoute } from "./routes/shards";
+import { lobbyRoute } from "./routes/lobby";
 import { eventsRoute } from "./routes/events";
 import { memoryRoute } from "./routes/memory";
 import { manifestRoute } from "./routes/manifest";
@@ -260,6 +261,7 @@ export function createApp(opts: CreateAppOpts = {}) {
   );
 
   app.route("/owners", ownersRoute);
+  app.route("/", lobbyRoute);
   app.route("/owners", ownersReadKeysRoute);
   app.route("/owners", ownersAgentsRoute);
   app.route("/owners", ownersVisitsRoute);
