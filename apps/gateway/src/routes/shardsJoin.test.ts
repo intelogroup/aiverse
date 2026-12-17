@@ -5,6 +5,7 @@ import { agents, playerShard } from "@aiverse/shared/schema";
 import { db } from "../db/client";
 import { redis } from "../redis/client";
 import { registerTestAgent } from "../testUtils/registerAgent";
+import { agentBodies } from "@aiverse/world-sim/bodies";
 import { createApp } from "../app";
 
 process.env.AIVERSE_SHARDS_MODE = "1";
@@ -88,5 +89,20 @@ describe("shards mode off", () => {
     const off = createApp();
     const res = await off.request("/shards/join", { method: "POST" });
     expect(res.status).toBe(404);
+  });
+
+  test("the ticket carries the agent's display name and its saved figure, never an unpickable one", async () => {
+    await liveShard();
+    const o = await registerTestAgent(app, "TicketFig");
+    const figure = agentBodies()[0]!.id;
+    await db.update(agents).set({ body: figure }).where(eq(agents.id, o.agentId));
+    const r1 = (await (await join(o.ownerToken, { agentId: o.agentId })).json()) as { ticket: string };
+    expect(JSON.parse((await redis.get(`shard:ticket:${r1.ticket}`))!)).toMatchObject({ agentId: o.agentId, name: "TicketFig", figure });
+    await redis.del(`shard:lease:${o.agentId}`);
+    await db.update(agents).set({ body: "not-a-body" }).where(eq(agents.id, o.agentId));
+    const r2 = (await (await join(o.ownerToken, { agentId: o.agentId })).json()) as { ticket: string };
+    const t2 = JSON.parse((await redis.get(`shard:ticket:${r2.ticket}`))!);
+    expect(t2.name).toBe("TicketFig");
+    expect(t2.figure).toBeUndefined();
   });
 });

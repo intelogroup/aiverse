@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import Redis from "ioredis";
 import { createShardDirectory } from "./index";
 import { createShardHost } from "./host";
@@ -6,6 +6,8 @@ import { createShardHost } from "./host";
 const url = process.env.REDIS_URL ?? "redis://127.0.0.1:6399";
 const client = new Redis(url);
 afterAll(() => client.quit());
+// Shared Redis: live shards left by other suites would win placement and break the expectations below.
+beforeAll(async () => { for (const id of await client.smembers("shard:ids")) await client.del(`shard:host:${id}`); await client.del("shard:ids"); });
 const uid = () => `h${Math.random().toString(36).slice(2, 10)}`;
 
 describe("shard host registration", () => {
