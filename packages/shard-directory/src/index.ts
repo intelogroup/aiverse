@@ -166,3 +166,4 @@ export function createShardDirectory(redis: Redis) {
 }
 
 export type ShardDirectory = ReturnType<typeof createShardDirectory>;
+export * from "./host";
