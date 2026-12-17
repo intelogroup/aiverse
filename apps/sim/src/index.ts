@@ -1,10 +1,12 @@
 // apps/sim — the server-side world: loads City 3 once, ticks every agent's body in real time, and serves the gateway over a private port.
 //   SIM_INTERNAL_SECRET  required (>= 32 chars): the gateway presents it on every call
+//   SHARD_ID, SHARD_WS_URL, REDIS_URL, SHARD_DRAIN_MS  optional shard-host mode (see ./shardHost.ts)
 //   SIM_PORT (3020), SIM_HOST (127.0.0.1), SIM_ASSETS_DIR (apps/console/public/assets), SIM_MAX_BODIES (200)
 import { loadVerseSim } from "@aiverse/world-sim/node/loadWorld";
 import { AmbientWorld } from "@aiverse/world-sim/ambientWorld";
 import { WorldService } from "@aiverse/world-sim/worldService";
 import { createSimServer } from "./server";
+import { startShardHost } from "./shardHost";
 
 const secret = process.env.SIM_INTERNAL_SECRET ?? "";
 if (secret.length < 32) throw new Error("SIM_INTERNAL_SECRET must contain at least 32 characters");
@@ -35,6 +37,17 @@ const loop = setInterval(() => {
   if (cost > 100 && ++slow % 20 === 1) console.warn(JSON.stringify({ event: "sim_slow_tick", ms: Math.round(cost), bodies: service.bodyCount }));
 }, TICK_MS);
 
-const stop = () => { clearInterval(loop); server.stop(); process.exit(0); };
+// SHARD_ID set = this sim is a shard host (registers in the directory); unset = unchanged behavior.
+const shardHost = await startShardHost(process.env);
+
+let stopping = false;
+const stop = async () => {
+  if (stopping) return;
+  stopping = true;
+  await shardHost?.shutdown().catch((e) => console.error(JSON.stringify({ event: "shard_shutdown_error", error: String(e) }))); // stop admitting first, keep serving during the grace
+  clearInterval(loop);
+  server.stop();
+  process.exit(0);
+};
 process.on("SIGINT", stop);
 process.on("SIGTERM", stop);
