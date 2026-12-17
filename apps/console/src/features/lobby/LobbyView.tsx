@@ -1,5 +1,5 @@
-import { useRef, useState } from "react";
-import { api, getOwnerEmail, type Agent } from "../../lib/api";
+import { useEffect, useRef, useState } from "react";
+import { api, getOwnerEmail, type Agent, type OwnerProgress, type ShardCard } from "../../lib/api";
 import { describeJoin, enterGate, pickActiveBody } from "./lobbyState";
 
 interface Props {
@@ -20,6 +20,15 @@ export function LobbyView({ agents, platform, appVersion, emailVerified = true, 
   const online = typeof navigator === "undefined" ? true : navigator.onLine;
   const gate = enterGate({ body, online, joining, emailVerified });
   const who = getOwnerEmail() ?? "Player";
+  // Best-effort extras: a failed read just leaves the chip or the cards out, it never blocks Enter.
+  const [progress, setProgress] = useState<OwnerProgress | null>(null);
+  const [shards, setShards] = useState<ShardCard[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    api.ownerProgress().then((p) => live && setProgress(p)).catch(() => {});
+    api.shards().then((r) => live && setShards(r.shards)).catch(() => {});
+    return () => { live = false; };
+  }, []);
 
   async function enter() {
     if (!body || inFlight.current) return;
@@ -47,6 +56,11 @@ export function LobbyView({ agents, platform, appVersion, emailVerified = true, 
       </nav>
       <main className="lobby-main">
         <header className="lobby-top">
+          {progress && (
+            <span className="lobby-chip" data-testid="lobby-credits" title={`${progress.xp} / ${progress.nextLevelXp} XP`}>
+              {progress.credits} credits · Lv {progress.level}
+            </span>
+          )}
           <span className="lobby-chip" data-testid="lobby-account">{who}</span>
           <button type="button" className="lobby-link" onClick={onLogout}>Sign out</button>
         </header>
@@ -61,6 +75,22 @@ export function LobbyView({ agents, platform, appVersion, emailVerified = true, 
             {joining ? "Joining…" : "Enter the Verse"}
           </button>
           {(gate.reason || message) && <p role="status" className="lobby-note">{message ?? gate.reason}</p>}
+        </section>
+        <section className="lobby-shards" aria-label="Where to go" data-testid="lobby-shards">
+          <h2>Where to go</h2>
+          {shards && shards.length > 0 ? (
+            <ul className="lobby-cards">
+              {shards.map((sh) => (
+                <li key={sh.id} className="lobby-card" data-testid="lobby-shard">
+                  <b>{sh.id}</b>
+                  <span>{sh.population} / {sh.softCap} players</span>
+                  <span className={sh.open ? "lobby-open" : "lobby-closed"}>{sh.open ? "Open" : "Full"}</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="lobby-note" data-testid="lobby-world-card">The Verse: one world.</p>
+          )}
         </section>
       </main>
       <footer className="lobby-foot">Desktop {appVersion} · {platform}</footer>

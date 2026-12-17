@@ -247,8 +247,13 @@ async function joinShard(agentId: string): Promise<JoinOutcome> {
   return { status: "error", message: body?.error ?? `join failed: ${res.status}` };
 }
 
+export interface OwnerProgress { credits: number; xp: number; level: number; nextLevelXp: number }
+export interface ShardCard { id: string; population: number; softCap: number; hardCap: number; open: boolean }
+
 export const api = {
   joinShard,
+  ownerProgress: () => request<OwnerProgress>("/owners/progress"),
+  shards: () => request<{ shards: ShardCard[] }>("/shards"),
   register: (email: string, password: string) =>
     request<{ token: string; owner: Owner }>("/owners/register", {
       method: "POST",
