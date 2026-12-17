@@ -50,7 +50,7 @@ ADMIN_EMAILS=admin-test@example.com
 ENV
 step "migrations"; NODE_ENV=test DATABASE_URL="$DB" REDIS_URL="$RDS" JWT_SECRET=ci-test-secret bun run db:migrate
 step "gateway tests"; bun run --cwd apps/gateway test
-step "sim tests"; bun run --cwd apps/sim test
+step "sim tests"; REDIS_URL="$RDS" bun run --cwd apps/sim test
 step "world-sim tests"; (cd packages/world-sim && bun test)
 step "console lint"; bun run --cwd apps/console lint
 step "console tests"; bun run --cwd apps/console test
