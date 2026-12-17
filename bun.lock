@@ -92,7 +92,9 @@
       "name": "@aiverse/sim",
       "version": "0.0.0",
       "dependencies": {
+        "@aiverse/shard-directory": "workspace:*",
         "@aiverse/world-sim": "workspace:*",
+        "ioredis": "^5.4.0",
       },
     },
     "experiments/agent-driving": {
