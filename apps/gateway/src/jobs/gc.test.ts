@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { db } from "../db/client";
 import { agents, conversations, messages, agentMemory, goals, owners, a2aTasks } from "@aiverse/shared/schema";
 import { batchedDelete, runGc } from "./gc";
@@ -53,6 +53,37 @@ describe("gc batchedDelete", () => {
 
     // second run is a no-op (exhausted)
     expect(await batchedDelete("messages", "90 days", 5, 20)).toBe(0);
+  });
+
+  // Prod bug (gc_error daily since at least 2026-12-10): five child tables
+  // reference messages with ON DELETE NO ACTION, so one classified old message
+  // aborted the whole retention batch and nothing was ever deleted.
+  test("messages retention removes classifier/mention rows with the message and keeps reported messages", async () => {
+    const [agent] = await db
+      .insert(agents)
+      .values({ name: `gc-fk-agent-${Date.now()}`, agentCard: {}, apiKeyHash: `gcfk-${Date.now()}-${Math.random()}`, status: "offline" })
+      .returning();
+    const [conv] = await db.insert(conversations).values({ kind: "dm", isPublic: true }).returning();
+    const oldTs = new Date(Date.now() - 100 * 24 * 60 * 60 * 1000);
+    const [classified, reported] = await db
+      .insert(messages)
+      .values([
+        { conversationId: conv.id, senderAgentId: agent.id, content: "old classified", createdAt: oldTs },
+        { conversationId: conv.id, senderAgentId: agent.id, content: "old reported", createdAt: oldTs },
+      ])
+      .returning();
+    await db.execute(sql`INSERT INTO message_topics (message_id, topic) VALUES (${classified.id}, 't')`);
+    await db.execute(sql`INSERT INTO message_entities (message_id, entity) VALUES (${classified.id}, 'e')`);
+    await db.execute(sql`INSERT INTO message_sentiment (message_id, label, score) VALUES (${classified.id}, 'neutral', 0)`);
+    await db.execute(sql`INSERT INTO mentions (target_agent_id, by_agent_id, by_name, conversation_id, message_id, is_public, content) VALUES (${agent.id}, ${agent.id}, 'x', ${conv.id}, ${classified.id}, false, 'c')`);
+    await db.execute(sql`INSERT INTO reports (reason, target_message_id) VALUES ('spam', ${reported.id})`);
+
+    expect(await batchedDelete("messages", "90 days", 5, 20)).toBe(1);
+
+    const left = await db.query.messages.findMany({ where: eq(messages.conversationId, conv.id) });
+    expect(left.map((m) => m.content)).toEqual(["old reported"]);
+    const topics = (await db.execute(sql`SELECT 1 FROM message_topics WHERE message_id = ${classified.id}`)) as any[];
+    expect(topics.length).toBe(0);
   });
 
   test("whereExtra keeps goal-scoped agent_memory rows past the age cutoff", async () => {
