@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LobbyView } from "./LobbyView";
 import { api, type Agent } from "../../lib/api";
 import { describeJoin, enterGate, pickActiveBody } from "./lobbyState";
@@ -7,6 +7,11 @@ import { describeJoin, enterGate, pickActiveBody } from "./lobbyState";
 const agent = (o: Partial<Agent> = {}): Agent => ({ id: "a1", name: "Nova", agentCard: { capabilities: [] }, status: "online", ...o });
 const props = { platform: "darwin", appVersion: "0.1.0", onEnter: vi.fn(), onMap: vi.fn(), onLogout: vi.fn() };
 
+// Every LobbyView test gets quiet defaults for the extra reads; tests that care override them.
+beforeEach(() => {
+  vi.spyOn(api, "ownerProgress").mockRejectedValue(new Error("off"));
+  vi.spyOn(api, "shards").mockRejectedValue(new Error("off"));
+});
 afterEach(() => { cleanup(); vi.restoreAllMocks(); props.onEnter.mockReset(); });
 
 describe("lobbyState", () => {
@@ -55,5 +60,28 @@ describe("LobbyView", () => {
     await waitFor(() => expect(screen.getByRole("status").textContent).toMatch(/full/i));
     expect(props.onEnter).not.toHaveBeenCalled();
     expect((screen.getByRole("button", { name: "Enter the Verse" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+  it("shows credits and level in a chip when the progress read works", async () => {
+    vi.spyOn(api, "ownerProgress").mockResolvedValue({ credits: 7, xp: 250, level: 2, nextLevelXp: 400 });
+    render(<LobbyView {...props} agents={[agent()]} />);
+    await waitFor(() => expect(screen.getByTestId("lobby-credits").textContent).toBe("7 credits · Lv 2"));
+  });
+  it("omits the chip and shows the one-world card when the reads fail; Enter still works", () => {
+    render(<LobbyView {...props} agents={[agent()]} />);
+    expect(screen.queryByTestId("lobby-credits")).toBeNull();
+    expect(screen.getByTestId("lobby-world-card")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Enter the Verse" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+  it("renders a card per live shard with population and open state", async () => {
+    vi.spyOn(api, "shards").mockResolvedValue({ shards: [
+      { id: "s1", population: 3, softCap: 80, hardCap: 100, open: true },
+      { id: "s2", population: 80, softCap: 80, hardCap: 100, open: false },
+    ] });
+    render(<LobbyView {...props} agents={[agent()]} />);
+    await waitFor(() => expect(screen.getAllByTestId("lobby-shard")).toHaveLength(2));
+    const [a, b] = screen.getAllByTestId("lobby-shard");
+    expect(a.textContent).toMatch(/s1.*3 \/ 80.*Open/);
+    expect(b.textContent).toMatch(/s2.*80 \/ 80.*Full/);
+    expect(screen.queryByTestId("lobby-world-card")).toBeNull();
   });
 });
