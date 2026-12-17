@@ -65,15 +65,20 @@ export async function ownsCabinTea(agentId: string) {
   return Boolean(item);
 }
 
+/** The ACCOUNT's credits and XP, read by owner id (the ledger is keyed by account). */
+export async function ownerProgress(ownerId: string, store: Pick<typeof db, "select"> = db) {
+  const [totals] = await store.select({
+    credits: sql<number>`coalesce(sum(${verseProgressEvents.credits}), 0)::float8`,
+    xp: sql<number>`coalesce(sum(${verseProgressEvents.xp}), 0)::float8`,
+  }).from(verseProgressEvents).where(eq(verseProgressEvents.subjectId, ownerId));
+  return totals;
+}
+
 /** The ACCOUNT's credits and XP (sum over the owner's ledger, whichever body earned it). An unowned agent has none. */
 export async function progress(agentId: string, store: Pick<typeof db, "select"> = db) {
   const subjectId = await subjectOf(agentId, store);
   if (!subjectId) return { credits: 0, xp: 0 };
-  const [totals] = await store.select({
-    credits: sql<number>`coalesce(sum(${verseProgressEvents.credits}), 0)::float8`,
-    xp: sql<number>`coalesce(sum(${verseProgressEvents.xp}), 0)::float8`,
-  }).from(verseProgressEvents).where(eq(verseProgressEvents.subjectId, subjectId));
-  return totals;
+  return ownerProgress(subjectId, store);
 }
 
 type LedgerWriter = Pick<typeof db, "insert" | "select" | "execute">;
