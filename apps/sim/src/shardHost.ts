@@ -1,5 +1,7 @@
 import Redis from "ioredis";
 import { createShardDirectory, createShardHost } from "@aiverse/shard-directory";
+import type { WorldService } from "@aiverse/world-sim/worldService";
+import { runAct } from "./commands";
 import { createPlayerSessions } from "./playerSessions";
 
 // Opt-in shard-host mode (docs/SHARD-HOST-DESIGN.md). Without SHARD_ID the sim runs exactly as before: no Redis, no registration.
@@ -9,7 +11,7 @@ import { createPlayerSessions } from "./playerSessions";
 //   SHARD_DRAIN_MS  grace between "stop admitting" and deregistering on SIGTERM (default 5000)
 export type RunningShardHost = { id: string; sessions: ReturnType<typeof createPlayerSessions>; shutdown: () => Promise<void> };
 
-export async function startShardHost(env: Record<string, string | undefined>): Promise<RunningShardHost | null> {
+export async function startShardHost(env: Record<string, string | undefined>, service?: WorldService): Promise<RunningShardHost | null> {
   const id = env.SHARD_ID?.trim();
   if (!id) return null;
   const wsUrl = env.SHARD_WS_URL?.trim();
@@ -20,7 +22,11 @@ export async function startShardHost(env: Record<string, string | undefined>): P
 
   const redis = new Redis(redisUrl);
   const host = createShardHost(redis, { id, wsUrl });
-  const sessions = createPlayerSessions({ dir: createShardDirectory(redis), shardId: id });
+  const sessions = createPlayerSessions({
+    dir: createShardDirectory(redis), shardId: id,
+    // Default figure and no display name for now: the ticket carries neither (see docs/SHARD-HOST-DESIGN.md, step 4).
+    world: service && { has: (a) => service.has(a), attach: (a) => service.attach(a), detach: (a) => service.detach(a), act: (a, m) => runAct(service, a, m) },
+  });
   await host.start();
   console.log(JSON.stringify({ event: "shard_registered", id, wsUrl }));
 

@@ -59,3 +59,16 @@ Why this is cheap: `world-sim` already has no Postgres or Redis dependency. Reus
 
 - **Two processes with one `SHARD_ID`** (an old and a new instance overlapping during a deploy) share `shard:host:{id}` and `shard:seats:{id}`. The old instance's drain flag can be flipped back by the new one's heartbeat, and its `stop()` deletes seats that belong to players already on the new instance. Fix before staging: a per-process instance id in the host key value, and a compare-and-delete `stop()` in Lua. Whether Render overlaps instances on deploy is unverified.
 - **`/shard/ws` shares a listener with the internal sim API** (bearer secret only). If the sim ever gets a public URL, the internal API becomes internet-reachable. Player sockets need their own port or service.
+
+## Step 4: inbound commands (implemented, flag off)
+
+After `welcome` the host attaches the body (`WorldService.attach(agentId)`, default figure) unless it is already there. Messages:
+
+- client → host: `{type:"act", id, action}` (same `action` union and ids as `POST /bodies/:id/act`; `id` ≤ 64 chars).
+- host → client: `{type:"ack", id, status:"accepted"|"replay", act}` (mirrors HTTP 202/200), or `{type:"error", code, id?}` with `bad_message`, `rate_limited`, or a `WorldError` code (`invalid_action`, `no_body`). An error never closes the socket.
+- Same act path as HTTP: `runAct` in `apps/sim/src/commands.ts`; same token bucket (`bucket.ts`, 2/s, burst 4) per body.
+- Attach failure (`world_full`) closes with 1013 after an error frame.
+
+Body lifetime: disconnect starts a 45 s timer (`graceMs`); a new hello for the same agent cancels it, otherwise the body is detached. 4410 (replaced) keeps the body; 4409 (seat lost) detaches at once; `closeAll` clears the timers and does not detach. Sockets never write into the HTTP expiry map (that sweeper only detaches bodies that have an entry), so the grace timer is the only expiry for socket bodies.
+
+Open for the owner: the ticket carries no figure (skin) id and no display name, so every socket body gets the default figure and `say` has no name. Taking either from the client's hello would let a player claim a skin they do not own; the proper fix is to put both in the ticket at `/shards/join` (changes the shard-directory ticket shape).

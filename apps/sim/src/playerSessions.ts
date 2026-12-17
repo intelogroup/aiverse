@@ -1,4 +1,5 @@
 import type { ShardDirectory } from "@aiverse/shard-directory";
+import { ACT_PER_S, Bucket } from "./bucket";
 
 // Player connections on a shard host (docs/SHARD-HOST-DESIGN.md "Player WebSocket", "Seat refresh"). Transport-agnostic: the
 // Bun WebSocket adapter lives in index.ts, tests drive it with fake sockets. Redis (the directory) stays the authority:
@@ -11,17 +12,44 @@ export type PlayerSocket = { send(data: string): void; close(code: number, reaso
 export type PlayerHandle = { message(raw: string): Promise<void>; close(): void };
 
 type Dir = Pick<ShardDirectory, "redeemTicket" | "refreshSeat">;
-type Opts = { dir: Dir; shardId: string; refreshMs?: number; helloTimeoutMs?: number };
-type Seated = { sock: PlayerSocket; agentId: string; ownerId: string; timer: ReturnType<typeof setInterval> };
+/** What a seated player may do to the world: attach its body, act, detach. The real WorldService is wired in shardHost.ts. */
+export type PlayerWorld = {
+  has(agentId: string): boolean;
+  attach(agentId: string): unknown;
+  detach(agentId: string): unknown;
+  act(agentId: string, msg: { id: string; action: unknown }): Promise<{ act: unknown; replay: boolean }>;
+};
+type Opts = { dir: Dir; shardId: string; world?: PlayerWorld; refreshMs?: number; helloTimeoutMs?: number; graceMs?: number; actPerS?: number; now?: () => number };
+type Seated = { sock: PlayerSocket; agentId: string; ownerId: string; timer: ReturnType<typeof setInterval>; acts: Bucket };
 
-export function createPlayerSessions({ dir, shardId, refreshMs = 15_000, helloTimeoutMs = 5_000 }: Opts) {
+// A disconnected player keeps the seat for 45 s (directory grace). The body lives as long as the seat can: if nobody rejoins in
+// graceMs the body is detached, because Redis seat expiry never reaches the sim. A new hello cancels the timer.
+export function createPlayerSessions({ dir, shardId, world, refreshMs = 15_000, helloTimeoutMs = 5_000, graceMs = 45_000, actPerS = ACT_PER_S, now = Date.now }: Opts) {
   const byAgent = new Map<string, Seated>();
+  const grace = new Map<string, ReturnType<typeof setTimeout>>();
+  const cancelGrace = (agentId: string) => { const t = grace.get(agentId); if (t) { clearTimeout(t); grace.delete(agentId); } };
+  const errCode = (e: unknown) => (e && typeof (e as { code?: unknown }).code === "string" ? (e as { code: string }).code : "internal");
 
   const drop = (s: Seated, code: number, reason: string, error?: string) => {
     clearInterval(s.timer);
     if (byAgent.get(s.agentId) === s) byAgent.delete(s.agentId);
+    if (error === "seat_lost") world?.detach(s.agentId);
     try { if (error) s.sock.send(JSON.stringify({ type: "error", code: error })); s.sock.close(code, reason); } catch { /* socket already gone */ }
   };
+
+  // Inbound commands are intents (docs/SHARD-HOST-DESIGN.md "Input protocol"). A bad one gets an error frame, never a close:
+  // closing on a voice typo would be hostile. Only `act` exists so far.
+  async function command(s: Seated, raw: string) {
+    const err = (c: string, id?: string) => { try { s.sock.send(JSON.stringify(id === undefined ? { type: "error", code: c } : { type: "error", code: c, id })); } catch { /* gone */ } };
+    let m: { type?: unknown; id?: unknown; action?: unknown };
+    try { m = JSON.parse(raw); } catch { return err("bad_message"); }
+    if (!world || m?.type !== "act" || typeof m.id !== "string" || !m.id || m.id.length > 64 || m.action === undefined) return err("bad_message");
+    if (!s.acts.take(now())) return err("rate_limited", m.id);
+    try {
+      const r = await world.act(s.agentId, { id: m.id, action: m.action });
+      s.sock.send(JSON.stringify({ type: "ack", id: m.id, status: r.replay ? "replay" : "accepted", act: r.act }));
+    } catch (e) { err(errCode(e), m.id); }
+  }
 
   return {
     count: () => byAgent.size,
@@ -43,7 +71,8 @@ export function createPlayerSessions({ dir, shardId, refreshMs = 15_000, helloTi
 
       return {
         async message(raw) {
-          if (state !== "hello") return; // input protocol is step 4; the first message only
+          if (state === "seated" && seated) return command(seated, raw);
+          if (state !== "hello") return;
           state = "closed"; // no second hello while the ticket is being redeemed
           clearTimeout(helloTimer);
           let ticket: unknown;
@@ -55,8 +84,12 @@ export function createPlayerSessions({ dir, shardId, refreshMs = 15_000, helloTi
           if (t.shardId !== shardId) return reject(4403, "wrong_shard"); // ticket is already consumed; the client rejoins through /shards/join
           const prev = byAgent.get(t.agentId);
           if (prev) drop(prev, 4410, "replaced");
+          cancelGrace(t.agentId);
+          if (world && !world.has(t.agentId)) {
+            try { world.attach(t.agentId); } catch (e) { return reject(1013, errCode(e)); } // world_full and friends: the client may retry
+          }
           const s: Seated = {
-            sock, agentId: t.agentId, ownerId: t.ownerId,
+            sock, agentId: t.agentId, ownerId: t.ownerId, acts: new Bucket(actPerS, Math.max(2, actPerS * 2), now()),
             timer: setInterval(() => {
               dir.refreshSeat(shardId, s.agentId, s.ownerId).then(
                 (ok) => { if (!ok && byAgent.get(s.agentId) === s) drop(s, 4409, "seat_lost", "seat_lost"); },
@@ -74,12 +107,18 @@ export function createPlayerSessions({ dir, shardId, refreshMs = 15_000, helloTi
           gone = true;
           clearTimeout(helloTimer);
           state = "closed";
-          if (seated && byAgent.get(seated.agentId) === seated) { clearInterval(seated.timer); byAgent.delete(seated.agentId); }
+          if (seated && byAgent.get(seated.agentId) === seated) {
+            clearInterval(seated.timer); byAgent.delete(seated.agentId);
+            const id = seated.agentId;
+            if (world) grace.set(id, setTimeout(() => { grace.delete(id); world.detach(id); }, graceMs));
+          }
         },
       };
     },
 
     async closeAll(code: number, reason = "shard_closing") {
+      for (const t of grace.values()) clearTimeout(t);   // the process is going down; do not race it with detaches
+      grace.clear();
       for (const s of [...byAgent.values()]) drop(s, code, reason);
     },
   };

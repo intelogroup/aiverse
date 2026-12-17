@@ -23,7 +23,7 @@ const app = createSimServer({ service, secret, maxBodies, tickMs: TICK_MS });
 
 // SHARD_ID set = this sim is a shard host: it registers in the directory and accepts ticketed player sockets on /shard/ws.
 // Unset = unchanged behavior (no Redis, no socket path). Registered before listening is harmless: tickets live 30 s.
-const shardHost = await startShardHost(process.env);
+const shardHost = await startShardHost(process.env, service);
 
 const server = Bun.serve({
   hostname: process.env.SIM_HOST ?? "127.0.0.1",

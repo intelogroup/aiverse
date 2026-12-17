@@ -5,6 +5,8 @@
 // (the visit's deadline) so a missed "visit ended" call from the gateway cannot leave a body walking.
 import { createHash, timingSafeEqual } from "node:crypto";
 import { WorldError, WorldService, type WorldErrorCode } from "@aiverse/world-sim/worldService";
+import { Bucket, ACT_PER_S } from "./bucket";
+import { runAct } from "./commands";
 import { RollingWindow, routeClass, WINDOW_S, type RouteClass } from "./metrics";
 
 export const MAX_BODY_BYTES = 4096;
@@ -15,19 +17,6 @@ const STATUS: Record<WorldErrorCode, number> = {
   no_body: 404, invalid_action: 400, id_conflict: 409, world_full: 503, not_ready: 503, spawn_failed: 503,
 };
 
-/** Token bucket: `rate` tokens/s, burst `burst`. Time is injected for tests. */
-class Bucket {
-  private tokens: number;
-  private at: number;
-  constructor(private readonly rate: number, private readonly burst: number, now: number) { this.tokens = burst; this.at = now; }
-  take(now: number): boolean {
-    this.tokens = Math.min(this.burst, this.tokens + ((now - this.at) / 1000) * this.rate);
-    this.at = now;
-    if (this.tokens < 1) return false;
-    this.tokens -= 1;
-    return true;
-  }
-}
 
 export interface SimServerOpts {
   service: WorldService;
@@ -47,7 +36,7 @@ export function createSimServer(opts: SimServerOpts) {
   const { service, secret } = opts;
   const now = opts.now ?? Date.now;
   const want = digest(secret);
-  const actRate = opts.actPerS ?? 2;
+  const actRate = opts.actPerS ?? ACT_PER_S;
   const readRate = opts.readPerS ?? 5;
   const acts = new Map<string, Bucket>();
   /** One look per second per body: it costs about 10 ms of the sim tick. */
@@ -166,16 +155,8 @@ export function createSimServer(opts: SimServerOpts) {
         }
         if (req.method === "POST" && sub === "act" && !actId) {
           if (!bucket(acts, id, actRate).take(now())) return json({ error: "rate_limited" }, 429, { "retry-after": "1" });
-          const b = (await readJson(req)) as { id?: unknown; action?: unknown; name?: unknown };
-          // 202: a new act; 200: the same id and action again (idempotent replay, the gateway does not count it).
-          const replay = typeof b.id === "string" && service.has(id) && service.actRecord(id, b.id) !== undefined;
-          // `name` is the speaker's display name, set by the gateway (an agent cannot choose it); only `say` uses it.
-          const name = typeof b.name === "string" ? b.name.slice(0, 60) : undefined;
-          const rec = service.act(id, b.id as string, b.action, { name });
-          // Refusals the executor decides on the spot (unknown place, busy, seated) settle in a promise callback. Let those
-          // callbacks run so the answer says "settled: unknown place" instead of "running" (a cold model read the running
-          // answer as success and stopped, cold-world eval 2026-12-02). A real walk still answers running.
-          if (rec.state === "running") await new Promise((r) => setImmediate(r));
+          // 202: a new act; 200: the same id and action again (idempotent replay).
+          const { act: rec, replay } = await runAct(service, id, (await readJson(req)) as { id?: unknown; action?: unknown; name?: unknown });
           return json({ act: rec }, replay ? 200 : 202);
         }
       }
