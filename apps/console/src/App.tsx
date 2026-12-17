@@ -8,6 +8,7 @@ import {
   setOwnerEmail,
   SESSION_ENDED_EVENT,
   SESSION_ENDED_MESSAGE,
+  type JoinOutcome,
 } from "./lib/api";
 import { queryKeys } from "./lib/queryClient";
 import {
@@ -20,6 +21,7 @@ import { useConsoleWs } from "./lib/consoleWs";
 import { publishNarration } from "./lib/narrationBus";
 import { pushToast } from "./lib/toast";
 import { getDesktopBridge } from "./lib/desktopBridge";
+import { browserSeatSocket, createShardSeat, type SeatState } from "./lib/shardSeat";
 import { ToastStack } from "./components/ToastStack";
 
 const WorldView = lazy(() => import("./features/world/WorldView").then(m => ({ default: m.WorldView })));
@@ -68,6 +70,7 @@ export default function App() {
   const agentsError = agentsQuery.error;
   const agentsErrorAt = agentsQuery.errorUpdatedAt;
   const lastAgentsErrorAt = useRef(0);
+  const seatRef = useRef<ReturnType<typeof createShardSeat> | null>(null);
   useEffect(() => {
     if (!agentsError || agentsErrorAt === 0 || agentsErrorAt === lastAgentsErrorAt.current) return;
     lastAgentsErrorAt.current = agentsErrorAt;
@@ -107,6 +110,21 @@ export default function App() {
     onAgentVitals: ({ agent_id }) => void queryClient.invalidateQueries({ queryKey: queryKeys.inventory(agent_id) }),
   });
 
+  // Desktop lobby: Enter holds the player's seat on the shard until sign-out (docs/SHARD-DESIGN.md).
+  function enterShard(joined: JoinOutcome, agentId: string) {
+    seatRef.current?.stop();
+    const seat = createShardSeat({
+      agentId, join: api.joinShard, connect: browserSeatSocket,
+      onState: (s: SeatState) => {
+        if (s === "replaced") pushToast("This body entered the Verse from another window.", "attention");
+        if (s === "unavailable") pushToast("This body is already in the Verse.");
+      },
+    });
+    seatRef.current = seat;
+    seat.start(joined);
+    goWorld();
+  }
+
   function goWorld() {
     setView("world");
     window.history.pushState(null, "", "/");
@@ -118,6 +136,8 @@ export default function App() {
   }
 
   function logout() {
+    seatRef.current?.stop();
+    seatRef.current = null;
     // Best effort, before the token goes: the owner's agent leaves the world now instead of when its short visit lapses.
     void api.endWorldPresence().catch(() => {});
     setOwnerToken(null);
@@ -140,7 +160,7 @@ export default function App() {
           agents={agents}
           platform={bridge.platform}
           appVersion={bridge.appVersion}
-          onEnter={goWorld}
+          onEnter={enterShard}
           onMap={goWorld}
           onLogout={logout}
         />
