@@ -1532,6 +1532,8 @@ describe("owner-only narration relay", () => {
       expect(mine.frames).toHaveLength(1);
     } finally { mine.stop(); }
   });
+});
+
 test("the eat reply names saved energy apart from the sim's body stamina", async () => {
   const { ownerToken, agentId, agentToken } = await ownerWithAgent("StallEater");
   await startVisit(ownerToken, agentId);
