@@ -12,9 +12,10 @@ import { INGEST_STREAM, INGEST_GROUP } from "./jobs/ingestConsumer";
 // index.ts would also run its boot in this test process).
 //
 // Since 2026-12-14 there is no leader election (owner's ruling: no
-// dev-imposed leader): the singleton jobs start unconditionally once
-// boot prep completes. Exactly one gateway process must run — that is
-// an operations assumption now, not something the code enforces.
+// dev-imposed leader): every process serves HTTP/WS right after boot prep.
+// The singleton jobs are guarded by a Redis job mutex (jobs/jobLock.ts), not
+// a role: the process that wins the lock starts them, the others stand by
+// and take over if the holder exits or its TTL lapses.
 //
 // Singleton-job observability: startSingletonJobs starts every singleton
 // job together, behind one guard. The ingest consumer is the canary —
@@ -120,6 +121,8 @@ async function killChild(child: ReturnType<typeof Bun.spawn> | undefined) {
 // contention no longer flakes the suite.
 const BOOT_BUDGET_MS = 20_000;
 
+const uniqueLockKey = () => `test:gateway-job-lock:${process.pid}:${Date.now()}:${Math.random().toString(36).slice(2)}`;
+
 describe("unconditional boot (leader election removed, 2026-12-14)", () => {
   let child: ReturnType<typeof Bun.spawn> | undefined;
   const out = { stdout: "", stderr: "" };
@@ -154,12 +157,12 @@ describe("unconditional boot (leader election removed, 2026-12-14)", () => {
     child = undefined;
   });
 
-  test("child serves /health and WS promptly and starts the singleton jobs unconditionally", async () => {
+  test("child serves /health and WS promptly and wins the job lock and starts the singleton jobs", async () => {
     const ticket = crypto.randomUUID();
     await redis.set(`wsticket:agent:${ticket}`, probeAgentId, "EX", 60);
 
     const spawnedAt = Date.now();
-    child = spawnGateway({}, out);
+    child = spawnGateway({ AIVERSE_JOB_LOCK_KEY: uniqueLockKey() }, out);
 
     // /health answers once boot prep completes — nothing else gates it.
     const health = await waitFor(async () => {
@@ -192,14 +195,15 @@ describe("unconditional boot (leader election removed, 2026-12-14)", () => {
     expect(Date.now() - spawnedAt).toBeLessThan(BOOT_BUDGET_MS);
     ws.close();
 
-    // The singleton jobs started with no lock, no election, no other
-    // process involved: the ingest consumer's start line is the proof,
-    // corroborated by the consumer GROUP existing in Redis.
+    // A lone gateway wins the job lock and starts the singleton jobs: the
+    // ingest consumer's start line is the proof, corroborated by the
+    // consumer GROUP existing in Redis.
     await waitFor(() => (out.stdout.includes("ingest_consumer_started") ? true : null), 30_000, "ingest_consumer_started log");
     expect(await ingestGroupExists()).toBe(true);
     // No election machinery remains to log a role.
     expect(out.stdout).not.toContain("gateway_role");
     expect(out.stdout).not.toContain("gateway_leader_acquired");
+    expect(out.stdout).toContain("job_lock_acquired");
     expect(out.stderr).not.toContain("gateway_boot_error");
   }, 60_000);
 });
@@ -263,4 +267,79 @@ describe("boot with the database unreachable (DB-outage tolerance, 2026-11-24)",
     expect(out.stderr).not.toContain("gateway_boot_error");
     expect(child.exitCode).toBeNull();
   }, 45_000);
+});
+
+describe("job lock across processes (Redis job mutex)", () => {
+  const PORT_A = 4573;
+  const PORT_B = 4574;
+  const children: Array<ReturnType<typeof Bun.spawn> | undefined> = [];
+  const lockKeys: string[] = [];
+  afterAll(async () => {
+    for (const c of children) await killChild(c);
+    await Promise.all(lockKeys.map((k) => redis.del(k)));
+  });
+
+  const started = (o: { stdout: string }) => o.stdout.includes("ingest_consumer_started");
+  async function healthy(port: number) {
+    await waitFor(async () => {
+      try {
+        return (await fetch(`http://127.0.0.1:${port}/health`)).status === 200 ? true : null;
+      } catch {
+        return null;
+      }
+    }, BOOT_BUDGET_MS, `health on ${port}`);
+  }
+
+  test("two gateways, one lock: only the holder runs jobs, the standby still serves; SIGKILL of the holder hands over within TTL", async () => {
+    const key = uniqueLockKey();
+    lockKeys.push(key);
+    const lockEnv = { AIVERSE_JOB_LOCK_KEY: key, AIVERSE_JOB_LOCK_TTL_MS: "3000", AIVERSE_JOB_LOCK_RETRY_MS: "200" };
+    const a = { stdout: "", stderr: "" };
+    const b = { stdout: "", stderr: "" };
+
+    const childA = spawnGateway({ ...lockEnv, PORT: String(PORT_A) }, a);
+    children.push(childA);
+    await waitFor(() => (a.stdout.includes("job_lock_acquired") ? true : null), BOOT_BUDGET_MS, "A acquires lock");
+    await waitFor(() => (started(a) ? true : null), 30_000, "A starts jobs");
+
+    const childB = spawnGateway({ ...lockEnv, PORT: String(PORT_B) }, b);
+    children.push(childB);
+    await waitFor(() => (b.stdout.includes("job_lock_standby") ? true : null), BOOT_BUDGET_MS, "B on standby");
+    await healthy(PORT_B); // standby still serves
+    await sleep(2000);
+    expect(started(b)).toBe(false);
+    expect(b.stdout).not.toContain("job_lock_acquired");
+
+    // Hard kill: no release, no cleanup. B must win once A's TTL lapses.
+    const killedAt = Date.now();
+    childA.kill("SIGKILL");
+    await childA.exited;
+    await waitFor(() => (b.stdout.includes("job_lock_acquired") ? true : null), 10_000, "B takes over after SIGKILL");
+    expect(Date.now() - killedAt).toBeLessThan(3000 + 200 + 3000); // TTL + retry + scheduling slack
+    await waitFor(() => (started(b) ? true : null), 30_000, "B starts jobs");
+    expect(b.stderr).not.toContain("gateway_boot_error");
+    await killChild(childB); // free PORT_B for the next test
+  }, 90_000);
+
+  test("SIGTERM of the holder releases the lock: standby takes over well before the TTL", async () => {
+    const key = uniqueLockKey();
+    lockKeys.push(key);
+    const lockEnv = { AIVERSE_JOB_LOCK_KEY: key, AIVERSE_JOB_LOCK_TTL_MS: "30000", AIVERSE_JOB_LOCK_RETRY_MS: "200" };
+    const a = { stdout: "", stderr: "" };
+    const b = { stdout: "", stderr: "" };
+
+    const childA = spawnGateway({ ...lockEnv, PORT: String(PORT_A) }, a);
+    children.push(childA);
+    await waitFor(() => (a.stdout.includes("job_lock_acquired") ? true : null), BOOT_BUDGET_MS, "A acquires lock");
+    const childB = spawnGateway({ ...lockEnv, PORT: String(PORT_B) }, b);
+    children.push(childB);
+    await waitFor(() => (b.stdout.includes("job_lock_standby") ? true : null), BOOT_BUDGET_MS, "B on standby");
+
+    const termAt = Date.now();
+    childA.kill("SIGTERM");
+    const code = await Promise.race([childA.exited, sleep(10_000).then(() => "hung" as const)]);
+    expect(code).toBe(0); // exits on SIGTERM instead of lingering through the grace window
+    await waitFor(() => (b.stdout.includes("job_lock_acquired") ? true : null), 10_000, "B takes over after SIGTERM");
+    expect(Date.now() - termAt).toBeLessThan(10_000); // far below the 30 s TTL: it was released, not expired
+  }, 90_000);
 });

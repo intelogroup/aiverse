@@ -2,7 +2,9 @@ import { env } from "@aiverse/shared/env";
 import { createApp } from "./app";
 import { websocket, reconcilePresenceOnBoot, scheduleHeapStats } from "./ws/gateway";
 import { ensureRoomsSeeded } from "./db/seed";
-import { logError } from "./util/log";
+import { log, logError } from "./util/log";
+import { redis } from "./redis/client";
+import { acquireJobLockForever, jobLockConfigFromEnv, type JobLockHandle } from "./jobs/jobLock";
 import { captureGatewayError, initGatewaySentry } from "./telemetry/sentry";
 
 // Telemetry Phase 1: initialize before the handlers below so a crash
@@ -156,14 +158,49 @@ async function startSingletonJobsAfterPrep() {
   await startSingletonJobs();
 }
 
-// No election, no failover: the jobs start unconditionally once boot
-// prep completes. A failure starting them exits the process — before
-// the leader election was removed, a failure on the boot-win path
-// surfaced the same way, leaving the restart to the supervisor.
-startSingletonJobsAfterPrep().catch((err) => {
+// Job mutex (jobs/jobLock.ts), not a leader election: every process serves
+// HTTP/WS; only the process holding the Redis lock runs the singleton jobs.
+// A Render deploy overlaps the old and new process, so the new one stands by
+// (retrying) until the old one releases or its lock TTL lapses. Not awaited:
+// serving must never wait on the lock. Losing the lock exits the process —
+// the jobs have no stop hooks, so exit is the only safe step-down.
+let jobLock: JobLockHandle | null = null;
+let shuttingDown = false;
+const jobLockConfig = jobLockConfigFromEnv();
+void (async () => {
+  jobLock = await acquireJobLockForever(
+    {
+      redis,
+      config: jobLockConfig,
+      onLost: (reason) => {
+        logError("job_lock_lost", new Error(`job lock ${reason}; exiting to stop singleton jobs`));
+        process.exit(1);
+      },
+    },
+    { get aborted() { return shuttingDown; } },
+  );
+  if (jobLock && !shuttingDown) await startSingletonJobsAfterPrep();
+})().catch((err) => {
   logError("gateway_boot_error", err);
   process.exit(1);
 });
+
+// Graceful stop. nativeAgents registers its own SIGTERM listener, and any
+// listener suppresses Bun's default exit, so without this the old process
+// would keep ticking through the whole deploy grace window. Short wait lets
+// that listener finish stopRun(), then the lock is released right before exit
+// so the new process takes over immediately instead of waiting out the TTL.
+function shutdown(signal: string) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  log("gateway_shutdown", { signal });
+  setTimeout(async () => {
+    await Promise.race([jobLock?.release(), new Promise((r) => setTimeout(r, 1500))]);
+    process.exit(0);
+  }, 1500);
+}
+process.on("SIGTERM", () => shutdown("SIGTERM"));
+process.on("SIGINT", () => shutdown("SIGINT"));
 
 // Serving waits for boot prep (seed + presence reconcile) to COMPLETE.
 // Completion, not success: a failed step has already logged
