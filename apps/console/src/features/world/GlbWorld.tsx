@@ -1,3 +1,4 @@
+import { SceneBoundary } from "./SceneBoundary";
 import { assetUrl } from "../../lib/assetUrl";
 import { TeaElevator, TeaElevatorHud } from "./TeaElevatorView";
 import { TeaElevatorController } from "./teaElevator";
@@ -911,8 +912,8 @@ export function GlbWorld({ ownerAgentNames, hud = false }: { /** Names of the si
                 longPressRef={longPressRef}
               />
               <TeaBartender visitors={[botPosRef, scoutPosRef]} walk={walkColliders} getDirector={() => soundRef.current} />
-              <VillaEstate />
-              <MiraResident walk={walkColliders} visitNonce={miraVisitNonce} />
+              <SceneBoundary name="villa"><VillaEstate /></SceneBoundary>
+              <SceneBoundary name="mira"><MiraResident walk={walkColliders} visitNonce={miraVisitNonce} /></SceneBoundary>
           </>
         </Suspense>
         <Suspense fallback={null}>
@@ -946,7 +947,7 @@ export function GlbWorld({ ownerAgentNames, hud = false }: { /** Names of the si
           {agentOn ? (
             <ScoutAgent getMeshes={getColliderMeshes} walk={walkColliders} rooms={city3Rooms} door={teaDoorRef.current} positionRef={scoutPosRef} interact={interactRef.current} spawn={agentPair ? [-22.9, -68, 0] : undefined} />
           ) : null}
-          {streamOn ? <RemoteCast walk={walkColliders} bodies={remoteBodies} plates={hud && !agentOn ? plates : undefined} /> : null}
+          <SceneBoundary name="remote-cast">{streamOn ? <RemoteCast walk={walkColliders} bodies={remoteBodies} plates={hud && !agentOn ? plates : undefined} /> : null}</SceneBoundary>
           {hud ? <CameraFocus onFocus={setFocus} /> : null}
           {following && ownBody ? <OwnerFollowCam key={ownBody.n} bodies={remoteBodies} n={ownBody.n} onTakeOver={takeOver} /> : null}
           {agentPair ? (
