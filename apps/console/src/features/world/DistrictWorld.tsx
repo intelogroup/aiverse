@@ -6,6 +6,7 @@ import { fitShadow } from "./shadowFit";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import { useGLTF } from "@react-three/drei";
+import { coreHoldOver } from "./coreTextures";
 import { configureGltfLoader, extendGltf } from "./gltfExtensions";
 import { CameraCollider, buildColliders, type ColliderStats } from "./CameraCollider";
 import { bakeCollisionParts } from "./capsuleWorld";
@@ -199,7 +200,7 @@ export function DistrictWorld({ residentUrl, light, collide = true, meshesRef, w
     for (const d of defs) byUrl.set(d.farUrl!, [...(byUrl.get(d.farUrl!) ?? []), d]);
     // wait until the world is walkable (resident mounted or a first district in): the far set must not compete with the core's first paint
     // (measured cold, tile mode: 2.1/2.1/2.9 s to walkable with it racing the core, 2.1/1.8/1.8 s without)
-    const ready = () => residentReadyRef.current || groups.current.size > 0;
+    const ready = () => (residentReadyRef.current || groups.current.size > 0) && coreHoldOver();
     const start = () => { if (!live) return; if (!ready()) { timer = setTimeout(start, 250); return; } for (const [url, ds] of byUrl) loader.load(url, (g) => {
       if (!live) { disposeTree(g.scene); return; }
       originals.push(g.scene);
@@ -394,7 +395,7 @@ export function DistrictWorld({ residentUrl, light, collide = true, meshesRef, w
     dueEvictions(plan.unload, evictSince.current, nowMs, manifest.streaming?.evictGraceMs).forEach(unload);
     // Tiles are many and small: cap simultaneous requests so decode + BVH builds spread over frames instead of landing as one hitch.
     const maxLoading = manifest.streaming?.maxConcurrent ?? Infinity;
-    for (const id of plan.load) { if (loading.current.size >= maxLoading) break; const d = defs.find((x) => x.id === id); if (d) load(d); }
+    if (coreHoldOver(nowMs)) for (const id of plan.load) { if (loading.current.size >= maxLoading) break; const d = defs.find((x) => x.id === id); if (d) load(d); }
     // theme
     const t = blendTheme(focus, manifest); const prev = themeRef.current; themeRef.current = t;
     const u = (sky.material as THREE.ShaderMaterial).uniforms;

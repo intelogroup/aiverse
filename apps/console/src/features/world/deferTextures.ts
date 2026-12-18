@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import type { KTX2Loader } from "three/addons/loaders/KTX2Loader.js";
-import { beginCoreTextureBatch } from "./coreTextures";
+import { beginCoreTextureBatch, coreBatchStarted } from "./coreTextures";
 
 /**
  * Tile mode: a GLB's textures must not hold its geometry back. GLTFLoader resolves only once every texture has downloaded and
@@ -52,14 +52,23 @@ const slotsOf = (mat: THREE.Material): Slot[] => {
   return out;
 };
 
-export function deferTextures(loader: object, ktx2: KTX2Loader): void {
+/**
+ * The core tile's jpg/png textures are ~22 MB; the overlay must not wait for them. tools/city3/low_textures.py writes a <=256 px twin of
+ * each at tex/low/<same name>: the core loads those first (about 1 MB in all), opens the gate, and only then fetches the full ones and
+ * sharpens. Null for anything without a twin (KTX2 is already small; houses and the like).
+ */
+export function lowUrlFor(url: string): string | null {
+  return /\/tiles\/tex\/[^/]+\.(jpg|png)$/.test(url) ? url.replace(/\/([^/]+)$/, "/low/$1") : null;
+}
+
+export function deferTextures(loader: object, ktx2: KTX2Loader, plain: (url: string) => Promise<THREE.Texture> = (u) => new THREE.TextureLoader().loadAsync(u)): void {
   const l = loader as LoaderWithPlugins;
   if (l.__deferTextures || !l.pluginCallbacks) return; // configureGltfLoader runs on the same loader for every URL
   l.__deferTextures = true;
   const images = new Map<string, Promise<THREE.Texture>>(); // url -> real texture, shared by every tile that uses it in this page
   const real = (url: string, isKtx2: boolean): Promise<THREE.Texture> => {
     let p = images.get(url);
-    if (!p) { p = (isKtx2 ? ktx2.loadAsync(url) : new THREE.TextureLoader().loadAsync(url)); images.set(url, p); }
+    if (!p) { p = (isKtx2 ? ktx2.loadAsync(url) : plain(url)); images.set(url, p); }
     return p;
   };
   l.pluginCallbacks.unshift((parser) => {
@@ -90,11 +99,13 @@ export function deferTextures(loader: object, ktx2: KTX2Loader): void {
             for (const slot of slotsOf(mat)) { const u = slot.tex.userData.deferUrl as string | undefined; if (u) (waiting.get(u) ?? waiting.set(u, []).get(u)!).push(slot); }
           }
         });
+        const isCore = !coreBatchStarted();
         const settled = beginCoreTextureBatch(waiting.size); // the first GLB parsed is the core tile: the load overlay waits for its textures
         for (const [url, slots] of waiting) {
-          real(url, !!slots[0].tex.userData.deferKtx2).then((base) => {
-            // Slots that shared one placeholder (one texture index) share one real texture; only a different placeholder (another
-            // sampler / colour space / transform of the same image) gets its own copy.
+          // Slots that shared one placeholder (one texture index) share one real texture; only a different placeholder (another
+          // sampler / colour space / transform of the same image) gets its own copy. Run again for the full texture, the slots then
+          // hold the low-res one and it is the one disposed.
+          const apply = (base: THREE.Texture) => {
             const groups = new Map<THREE.Texture, Slot[]>();
             for (const slot of slots) (groups.get(slot.tex) ?? groups.set(slot.tex, []).get(slot.tex)!).push(slot);
             let first = true;
@@ -104,10 +115,18 @@ export function deferTextures(loader: object, ktx2: KTX2Loader): void {
               t.wrapS = ph.wrapS; t.wrapT = ph.wrapT; t.magFilter = ph.magFilter; t.minFilter = ph.minFilter;
               t.offset.copy(ph.offset); t.repeat.copy(ph.repeat); t.rotation = ph.rotation; t.center.copy(ph.center); t.matrixAutoUpdate = ph.matrixAutoUpdate; if (!ph.matrixAutoUpdate) t.matrix.copy(ph.matrix);
               t.needsUpdate = true;
-              for (const { mat, key } of ss) { (mat as unknown as Record<string, unknown>)[key] = t; mat.needsUpdate = true; }
+              for (const s of ss) { (s.mat as unknown as Record<string, unknown>)[s.key] = t; s.mat.needsUpdate = true; s.tex = t; }
               ph.dispose();
             }
-          }).catch((e) => console.warn("[tiles] texture failed", url, e)).finally(settled);
+          };
+          const isKtx2 = !!slots[0].tex.userData.deferKtx2;
+          const low = isCore && !isKtx2 ? lowUrlFor(url) : null;
+          let done = false; const fin = () => { if (!done) { done = true; settled(); } };
+          let fullApplied = false;
+          const full = () => real(url, isKtx2).then((b) => { fullApplied = true; apply(b); }).catch((e) => console.warn("[tiles] texture failed", url, e)).finally(fin);
+          if (!low) { full(); continue; }
+          // low first: opens the core gate; the full texture is requested only now, so it cannot crowd the low ones out of the link
+          plain(low).then((b) => { if (!fullApplied) apply(b); fin(); full(); }, () => { full(); });
         }
       },
     };

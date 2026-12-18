@@ -3,7 +3,7 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import type { KTX2Loader } from "three/addons/loaders/KTX2Loader.js";
-import { deferTextures } from "./deferTextures";
+import { deferTextures, lowUrlFor } from "./deferTextures";
 import { coreTexturesPending, resetCoreTextures } from "./coreTextures";
 
 // One triangle, a base-colour map and a normal map, both external KTX2 uris (as in the world tiles).
@@ -56,5 +56,49 @@ describe("deferTextures", () => {
     const cb = (loader as unknown as { pluginCallbacks: ((p: unknown) => { loadTexture(i: number): unknown })[] }).pluginCallbacks[0];
     const plugin = cb({ json: { textures: [{ source: 0 }], images: [{ bufferView: 1, mimeType: "image/png" }] }, options: { path: "/", manager: new THREE.LoadingManager() } });
     expect(plugin.loadTexture(0)).toBeNull();
+  });
+
+  describe("low-res first for the core tile's jpg/png textures", () => {
+    const jpg = { ...gltf, images: [{ uri: "tex/a.jpg", mimeType: "image/jpeg" }, { uri: "tex/n.jpg", mimeType: "image/jpeg" }] };
+    const parseJpg = (loader: GLTFLoader) => new Promise<THREE.Group>((res, rej) => loader.parse(JSON.stringify(jpg), "/assets/tiles/", (g) => res(g.scene), rej));
+    const tex = () => { const t = new THREE.Texture(); return t; };
+
+    it("lowUrlFor points a tile texture at its tex/low twin, and leaves anything else alone", () => {
+      expect(lowUrlFor("https://x.test/assets/tiles/tex/ab12.jpg")).toBe("https://x.test/assets/tiles/tex/low/ab12.jpg");
+      expect(lowUrlFor("/assets/tiles/tex/ab12.png")).toBe("/assets/tiles/tex/low/ab12.png");
+      expect(lowUrlFor("/assets/tiles/tex/ab12.ktx2")).toBeNull();
+      expect(lowUrlFor("/assets/houses/a.jpg")).toBeNull();
+    });
+
+    it("opens the core gate on the low textures, then sharpens to the full ones (full is fetched only after the low ones landed)", async () => {
+      resetCoreTextures();
+      const calls: string[] = []; const lows = new Map<string, THREE.Texture>(); const fulls = new Map<string, THREE.Texture>();
+      let releaseFull!: () => void; const fullGate = new Promise<void>((r) => { releaseFull = r; });
+      const plain = (u: string) => { calls.push(u); const t = tex(); (u.includes("/low/") ? lows : fulls).set(u, t); return u.includes("/low/") ? Promise.resolve(t) : fullGate.then(() => t); };
+      const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder); deferTextures(loader, {} as KTX2Loader, plain);
+      const mat = material(await parseJpg(loader));
+      await vi.waitFor(() => expect(coreTexturesPending()).toBe(false)); // low textures in: the overlay may clear
+      expect([...lows.values()]).toContain(mat.map);
+      await vi.waitFor(() => expect(calls.filter((u) => !u.includes("/low/")).length).toBe(2)); // now the full ones are requested
+      expect(calls.findIndex((u) => !u.includes("/low/"))).toBeGreaterThanOrEqual(2); // after both lows were asked for
+      releaseFull();
+      await vi.waitFor(() => expect([...fulls.values()]).toContain(mat.map));
+      resetCoreTextures();
+    });
+
+    it("a missing low twin falls back to the full texture, and the gate waits for it", async () => {
+      resetCoreTextures();
+      let releaseFull!: () => void; const fullGate = new Promise<void>((r) => { releaseFull = r; });
+      const full = tex();
+      const plain = (u: string) => (u.includes("/low/") ? Promise.reject(new Error("404")) : fullGate.then(() => full));
+      const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder); deferTextures(loader, {} as KTX2Loader, plain);
+      const mat = material(await parseJpg(loader));
+      await new Promise((r) => setTimeout(r, 20));
+      expect(coreTexturesPending()).toBe(true);
+      releaseFull();
+      await vi.waitFor(() => expect(coreTexturesPending()).toBe(false));
+      expect(mat.map).toBe(full);
+      resetCoreTextures();
+    });
   });
 });

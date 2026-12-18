@@ -8,7 +8,8 @@
 // large single-owner meshes (ground, props, roads) are split by triangle centroid; instanced props by instance position.
 import { NodeIO } from "@gltf-transform/core";
 import { ALL_EXTENSIONS, EXTMeshoptCompression } from "@gltf-transform/extensions";
-import { cloneDocument, prune } from "@gltf-transform/functions";
+import { Document } from "@gltf-transform/core";
+import { copyToDocument, createDefaultPropertyResolver, prune } from "@gltf-transform/functions";
 import { MeshoptDecoder, MeshoptEncoder } from "meshoptimizer";
 import { mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -148,10 +149,30 @@ async function writeTile(doc, id) {
   const file = `${id}.${sha(glb).slice(0, 10)}.glb`; writeFileSync(`${OUT}/${file}`, glb);
   return { file, bytes: glb.length, textures };
 }
+// Which tiles does each node feed? A tile is then built from just those nodes (and their ancestors' subtrees) copied into a fresh document:
+// cloning + pruning the whole world once per tile was O(tiles x world) and took ~48 of the 50 s this script ran (profiled).
+const tilesOfNode = nodes.map((_, ni) => {
+  const p = plan.get(ni); if (!p) return null; const s = new Set();
+  if (p.kind === "light" || p.kind === "whole") s.add(leafOfCell[p.cell]);
+  else if (p.kind === "inst") for (const c of p.cells) s.add(leafOfCell[c]);
+  else for (const cells of p.per) for (const c of cells) s.add(leafOfCell[c]);
+  return s;
+});
+const rootOf = n => { while (n.getParentNode()) n = n.getParentNode(); return n; };
+const nodeIndex = new Map(nodes.map((n, i) => [n, i]));
+const sceneRoots = new Set(src.getRoot().listScenes().flatMap(sc => sc.listChildren())); // nodes outside every scene are never rendered (the old clone+prune dropped them)
+const rootsOfTile = tiles.map(() => new Set());
+nodes.forEach((n, ni) => { const s = tilesOfNode[ni]; const r = s && rootOf(n); if (r && sceneRoots.has(r)) for (const ti of s) rootsOfTile[ti].add(r); });
 for (let ti = 0; ti < tiles.length; ti++) {
-  const T = tiles[ti]; const doc = cloneDocument(src); const dn = doc.getRoot().listNodes();
-  if (dn.length !== nodes.length) throw new Error("clone node count mismatch");
-  dn.forEach((n, ni) => {
+  const T = tiles[ti]; if (!rootsOfTile[ti].size) continue; // nothing of this file lands in this square
+  const doc = new Document(); doc.createBuffer();
+  for (const e of src.getRoot().listExtensionsUsed()) { const t = doc.createExtension(e.constructor); if (e.isRequired()) t.setRequired(true); }
+  const roots = [...rootsOfTile[ti]].sort((a, b) => nodeIndex.get(a) - nodeIndex.get(b));
+  const copied = copyToDocument(doc, src, roots, createDefaultPropertyResolver(doc, src));
+  const scene = doc.createScene(); for (const r of roots) scene.addChild(copied.get(r));
+  const entries = [...copied].filter(([k]) => nodeIndex.has(k)); // [source node, its copy]
+  entries.forEach(([sn, n]) => {
+    const ni = nodeIndex.get(sn);
     const p = plan.get(ni); if (!p) return;
     if (p.kind === "light") { if (leafOfCell[p.cell] !== ti) n.setExtension("KHR_lights_punctual", null); return; }
     if (p.kind === "whole") { if (leafOfCell[p.cell] !== ti) n.setMesh(null); return; }

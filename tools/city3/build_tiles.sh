@@ -14,6 +14,7 @@ rmdir $T/col/tex 2>/dev/null || true
 bun tools/city3/split_shell.mjs $A/world-shell.glb $T
 bun tools/city3/split_lod.mjs $A/world-city3.glb $T > /tmp/split_lod.log 2>&1 || { grep -E '^far|Error' /tmp/split_lod.log; exit 1; }   # textured far view (needs tiles.json); fails the build over its 10 MB budget
 grep -E '^lod|^kept|^removed' /tmp/split_lod.log
+python3 tools/city3/low_textures.py $T/tex   # <=256 px twins of the jpg/png textures: the core opens its overlay on these (deferTextures.ts)
 bun tools/city3/verify_tiles.mjs $INST $T | tail -2
 bun tools/city3/verify_tiles.mjs $A/world-city3-collision.glb $T/col | tail -2
 bun tools/city3/tiles_manifest.mjs $A
