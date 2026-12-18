@@ -42,7 +42,7 @@ import { type CameraMode } from "./cameraRig";
 import { attachWorldRenderer } from "../../lib/telemetry/index";
 import { FpsMeter } from "./fpsMeter";
 import { PerfOverlay, PerfProbe, rumAllowed } from "./PerfProbe";
-import { noLimitsActive, TOUCH_DPR_MAX, capDpr, dprForTier, qualityStore } from "./quality";
+import { noLimitsActive, startTier, TOUCH_DPR_MAX, capDpr, dprForTier, qualityStore } from "./quality";
 import { attachContextLossHandlers } from "./contextLoss";
 import { probeWebGLSupport } from "./contextCreate";
 import { LONG_PRESS_MAX_MOVE_PX, LONG_PRESS_MS, coachSeen, comfortStore, hapticTick, markCoachSeen } from "./comfort";
@@ -176,7 +176,8 @@ export function GlbWorld({ ownerAgentNames, hud = false }: { /** Names of the si
   const noLimits = useMemo(() => noLimitsActive(), []);
   useEffect(() => {
     if (noLimits) qualityStore.pinFullForSession();
-  }, [noLimits]);
+    else if (!touchUi) qualityStore.startAt(startTier(false));
+  }, [noLimits, touchUi]);
   const perfOn = useMemo(() => new URLSearchParams(window.location.search).get("perf") === "1", []);
   const fpsMeterRef = useRef<FpsMeter | null>(null);
   if (fpsMeterRef.current === null) fpsMeterRef.current = new FpsMeter();
@@ -839,7 +840,7 @@ export function GlbWorld({ ownerAgentNames, hud = false }: { /** Names of the si
       <Canvas
         key={`world-${loadNonce}`}
         camera={camera}
-        dpr={touchUi && !noLimits ? capDpr(dprForTier(quality.tier), TOUCH_DPR_MAX) : [1, 2]}
+        dpr={noLimits ? [1, 2] : touchUi ? capDpr(dprForTier(quality.tier), TOUCH_DPR_MAX) : dprForTier(quality.tier)}
         frameloop={agentOn ? "demand" : "always"}
         shadows={agentOn ? false : "soft"}
         gl={{ antialias: true }}
@@ -865,8 +866,8 @@ export function GlbWorld({ ownerAgentNames, hud = false }: { /** Names of the si
         <KeyLight lightRef={keyLightRef} />
         <ShadowTagger />
         {!touchUi && !agentOn && postFxWanted(window.location.search) ? <PostFx /> : null}
-        {touchUi ? <FpsTracker meterRef={fpsMeterRef} /> : null}
-        {touchUi && !noLimits ? <QualityDriver meterRef={fpsMeterRef} /> : null}
+        {touchUi || !agentOn ? <FpsTracker meterRef={fpsMeterRef} /> : null}
+        {!noLimits && (touchUi || !agentOn) ? <QualityDriver meterRef={fpsMeterRef} initial={startTier(touchUi)} /> : null}
         {touchUi && !agentOn && !noLimits ? <TouchFpsCap /> : null}
         <Suspense fallback={null}>
           <MeshoptReadinessGate>

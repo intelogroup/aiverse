@@ -16,6 +16,7 @@ import {
   formatMB,
   governorSampleFps,
   shadowMapForTier,
+  startTier,
   summarizeLoad,
 } from "./quality";
 
@@ -163,5 +164,20 @@ describe("noLimitsFromSearch", () => {
     expect(noLimitsFromSearch("?nolimits=1&perf=1")).toBe(true);
     expect(noLimitsFromSearch("?nolimits=0")).toBe(false);
     expect(noLimitsFromSearch("")).toBe(false);
+  });
+});
+
+describe("desktop start tier", () => {
+  it("starts desktop at full and the touch path at reduced; a manual pin is never overridden", () => {
+    qualityStore.setOverride("auto");
+    qualityStore.startAt("full");
+    expect(qualityStore.getSnapshot().tier).toBe("full");
+    expect(qualityStore.getSnapshot().override).toBe("auto");
+    expect(startTier(false)).toBe("full");
+    expect(startTier(true)).toBe("reduced");
+    qualityStore.setOverride("lite");
+    qualityStore.startAt("full");
+    expect(qualityStore.getSnapshot().tier).toBe("lite");
+    qualityStore.setOverride("auto");
   });
 });

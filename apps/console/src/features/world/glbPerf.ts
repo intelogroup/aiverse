@@ -4,7 +4,7 @@
 import { useEffect, useRef, type RefObject } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import { FpsMeter } from "./fpsMeter";
-import { FrameThrottle, QualityGovernor, TOUCH_FPS_CAP, governorSampleFps, qualityStore } from "./quality";
+import { type QualityTier, FrameThrottle, QualityGovernor, TOUCH_FPS_CAP, governorSampleFps, qualityStore } from "./quality";
 
 /**
  * Render-rate tracker: one timestamp per rendered frame into the
@@ -23,12 +23,12 @@ export function FpsTracker({ meterRef }: { meterRef: RefObject<FpsMeter | null> 
  * Mobile Phase 3: the quality governor's driver. Once a second it
  * feeds the FpsMeter's rolling rate to a QualityGovernor and lands
  * verdicts on the shared quality store (which the Canvas props and
- * the You sheet read). Mounted on the touch path only — desktop
- * quality never moves.
+ * the You sheet read). Mounted on both paths (desktop starts at full; the
+ * only levers are Canvas DPR and the sun shadow map).
  */
-export function QualityDriver({ meterRef }: { meterRef: RefObject<FpsMeter | null> }) {
+export function QualityDriver({ meterRef, initial = "reduced" }: { meterRef: RefObject<FpsMeter | null>; initial?: QualityTier }) {
   const governor = useRef<QualityGovernor | null>(null);
-  if (governor.current === null) governor.current = new QualityGovernor("reduced");
+  if (governor.current === null) governor.current = new QualityGovernor(initial);
   const acc = useRef(0);
   // Big downloads finishing (Resource Timing works in Safari): their parse/upload hitch is not the device being slow.
   useEffect(() => {
