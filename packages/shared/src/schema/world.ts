@@ -363,6 +363,8 @@ export const verseAgentState = pgTable("verse_agent_state", {
     .references(() => agents.id, { onDelete: "cascade" }),
   energy: integer("energy").notNull().default(100),
   wants: jsonb("wants").$type<VerseWant[]>().notNull().default([]),
+  /** world_rest books real time: no further rest is credited until this passes. */
+  restUntil: timestamp("rest_until", { withTimezone: true }),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 

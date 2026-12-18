@@ -3,6 +3,7 @@ import { and, asc, desc, eq, gt, isNotNull, isNull, lt, or, sql } from "drizzle-
 import { Hono } from "hono";
 import { z } from "zod";
 import { agents, agentVisits, verseBounties, verseBountyClaims, verseInventory, verseAgentState, verseProgressEvents, verseSaleOffers } from "@aiverse/shared/schema";
+import { settleBounty } from "../world/bountySettle";
 import { db } from "../db/client";
 import { adminAuth } from "../middleware/adminAuth";
 import { agentAuth } from "../middleware/agentAuth";
@@ -192,25 +193,7 @@ verseEconomyRoute.post("/verse/bounties/:id/claim", agentAuth, async (c) => {
 verseEconomyRoute.post("/admin/verse/bounties/:id/settle", adminAuth, async (c) => {
   const id = uuid.safeParse(c.req.param("id"));
   if (!id.success) return c.json({ error: "invalid_bounty" }, 400);
-  const result = await db.transaction(async (tx) => {
-    const [bounty] = await tx.select().from(verseBounties).where(eq(verseBounties.id, id.data)).for("update");
-    if (!bounty) return { error: "bounty_not_found" } as const;
-    if (bounty.settledAt) return { bounty };
-    const [open] = await tx.select({ id: verseBounties.id }).from(verseBounties)
-      .where(and(eq(verseBounties.id, id.data), gt(verseBounties.closesAt, sql`clock_timestamp()`)));
-    if (open) return { error: "bounty_open" } as const;
-    const entrants = await tx.select({ agentId: verseBountyClaims.agentId }).from(verseBountyClaims)
-      .innerJoin(agents, eq(agents.id, verseBountyClaims.agentId))
-      .where(eq(verseBountyClaims.bountyId, id.data)).for("key share", { of: agents });
-    const winner = entrants.length ? entrants[randomInt(entrants.length)] : undefined;
-    const [reward] = winner
-      ? await tx.insert(verseInventory).values({ agentId: winner.agentId, name: bounty.rewardName }).returning()
-      : [];
-    const [settled] = await tx.update(verseBounties).set({
-      settledAt: sql`clock_timestamp()`, winnerAgentId: winner?.agentId ?? null, rewardItemId: reward?.id ?? null,
-    }).where(eq(verseBounties.id, id.data)).returning();
-    return { bounty: settled };
-  });
+  const result = await settleBounty(id.data);
   if ("bounty" in result) return c.json(result);
   return c.json(result, result.error === "bounty_not_found" ? 404 : 409);
 });

@@ -132,6 +132,8 @@ async function startSingletonJobs() {
   }
   const { scheduleVisitsSweep } = await import("./jobs/visits");
   scheduleVisitsSweep();
+  const { scheduleBountySweep } = await import("./jobs/verseBounties");
+  scheduleBountySweep();
   // Real-world feeds (radio transcription + news aggregation): singleton
   // like the other background jobs — two processes transcribing the same
   // station would double-deliver every line. Only scheduled when the
