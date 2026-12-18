@@ -158,6 +158,31 @@ describe("world stream (gateway half)", () => {
     expect(stream.stats().dropped).toBeGreaterThan(0);
   });
 
+  test("pushes at a fixed rate: a slow sim round trip does not stretch the interval", async () => {
+    const sim = fakeSim();
+    const slow: SimClient = { call: async (m, path) => { await Bun.sleep(60); return sim.client.call(m, path); } };
+    stream = createWorldStream({ sim: slow, names, intervalMs: 100, keyEveryMs: 60_000 });
+    stream.subscribe("a", fakeSocket());
+    await Bun.sleep(1000);
+    // Fixed-delay scheduling would run one cycle per ~160 ms (about 6); fixed-rate runs one per ~100 ms.
+    expect(stream.stats().cycles).toBeGreaterThanOrEqual(8);
+  });
+
+  test("counts slow cycles and the slowest cycle, and logs a stats line with the window's drops", async () => {
+    const sim = fakeSim();
+    const slow: SimClient = { call: async (m, path) => { await Bun.sleep(30); return sim.client.call(m, path); } };
+    const events: { event: string; extra?: Record<string, unknown> }[] = [];
+    stream = createWorldStream({ sim: slow, names, intervalMs: 10, keyEveryMs: 60_000, maxBufferedBytes: 1000, statsEveryMs: 100, log: (event, extra) => { events.push({ event, extra }); } });
+    stream.subscribe("slow", fakeSocket(10_000));
+    await wait(() => events.some((e) => e.event === "world_stream_stats"));
+    const line = events.find((e) => e.event === "world_stream_stats")!.extra!;
+    expect(line.dropped).toBeGreaterThan(0);
+    expect(line.slowCycles).toBeGreaterThan(0); // a cycle over twice the interval (here 30 ms > 20 ms)
+    expect(line.maxCycleMs as number).toBeGreaterThanOrEqual(30);
+    expect(line.subscribers).toBe(1);
+    expect(stream.stats().slowCycles).toBeGreaterThan(0);
+  });
+
   test("a socket that throws is dropped without stopping the others", async () => {
     const sim = fakeSim();
     stream = createWorldStream({ sim: sim.client, names, intervalMs: 5 });
