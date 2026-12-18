@@ -104,6 +104,7 @@ const group = li => { let g = groups.get(li); if (!g) { g = doc.createNode(`shel
 const wx = (M, x, y, z) => M[0] * x + M[4] * y + M[8] * z + M[12], wz = (M, x, y, z) => M[2] * x + M[6] * y + M[10] * z + M[14];
 const owners = new Map(); for (const n of root.listNodes()) { const m = n.getMesh(); if (m) owners.set(m, (owners.get(m) ?? 0) + 1); }
 let kept = 0, dropped = 0, trisIn = 0, shared = 0;
+const placements = new Map(); // leaf index -> Map(mesh -> [world matrix]): trees and props placed many times
 for (const n of [...root.listNodes()]) {
   const mesh = n.getMesh(); if (!mesh) continue;
   if (DROP.test(n.getName())) { dropped++; continue; }
@@ -126,7 +127,9 @@ for (const n of [...root.listNodes()]) {
     continue;
   }
   if (owners.get(mesh) > 1) { // one mesh placed by several nodes (props): keep it shared (named, so join leaves it alone) and put each placement in the tile of its position
-    const [bx, bz] = meshCentre(mesh, M); group(leaf[cellOf(bx, bz)]).addChild(doc.createNode("").setMesh(mesh).setMatrix(M)); shared++; continue;
+    const [bx, bz] = meshCentre(mesh, M); const li = leaf[cellOf(bx, bz)];
+    let byMesh = placements.get(li); if (!byMesh) placements.set(li, byMesh = new Map());
+    (byMesh.get(mesh) ?? byMesh.set(mesh, []).get(mesh)).push(M); shared++; continue;
   }
   // plain mesh: split every primitive by triangle centroid into tiles
   const byLeaf = new Map();
@@ -148,6 +151,18 @@ for (const n of [...root.listNodes()]) {
     group(li).addChild(doc.createNode("").setMesh(m).setMatrix(M));
   }
 }
+// Placements of one mesh in one tile become ONE instanced node: a tree placed 20 times in a tile was 20 x its primitives in draw calls
+// (1,226 of the LOD's 1,542 draws were such trees and props). A lone placement stays a plain node.
+let instBatches = 0;
+for (const [li, byMesh] of placements) for (const [mesh, ms] of byMesh) {
+  if (ms.length < 2) { group(li).addChild(doc.createNode("").setMesh(mesh).setMatrix(ms[0])); continue; }
+  const T = new Float32Array(ms.length * 3), R = new Float32Array(ms.length * 4), S = new Float32Array(ms.length * 3), tmp = doc.createNode("");
+  ms.forEach((M, i) => { tmp.setMatrix(M); T.set(tmp.getTranslation(), i * 3); R.set(tmp.getRotation(), i * 4); S.set(tmp.getScale(), i * 3); });
+  tmp.dispose();
+  const acc = (arr, type) => doc.createAccessor().setType(type).setArray(arr).setBuffer(buffer);
+  const im = instExt.createInstancedMesh().setAttribute("TRANSLATION", acc(T, "VEC3")).setAttribute("ROTATION", acc(R, "VEC4")).setAttribute("SCALE", acc(S, "VEC3"));
+  group(li).addChild(doc.createNode(`${mesh.getName()}__inst`).setMesh(mesh).setExtension("EXT_mesh_gpu_instancing", im)); instBatches++;
+}
 // remove the original nodes (everything not under a shell_ group), then everything they alone referenced
 for (const n of [...scene.listChildren()]) if (!n.getName().startsWith("shell_")) n.dispose();
 for (const n of root.listNodes()) if (!n.getName().startsWith("shell_") && n.listParents().every(p => p === scene)) n.dispose();
@@ -156,7 +171,7 @@ await doc.transform(prune({ keepLeaves: false }), dedup());
 const draws = () => root.listMeshes().reduce((a, m) => a + m.listPrimitives().length, 0);
 const before = draws();
 await doc.transform(join({ keepMeshes: false, keepNamed: true }), prune({ keepLeaves: false, keepAttributes: false })); // fewer draw calls: one primitive per material per tile
-console.log(`kept ${kept} nodes, dropped ${dropped}; ${groups.size} tile groups, ${shared} shared-mesh placements; ${Math.round(trisIn)} tris in; draw calls ${before} -> ${draws()}`);
+console.log(`kept ${kept} nodes, dropped ${dropped}; ${groups.size} tile groups, ${shared} shared-mesh placements in ${instBatches} instanced batches; ${Math.round(trisIn)} tris in; draw calls ${before} -> ${draws()}`);
 // far view: textures capped at 512 px (the 1k ground maps alone were ~6 MB of a 9 MB LOD; from 100+ m 512 px is plenty). slim_textures.py
 // rewrites buffer views, so it runs before meshopt (whose extension points into the buffer by offset)
 const tmp = `${tmpdir()}/split_lod_${process.pid}.glb`;
