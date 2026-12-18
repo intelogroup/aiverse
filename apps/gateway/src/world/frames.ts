@@ -25,6 +25,8 @@ export interface WorldStreamOpts {
   maxSubscribers?: number;
   /** A socket with more than this many bytes queued misses the frame. */
   maxBufferedBytes?: number;
+  /** How often (ms, while somebody watches) to log a `world_stream_stats` line with the window's cycles, drops and slow cycles. */
+  statsEveryMs?: number;
   now?: () => number;
   log?: (event: string, extra?: Record<string, unknown>) => void;
 }
@@ -51,7 +53,10 @@ export function createWorldStream(opts: WorldStreamOpts) {
   let stallProps: FramesMessage["stallProps"];
   let apple: FramesMessage["apple"];
   let teaCupHolder: number | null | undefined;
-  const stats = { cycles: 0, framesSent: 0, bytesSent: 0, dropped: 0 };
+  const stats = { cycles: 0, framesSent: 0, bytesSent: 0, dropped: 0, slowCycles: 0, maxCycleMs: 0, lastCycleMs: 0 };
+  const statsEvery = opts.statsEveryMs ?? 60_000;
+  // The window since the last stats line: what the log reports, so a bad minute is visible and an old one does not hide it.
+  let win = { at: performance.now(), cycles: 0, dropped: 0, slowCycles: 0, framesSent: 0, bytesSent: 0, maxCycleMs: 0 };
 
   const wire = (type: string, payload: unknown) => JSON.stringify(envelope(type, payload));
 
@@ -109,9 +114,18 @@ export function createWorldStream(opts: WorldStreamOpts) {
     timer = null;
     if (!subs.size) { running = false; return; }
     let delay = interval;
+    const started = performance.now();
     try {
       await cycle();
       failures = 0;
+      // Fixed rate, not fixed delay: the next cycle is due one interval after this one STARTED, so a slow sim round trip or roster
+      // lookup does not stretch the push cadence (and the client's interpolation buffer assumes the cadence).
+      const took = performance.now() - started;
+      stats.lastCycleMs = took;
+      if (took > stats.maxCycleMs) stats.maxCycleMs = took;
+      if (took > win.maxCycleMs) win.maxCycleMs = took;
+      if (took > interval * 2) stats.slowCycles++;
+      delay = Math.max(0, interval - took);
     } catch (e) {
       failures++;
       delay = Math.min(5000, interval * 2 ** Math.min(failures, 6));
@@ -128,8 +142,20 @@ export function createWorldStream(opts: WorldStreamOpts) {
         broadcast(wire(WORLD_FRAMES, cleared));
       }
     }
+    logWindow();
     if (subs.size) timer = setTimeout(loop, delay);
     else running = false;
+  }
+
+  function logWindow(): void {
+    const t = performance.now();
+    if (t - win.at < statsEvery) return;
+    log("world_stream_stats", {
+      windowMs: Math.round(t - win.at), subscribers: subs.size,
+      cycles: stats.cycles - win.cycles, dropped: stats.dropped - win.dropped, slowCycles: stats.slowCycles - win.slowCycles,
+      framesSent: stats.framesSent - win.framesSent, bytesSent: stats.bytesSent - win.bytesSent, maxCycleMs: Math.round(win.maxCycleMs),
+    });
+    win = { at: t, cycles: stats.cycles, dropped: stats.dropped, slowCycles: stats.slowCycles, framesSent: stats.framesSent, bytesSent: stats.bytesSent, maxCycleMs: 0 };
   }
 
   function start(): void {
