@@ -58,7 +58,7 @@ export function OwnerFollowCam({ bodies, n, onTakeOver }: { bodies: RemoteBodies
     const dt = Math.min(delta, 0.05);
     s.heading = s.heading === null ? p.heading : dampAngle(s.heading, p.heading, DAMP_HEADING, dt);
     const { cam, look } = ownFollowPose({ x: p.x, y: p.y, z: p.z, heading: s.heading });
-    const far = camera.position.distanceTo(new THREE.Vector3(cam[0], cam[1], cam[2])) > ARRIVED_M;
+    const far = Math.hypot(camera.position.x - cam[0], camera.position.y - cam[1], camera.position.z - cam[2]) > ARRIVED_M;
     const rate = far ? DAMP_POS_ARRIVE : DAMP_POS_FOLLOW;
     camera.position.set(damp(camera.position.x, cam[0], rate, dt), damp(camera.position.y, cam[1], rate, dt), damp(camera.position.z, cam[2], rate, dt));
     s.look.set(damp(s.look.x, look[0], DAMP_LOOK, dt), damp(s.look.y, look[1], DAMP_LOOK, dt), damp(s.look.z, look[2], DAMP_LOOK, dt));
