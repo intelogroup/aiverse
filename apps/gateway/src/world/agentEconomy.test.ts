@@ -132,7 +132,7 @@ describe("migration 0060 on a fresh DB", () => {
       SELECT column_name, column_default, is_nullable
       FROM information_schema.columns WHERE table_name = 'verse_agent_state'
       ORDER BY ordinal_position`;
-    expect(cols.map((c) => c.column_name)).toEqual(["agent_id", "energy", "wants", "updated_at"]);
+    expect(cols.map((c) => c.column_name)).toEqual(["agent_id", "energy", "wants", "updated_at", "rest_until"]);
     const byName = Object.fromEntries(cols.map((c) => [c.column_name, c]));
     expect(byName.energy.column_default).toContain("100");
     expect(byName.wants.column_default).toContain("[]");

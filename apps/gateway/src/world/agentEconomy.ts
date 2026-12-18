@@ -1,4 +1,4 @@
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, lte, or, sql } from "drizzle-orm";
 import { verseAgentState, verseInventory, verseProgressEvents } from "@aiverse/shared/schema";
 import type { VerseWant } from "@aiverse/shared/schema";
 import { db } from "../db/client";
@@ -288,6 +288,8 @@ export interface RestResult {
   gained: number;
   restedSeconds: number;
   kettleMultiplier: number;
+  /** Set when a previous rest has not elapsed yet: nothing was credited. */
+  retryAfterSeconds?: number;
 }
 
 /** Deliberate rest anywhere (world_rest): the seated tick rate, Kettle ×2. */
@@ -301,6 +303,20 @@ export async function restEnergy(
   const mult = (await hasKettle(agentId, store)) ? rates.kettleMultiplier : 1;
   const ticks = rates.restTickSeconds > 0 ? restedSeconds / rates.restTickSeconds : 0;
   const before = await currentEnergy(agentId, store);
+  // Rest takes real time: book the window atomically; a second call inside it
+  // credits nothing (it used to refill instantly, repeatably).
+  const [booked] = await store.update(verseAgentState).set({
+    restUntil: sql`clock_timestamp() + ${restedSeconds} * interval '1 second'`,
+  }).where(and(
+    eq(verseAgentState.agentId, agentId),
+    or(isNull(verseAgentState.restUntil), lte(verseAgentState.restUntil, sql`clock_timestamp()`)),
+  )).returning({ agentId: verseAgentState.agentId });
+  if (!booked && restedSeconds > 0) {
+    const [row] = await store.select({
+      left: sql<number>`greatest(1, ceil(extract(epoch from (${verseAgentState.restUntil} - clock_timestamp()))))::int`,
+    }).from(verseAgentState).where(eq(verseAgentState.agentId, agentId));
+    return { energy: before, gained: 0, restedSeconds: 0, kettleMultiplier: mult, retryAfterSeconds: row?.left ?? 1 };
+  }
   const energy = await applyEnergyDelta(agentId, ticks * rates.regenSeatedTick * mult, store);
   return { energy, gained: energy - before, restedSeconds, kettleMultiplier: mult };
 }
@@ -440,18 +456,29 @@ export async function awardPlaceXp(agentId: string, placeId: string, visitKey: s
   });
 }
 
-/** Move XP: 1 XP per NEW accepted movement act. The source is the act id,
+/** Move XP: 1 XP per NEW accepted movement act, capped per account per UTC day (VERSE_MOVE_XP_DAILY_CAP, default 30). The source is the act id,
  *  so an idempotent replay of the same act (which the MCP layer answers
  *  from the settled record, never re-charging energy) also never
  *  re-awards. Returns the XP actually granted (0 on replay). */
 export async function awardMoveXp(agentId: string, actId: string): Promise<number> {
   const subjectId = await subjectOf(agentId);
   if (!subjectId) return 0;
-  const [row] = await db.insert(verseProgressEvents).values({
-    agentId, subjectId, kind: "move", source: `act:${actId}`, xp: 1,
-  }).onConflictDoNothing().returning({ xp: verseProgressEvents.xp });
-  if (row) vitalsChanged(agentId);
-  return row ? 1 : 0;
+  const cap = Math.max(0, Math.floor(Number(process.env.VERSE_MOVE_XP_DAILY_CAP ?? 30)));
+  return db.transaction(async (tx) => {
+    // One account-wide lock so concurrent bodies cannot race past the daily cap.
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`verse-move:${subjectId}`}, 0))`);
+    const [{ today }] = await tx.select({ today: sql<number>`coalesce(sum(${verseProgressEvents.xp}), 0)::int` })
+      .from(verseProgressEvents).where(and(
+        eq(verseProgressEvents.subjectId, subjectId), eq(verseProgressEvents.kind, "move"),
+        sql`${verseProgressEvents.createdAt} >= date_trunc('day', now() at time zone 'utc') at time zone 'utc'`,
+      ));
+    if (today >= cap) return 0;
+    const [row] = await tx.insert(verseProgressEvents).values({
+      agentId, subjectId, kind: "move", source: `act:${actId}`, xp: 1,
+    }).onConflictDoNothing().returning({ xp: verseProgressEvents.xp });
+    if (row) vitalsChanged(agentId);
+    return row ? 1 : 0;
+  });
 }
 
 // ── Phase 4: wants — the write path ─────────────────────────────────────

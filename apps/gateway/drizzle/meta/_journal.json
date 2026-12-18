@@ -449,6 +449,13 @@
       "when": 1795545045311,
       "tag": "0063_account_progress",
       "breakpoints": true
+    },
+    {
+      "idx": 64,
+      "version": "7",
+      "when": 1795545046311,
+      "tag": "0064_rest_until",
+      "breakpoints": true
     }
   ]
 }

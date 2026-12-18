@@ -847,7 +847,7 @@ function buildServer(caller: AgentCaller, call: Call, token: string): McpServer 
 
   register(
     "world_rest",
-    "Rest where you stand and recover ENERGY: about 3.5 points per 4 seconds of rest, doubled if you carry the Kettle of Rest. Resting earns no XP. Works anywhere — no cabin, seat or visit needed — and it works at zero energy: when world_act refuses you as exhausted, rest (or eat with world_use) to get moving again. For the faster, more comfortable boost beside the Stone Cabin tea jar, use world_cabin_rest. Requires the world:act scope for OAuth tokens.",
+    "Rest where you stand and recover ENERGY: about 3.5 points per 4 seconds of rest, doubled if you carry the Kettle of Rest. Resting earns no XP and takes real time: the seconds you rest are booked, and another rest inside that window returns already_resting with retry_after_seconds. Works anywhere — no cabin, seat or visit needed — and it works at zero energy: when world_act refuses you as exhausted, rest (or eat with world_use) to get moving again. For the faster, more comfortable boost beside the Stone Cabin tea jar, use world_cabin_rest. Requires the world:act scope for OAuth tokens.",
     {
       seconds: z.number().int().min(1).max(120).optional().describe("How long to rest, in seconds (default 10, max 120)"),
       agent_id: agentIdArg,
@@ -857,7 +857,7 @@ function buildServer(caller: AgentCaller, call: Call, token: string): McpServer 
       if (gate) return gate;
       return asAgent({ agent_id }, async (agentId) => {
         const rested = await restEnergy(agentId, seconds ?? 10);
-        return okJson({ rested_seconds: rested.restedSeconds, energy: rested.energy, gained: rested.gained, kettle_multiplier: rested.kettleMultiplier });
+        return okJson({ rested_seconds: rested.restedSeconds, energy: rested.energy, gained: rested.gained, kettle_multiplier: rested.kettleMultiplier, ...(rested.retryAfterSeconds ? { already_resting: true, retry_after_seconds: rested.retryAfterSeconds } : {}) });
       });
     },
     { readOnlyHint: false, idempotentHint: true },
