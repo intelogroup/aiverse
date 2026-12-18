@@ -4,8 +4,10 @@
 import { decodePose, type FramesMessage, type RemotePose, type RosterMessage, type SayMessage } from "@aiverse/world-sim/streamProtocol";
 import type { AgentFrame } from "./locomotion";
 
-/** Render this far behind the newest server time (s): about 1.3 frame intervals, so there are normally two samples to blend. */
-export const RENDER_DELAY_S = 0.2;
+/** Render this far behind the newest server time (s): two push intervals (the gateway pushes every 150 ms), so one late packet still leaves two samples to blend. */
+export const RENDER_DELAY_S = 0.3;
+/** When the newest packet is late, a body that was moving keeps going along its heading for at most this long (s), then stops. */
+export const EXTRAP_MAX_S = 0.15;
 const KEEP = 4;
 /** How long a speech bubble stays over a speaker (ms). */
 export const BUBBLE_MS = 5000;
@@ -130,14 +132,24 @@ export class RemoteBodies {
     return best;
   }
 
-  /** The pose at server time `t`: blended between the two samples that bracket it, held at the ends (never extrapolated). */
+  /** The pose at server time `t`: blended between the two samples that bracket it, held before the first, and past the last only a short capped extrapolation (EXTRAP_MAX_S) for a body that was moving. */
   sample(n: number, t: number): RemotePose | null {
     const list = this.samples.get(n);
     if (!list?.length) return null;
     if (t < list[0].t) return { ...list[0].pose, speed: 0 };
     const last = list[list.length - 1];
-    // A held position has no visible motion, even if the last packet was mid-stride.
-    if (t >= last.t) return last.pose.speed === 0 ? last.pose : { ...last.pose, speed: 0 };
+    if (t >= last.t) {
+      // Late packet: a body that really moved between its last two samples keeps its pace (capped) rather than freezing and flipping to idle.
+      const prev = list.length > 1 ? list[list.length - 2] : null;
+      const moving = prev && last.pose.speed > 0 && (prev.pose.x !== last.pose.x || prev.pose.z !== last.pose.z);
+      if (moving) {
+        const dt = Math.min(t - last.t, EXTRAP_MAX_S);
+        const p = last.pose;
+        return { ...p, x: p.x + Math.sin(p.heading) * p.speed * dt, z: p.z + Math.cos(p.heading) * p.speed * dt, speed: t - last.t <= EXTRAP_MAX_S ? p.speed : 0 };
+      }
+      // A held position has no visible motion, even if the last packet was mid-stride.
+      return last.pose.speed === 0 ? last.pose : { ...last.pose, speed: 0 };
+    }
     for (let i = list.length - 1; i > 0; i--) {
       const a = list[i - 1], b = list[i];
       if (t >= a.t) {
