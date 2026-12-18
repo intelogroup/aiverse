@@ -1,7 +1,7 @@
 import { and, isNull, lte, sql } from "drizzle-orm";
 import { verseBounties } from "@aiverse/shared/schema";
 import { db } from "../db/client";
-import { settleBounty } from "../routes/verseEconomy";
+import { settleBounty } from "../world/bountySettle";
 import { log, logError } from "../util/log";
 
 /** Settle every closed, unsettled verse bounty. settleBounty row-locks and is
