@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FramesMessage, PoseTuple } from "@aiverse/world-sim/streamProtocol";
-import { RENDER_DELAY_S, RemoteBodies, SAY_LOG_MAX, writeRemoteFrame } from "./remoteFrames";
+import { EXTRAP_MAX_S, RENDER_DELAY_S, RemoteBodies, SAY_LOG_MAX, writeRemoteFrame } from "./remoteFrames";
 import { newWalkerFrame } from "./walkerBody";
 
 const tup = (n: number, xm: number, zm = 0, h = 0, s = 0, p = 0): PoseTuple => [n, Math.round(xm * 100), 0, Math.round(zm * 100), Math.round(h * 1000), Math.round(s * 100), p];
@@ -24,6 +24,29 @@ describe("RemoteBodies", () => {
     r.applyFrames(msg(50, [tup(1, 0)], { key: true }), 5);
     expect(r.renderTime(5)).toBeCloseTo(50 - RENDER_DELAY_S, 5);
     expect(r.renderTime(6)).toBeCloseTo(51 - RENDER_DELAY_S, 5);
+  });
+
+  it("keeps a moving body moving for a short, capped time when the next packet is late, instead of freezing it", () => {
+    const r = new RemoteBodies();
+    r.applyFrames(msg(10, [tup(1, 0, 0, Math.PI / 2, 3)]), 10);
+    r.applyFrames(msg(10.15, [tup(1, 0.45, 0, Math.PI / 2, 3)]), 10.15);
+    const p = r.sample(1, 10.25)!; // 0.1 s past the newest sample
+    expect(p.x).toBeCloseTo(0.45 + 3 * 0.1, 2);
+    expect(p.speed).toBeCloseTo(3, 5); // still walking: no flip to idle on a late packet
+    const far = r.sample(1, 12)!; // the packet never came: stop at the cap, idle
+    expect(far.x).toBeCloseTo(0.45 + 3 * EXTRAP_MAX_S, 2);
+    expect(far.speed).toBe(0);
+  });
+
+  it("does not extrapolate a body whose last two samples are at the same place", () => {
+    const r = new RemoteBodies();
+    r.applyFrames(msg(10, [tup(1, 1, 0, Math.PI / 2, 3)]), 10);
+    r.applyFrames(msg(10.15, [tup(1, 1, 0, Math.PI / 2, 3)]), 10.15);
+    expect(r.sample(1, 10.25)!.x).toBe(1);
+  });
+
+  it("renders at least two push intervals behind (150 ms pushes), so one late packet still has two samples to blend", () => {
+    expect(RENDER_DELAY_S).toBeGreaterThanOrEqual(0.3);
   });
 
   it("turns off the gait when positions stop changing, including while holding the last frame", () => {
