@@ -15,7 +15,6 @@ import { SplatTrial } from "./SplatTrial";
 import { TILES, CORE_TILE_URL } from "./tilesMode";
 import { coreTexturesPending, subscribeCoreTextures, CORE_TEXTURES_HOLD_MS } from "./coreTextures";
 import { BazaarLife, type BazaarFigureTap } from "./BazaarLife";
-import { VillaEstate } from "./VillaEstate";
 import { MiraResident } from "./MiraResident";
 import { mobileShell, spawnRequestForPoint, spawnRequestForRoom, type WalkSpawnRequest } from "./mobileShell";
 import { TeaBartender } from "./TeaBartender";
@@ -913,7 +912,6 @@ export function GlbWorld({ ownerAgentNames, hud = false }: { /** Names of the si
                 longPressRef={longPressRef}
               />
               <TeaBartender visitors={[botPosRef, scoutPosRef]} walk={walkColliders} getDirector={() => soundRef.current} />
-              <SceneBoundary name="villa"><VillaEstate /></SceneBoundary>
               <SceneBoundary name="mira"><MiraResident walk={walkColliders} visitNonce={miraVisitNonce} /></SceneBoundary>
           </>
         </Suspense>

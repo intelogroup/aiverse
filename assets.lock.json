@@ -451,14 +451,6 @@
     "sha256": "97e6d1e8e0b835175ef98931762a8d3c7c8f804ab87315c0afadb214a93110f8",
     "size": 3319756
   },
-  "apps/console/public/assets/villa-bridge.glb": {
-    "sha256": "552e84411c33abb064ccb4ae17a11db61a2b53af6e1dc3d249576901272b0492",
-    "size": 637564
-  },
-  "apps/console/public/assets/villa.glb": {
-    "sha256": "e5cbddd66e12c391163e4d12e01a1368f2d392cc58f607683236011f69dece9b",
-    "size": 31024848
-  },
   "apps/console/public/assets/world-city3-collision.glb": {
     "sha256": "3bf4a19d899c3ffa980fe0ffc04c5c5d0f60a505512338bfd21052def38f0aff",
     "size": 9348476
