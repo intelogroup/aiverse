@@ -9,7 +9,7 @@
 // pixel ratio, sun shadow map, Bloom already touch-gated in Phase 1);
 // the You sheet's Settings section shows it and can pin an override.
 //
-// Lever table (touch path; desktop always runs "full"):
+// Lever table (touch path; desktop starts at "full" and the governor steps it down when frames stay slow):
 //   tier     Canvas DPR   sun shadow map   name tags
 //   full     [1, 2]       2048, casting    Html callout (desktop design)
 //   reduced  [1, 1.5]     1024, casting    sprite
@@ -37,6 +37,11 @@ export const GOVERNOR_LOW_HOLD_MS = 3000;
 export const GOVERNOR_COLLAPSE_HOLD_MS = 1500;
 /** Minimum dwell between tier changes (hysteresis). */
 export const GOVERNOR_DWELL_MS = 8000;
+
+/** Where the governor starts: desktop GPUs start at full and step down on sustained shortfall; phones start at reduced. */
+export function startTier(touch: boolean): QualityTier {
+  return touch ? "reduced" : "full";
+}
 
 /** Canvas dpr prop per tier (touch path). */
 export function dprForTier(tier: QualityTier): [number, number] | number {
@@ -255,6 +260,12 @@ export const qualityStore = {
   govern(verdict: GovernorVerdict): void {
     if (snapshot.override !== "auto") return;
     emit({ ...snapshot, tier: verdict.tier, reason: verdict.reason });
+  },
+  /** Set the starting tier (platform default) without a verdict; a manual pin always wins. */
+  startAt(tier: QualityTier): void {
+    qualityStore.getSnapshot();
+    if (snapshot.override !== "auto") return;
+    emit({ ...snapshot, tier, reason: `starting tier (${tier})` });
   },
   /** `?nolimits=1`: pin "full" for this page view only (no storage write). */
   pinFullForSession(): void {
