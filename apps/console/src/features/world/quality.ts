@@ -62,6 +62,18 @@ export function dprForTier(tier: QualityTier): [number, number] | number {
  * a real iPhone right after the "tier lite" line, 2026-11-22 logs). A
  * small map keeps the program set identical and the switch cheap.
  */
+/**
+ * The key light's shadow map is re-rendered at most this often (2026-12-18 perf pass). City 3 has ~2,900 shadow casters, so
+ * the default every-frame redraw doubled the draw calls (6,600 per frame measured; map ~38 fps -> ~47 fps with the shadow
+ * pass frozen). The sun is fixed, so only walking figures and doors change the map: 20 Hz keeps their shadows smooth.
+ */
+export const SHADOW_REFRESH_MS = 50;
+
+/** True when the shadow map is due a redraw: first call (last < 0), or at least `intervalMs` since the last one. */
+export function shadowRefreshDue(nowMs: number, lastMs: number, intervalMs: number = SHADOW_REFRESH_MS): boolean {
+  return lastMs < 0 || nowMs - lastMs >= intervalMs;
+}
+
 export function shadowMapForTier(tier: QualityTier): number {
   switch (tier) {
     case "full":
