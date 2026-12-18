@@ -163,6 +163,54 @@ for (const [li, byMesh] of placements) for (const [mesh, ms] of byMesh) {
   const im = instExt.createInstancedMesh().setAttribute("TRANSLATION", acc(T, "VEC3")).setAttribute("ROTATION", acc(R, "VEC4")).setAttribute("SCALE", acc(S, "VEC3"));
   group(li).addChild(doc.createNode(`${mesh.getName()}__inst`).setMesh(mesh).setExtension("EXT_mesh_gpu_instancing", im)); instBatches++;
 }
+// Far trees: from the aerial a tree is a blob, but each real tree is 2-10 alpha-masked textured primitives (~700 draws, ~2.2M tris in the
+// LOD). Replace every tree / hero-tree placement (plain or instanced) by a flat-coloured 44-tri trunk + crown proxy, baked into ONE mesh per
+// tile with one primitive per colour. LOD_TREE_DETAIL=1 keeps the real trees.
+const FAR_TREE = /^(Tree_real_|Tree_packtree|ls_tree|LIB_hero_)/;
+const lin = c => [...c.map(x => Math.pow(x, 2.2)), 1];
+const TRUNK = "trunk", crownColour = name => /cherry|sakura/i.test(name) ? "cherry" : /jacaranda/i.test(name) ? "jacaranda" : /birch|poplar|larch|willow/i.test(name) ? "light" : "green";
+const COLOURS = { trunk: [0.30, 0.22, 0.15], cherry: [0.80, 0.55, 0.65], jacaranda: [0.55, 0.45, 0.72], light: [0.50, 0.60, 0.28], green: [0.28, 0.42, 0.20] };
+const proxyMat = {}; for (const [k, c] of Object.entries(COLOURS)) proxyMat[k] = doc.createMaterial(`far_tree_${k}`).setBaseColorFactor(lin(c)).setRoughnessFactor(1).setMetallicFactor(0).setDoubleSided(true);
+const trs = (t, q, sc) => { const [x, y, z, w] = q, [sx, sy, sz] = sc;
+  return [(1 - 2 * (y * y + z * z)) * sx, 2 * (x * y + z * w) * sx, 2 * (x * z - y * w) * sx, 0, 2 * (x * y - z * w) * sy, (1 - 2 * (x * x + z * z)) * sy, 2 * (y * z + x * w) * sy, 0, 2 * (x * z + y * w) * sz, 2 * (y * z - x * w) * sz, (1 - 2 * (x * x + y * y)) * sz, 0, t[0], t[1], t[2], 1]; };
+const mul = (A, B) => { const o = new Array(16).fill(0); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) o[c * 4 + r] += A[k * 4 + r] * B[c * 4 + k]; return o; };
+const meshBox = (mesh) => { const b = [1e9, 1e9, 1e9, -1e9, -1e9, -1e9];
+  for (const pr of mesh.listPrimitives()) { const a = pr.getAttribute("POSITION"), v = [0, 0, 0]; for (let i = 0; i < a.getCount(); i++) { a.getElement(i, v); for (let k = 0; k < 3; k++) { if (v[k] < b[k]) b[k] = v[k]; if (v[k] > b[k + 3]) b[k + 3] = v[k]; } } } return b; };
+// 44-tri tree in mesh-local space: [colourKey, [x,y,z] x3] triangles, wound outward
+const treeTris = (b, crown) => { const cx = (b[0] + b[3]) / 2, cz = (b[2] + b[5]) / 2, y0 = b[1], h = b[4] - b[1], r = Math.max(b[3] - b[0], b[5] - b[2]) / 2 * 0.9, out = [];
+  const ring = (y, rad, n) => Array.from({ length: n }, (_, i) => [cx + rad * Math.cos(i / n * 2 * Math.PI), y, cz + rad * Math.sin(i / n * 2 * Math.PI)]);
+  const side = (A, B, key, cy) => { for (let i = 0; i < A.length; i++) { const j = (i + 1) % A.length; out.push([key, A[i], B[i], B[j], cy], [key, A[i], B[j], A[j], cy]); } };
+  const fan = (R, apex, key, cy) => { for (let i = 0; i < R.length; i++) out.push([key, R[i], apex, R[(i + 1) % R.length], cy]); };
+  const tr = r * 0.12, trunk0 = ring(y0, tr, 6), trunk1 = ring(y0 + h * 0.45, tr, 6); side(trunk0, trunk1, TRUNK, y0 + h * 0.2);
+  const r1 = ring(y0 + h * 0.4, r, 8), r2 = ring(y0 + h * 0.72, r * 0.7, 8); side(r1, r2, crown, y0 + h * 0.6);
+  fan(r2, [cx, y0 + h, cz], crown, y0 + h * 0.8); fan([...r1].reverse(), [cx, y0 + h * 0.3, cz], crown, y0 + h * 0.3);
+  const ctr = [cx, y0 + h * 0.55, cz]; // convex enough: flip any triangle whose normal points toward the middle of the tree
+  for (const t of out) { const [, A, B, C] = t, e1 = B.map((x, k) => x - A[k]), e2 = C.map((x, k) => x - A[k]), n = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+    if (n.reduce((a, x, k) => a + x * ((A[k] + B[k] + C[k]) / 3 - ctr[k]), 0) < 0) { t[2] = C; t[3] = B; } }
+  return { out, cx, cz }; };
+const bake = new Map(); // group node -> Map(colourKey -> number[] world positions)
+let treesBaked = 0;
+if (process.env.LOD_TREE_DETAIL !== "1") for (const g of groups.values()) for (const n of [...g.listChildren()]) {
+  const mesh = n.getMesh(); if (!mesh || !FAR_TREE.test(mesh.getName())) continue;
+  const ext = n.getExtension("EXT_mesh_gpu_instancing"), N = n.getMatrix(), mats = [];
+  if (ext) { const T = ext.getAttribute("TRANSLATION")?.getArray(), R = ext.getAttribute("ROTATION")?.getArray(), S = ext.getAttribute("SCALE")?.getArray(), cnt = ext.listAttributes()[0].getCount();
+    for (let i = 0; i < cnt; i++) mats.push(mul(N, trs(T ? [T[i * 3], T[i * 3 + 1], T[i * 3 + 2]] : [0, 0, 0], R ? [R[i * 4], R[i * 4 + 1], R[i * 4 + 2], R[i * 4 + 3]] : [0, 0, 0, 1], S ? [S[i * 3], S[i * 3 + 1], S[i * 3 + 2]] : [1, 1, 1]))); }
+  else mats.push(N);
+  const { out } = treeTris(meshBox(mesh), crownColour(mesh.getName()));
+  let per = bake.get(g); if (!per) bake.set(g, per = new Map());
+  for (const M of mats) { treesBaked++;
+    for (const [key, a, b2, c, [cy]] of out.map(t => [t[0], t[1], t[2], t[3], [t[4]]])) {
+      const P = [a, b2, c].map(v => [wx(M, v[0], v[1], v[2]), M[1] * v[0] + M[5] * v[1] + M[9] * v[2] + M[13], wz(M, v[0], v[1], v[2])]);
+      const e1 = P[1].map((x, k) => x - P[0][k]), e2 = P[2].map((x, k) => x - P[0][k]), nrm = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+      const arr = per.get(key) ?? per.set(key, []).get(key); for (const q of P) arr.push(...q, ...nrm); } }
+  n.dispose(); }
+for (const [g, per] of bake) { const mesh = doc.createMesh("");
+  for (const [key, arr] of per) { const f = Float32Array.from(arr), cnt = f.length / 6, P = new Float32Array(cnt * 3), Nn = new Float32Array(cnt * 3);
+    for (let i = 0; i < cnt; i++) { P.set(f.subarray(i * 6, i * 6 + 3), i * 3); const nx = f[i * 6 + 3], ny = f[i * 6 + 4], nz = f[i * 6 + 5], l = Math.hypot(nx, ny, nz) || 1; Nn.set([nx / l, ny / l, nz / l], i * 3); }
+    const acc = (a) => doc.createAccessor().setType("VEC3").setArray(a).setBuffer(buffer);
+    mesh.addPrimitive(doc.createPrimitive().setAttribute("POSITION", acc(P)).setAttribute("NORMAL", acc(Nn)).setMaterial(proxyMat[key])); }
+  g.addChild(doc.createNode("").setMesh(mesh)); }
+console.log(`far trees: ${treesBaked} baked into ${bake.size} tile meshes`);
 // remove the original nodes (everything not under a shell_ group), then everything they alone referenced
 for (const n of [...scene.listChildren()]) if (!n.getName().startsWith("shell_")) n.dispose();
 for (const n of root.listNodes()) if (!n.getName().startsWith("shell_") && n.listParents().every(p => p === scene)) n.dispose();
