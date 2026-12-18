@@ -6,7 +6,8 @@ import { useWorldStream, RECONNECT_GRACE_MS } from "./useWorldStream";
 class FakeWs {
   static all: FakeWs[] = [];
   onopen: (() => void) | null = null; onclose: (() => void) | null = null; onmessage: ((e: { data: string }) => void) | null = null;
-  constructor(public url: string) { FakeWs.all.push(this); }
+  url: string;
+  constructor(url: string) { this.url = url; FakeWs.all.push(this); }
   send() {} close() { this.onclose?.(); }
 }
 
