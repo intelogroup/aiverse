@@ -91,6 +91,8 @@ if (!gotLock) {
     registerIpc();
     createWindow();
     if (process.env.AIVERSE_DESKTOP_SMOKE) require("./smoke-probe").run(win, app);
+    const perf = require("./perf-probe");
+    if (perf.enabled(process.env)) perf.run(win, app);
   });
   app.on("window-all-closed", () => app.quit());
 }
