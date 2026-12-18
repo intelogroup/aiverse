@@ -104,6 +104,7 @@ const group = li => { let g = groups.get(li); if (!g) { g = doc.createNode(`shel
 const wx = (M, x, y, z) => M[0] * x + M[4] * y + M[8] * z + M[12], wz = (M, x, y, z) => M[2] * x + M[6] * y + M[10] * z + M[14];
 const owners = new Map(); for (const n of root.listNodes()) { const m = n.getMesh(); if (m) owners.set(m, (owners.get(m) ?? 0) + 1); }
 let kept = 0, dropped = 0, trisIn = 0, shared = 0;
+const placements = new Map(); // leaf index -> Map(mesh -> [world matrix]): trees and props placed many times
 for (const n of [...root.listNodes()]) {
   const mesh = n.getMesh(); if (!mesh) continue;
   if (DROP.test(n.getName())) { dropped++; continue; }
@@ -126,7 +127,9 @@ for (const n of [...root.listNodes()]) {
     continue;
   }
   if (owners.get(mesh) > 1) { // one mesh placed by several nodes (props): keep it shared (named, so join leaves it alone) and put each placement in the tile of its position
-    const [bx, bz] = meshCentre(mesh, M); group(leaf[cellOf(bx, bz)]).addChild(doc.createNode("").setMesh(mesh).setMatrix(M)); shared++; continue;
+    const [bx, bz] = meshCentre(mesh, M); const li = leaf[cellOf(bx, bz)];
+    let byMesh = placements.get(li); if (!byMesh) placements.set(li, byMesh = new Map());
+    (byMesh.get(mesh) ?? byMesh.set(mesh, []).get(mesh)).push(M); shared++; continue;
   }
   // plain mesh: split every primitive by triangle centroid into tiles
   const byLeaf = new Map();
@@ -148,6 +151,66 @@ for (const n of [...root.listNodes()]) {
     group(li).addChild(doc.createNode("").setMesh(m).setMatrix(M));
   }
 }
+// Placements of one mesh in one tile become ONE instanced node: a tree placed 20 times in a tile was 20 x its primitives in draw calls
+// (1,226 of the LOD's 1,542 draws were such trees and props). A lone placement stays a plain node.
+let instBatches = 0;
+for (const [li, byMesh] of placements) for (const [mesh, ms] of byMesh) {
+  if (ms.length < 2) { group(li).addChild(doc.createNode("").setMesh(mesh).setMatrix(ms[0])); continue; }
+  const T = new Float32Array(ms.length * 3), R = new Float32Array(ms.length * 4), S = new Float32Array(ms.length * 3), tmp = doc.createNode("");
+  ms.forEach((M, i) => { tmp.setMatrix(M); T.set(tmp.getTranslation(), i * 3); R.set(tmp.getRotation(), i * 4); S.set(tmp.getScale(), i * 3); });
+  tmp.dispose();
+  const acc = (arr, type) => doc.createAccessor().setType(type).setArray(arr).setBuffer(buffer);
+  const im = instExt.createInstancedMesh().setAttribute("TRANSLATION", acc(T, "VEC3")).setAttribute("ROTATION", acc(R, "VEC4")).setAttribute("SCALE", acc(S, "VEC3"));
+  group(li).addChild(doc.createNode(`${mesh.getName()}__inst`).setMesh(mesh).setExtension("EXT_mesh_gpu_instancing", im)); instBatches++;
+}
+// Far trees: from the aerial a tree is a blob, but each real tree is 2-10 alpha-masked textured primitives (~700 draws, ~2.2M tris in the
+// LOD). Replace every tree / hero-tree placement (plain or instanced) by a flat-coloured 44-tri trunk + crown proxy, baked into ONE mesh per
+// tile with one primitive per colour. LOD_TREE_DETAIL=1 keeps the real trees.
+const FAR_TREE = /^(Tree_real_|Tree_packtree|ls_tree|LIB_hero_)/;
+const lin = c => [...c.map(x => Math.pow(x, 2.2)), 1];
+const TRUNK = "trunk", crownColour = name => /cherry|sakura/i.test(name) ? "cherry" : /jacaranda/i.test(name) ? "jacaranda" : /birch|poplar|larch|willow/i.test(name) ? "light" : "green";
+const COLOURS = { trunk: [0.30, 0.22, 0.15], cherry: [0.80, 0.55, 0.65], jacaranda: [0.55, 0.45, 0.72], light: [0.50, 0.60, 0.28], green: [0.28, 0.42, 0.20] };
+const proxyMat = {}; for (const [k, c] of Object.entries(COLOURS)) proxyMat[k] = doc.createMaterial(`far_tree_${k}`).setBaseColorFactor(lin(c)).setRoughnessFactor(1).setMetallicFactor(0).setDoubleSided(true);
+const trs = (t, q, sc) => { const [x, y, z, w] = q, [sx, sy, sz] = sc;
+  return [(1 - 2 * (y * y + z * z)) * sx, 2 * (x * y + z * w) * sx, 2 * (x * z - y * w) * sx, 0, 2 * (x * y - z * w) * sy, (1 - 2 * (x * x + z * z)) * sy, 2 * (y * z + x * w) * sy, 0, 2 * (x * z + y * w) * sz, 2 * (y * z - x * w) * sz, (1 - 2 * (x * x + y * y)) * sz, 0, t[0], t[1], t[2], 1]; };
+const mul = (A, B) => { const o = new Array(16).fill(0); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) o[c * 4 + r] += A[k * 4 + r] * B[c * 4 + k]; return o; };
+const meshBox = (mesh) => { const b = [1e9, 1e9, 1e9, -1e9, -1e9, -1e9];
+  for (const pr of mesh.listPrimitives()) { const a = pr.getAttribute("POSITION"), v = [0, 0, 0]; for (let i = 0; i < a.getCount(); i++) { a.getElement(i, v); for (let k = 0; k < 3; k++) { if (v[k] < b[k]) b[k] = v[k]; if (v[k] > b[k + 3]) b[k + 3] = v[k]; } } } return b; };
+// 44-tri tree in mesh-local space: [colourKey, [x,y,z] x3] triangles, wound outward
+const treeTris = (b, crown) => { const cx = (b[0] + b[3]) / 2, cz = (b[2] + b[5]) / 2, y0 = b[1], h = b[4] - b[1], r = Math.max(b[3] - b[0], b[5] - b[2]) / 2 * 0.9, out = [];
+  const ring = (y, rad, n) => Array.from({ length: n }, (_, i) => [cx + rad * Math.cos(i / n * 2 * Math.PI), y, cz + rad * Math.sin(i / n * 2 * Math.PI)]);
+  const side = (A, B, key, cy) => { for (let i = 0; i < A.length; i++) { const j = (i + 1) % A.length; out.push([key, A[i], B[i], B[j], cy], [key, A[i], B[j], A[j], cy]); } };
+  const fan = (R, apex, key, cy) => { for (let i = 0; i < R.length; i++) out.push([key, R[i], apex, R[(i + 1) % R.length], cy]); };
+  const tr = r * 0.12, trunk0 = ring(y0, tr, 6), trunk1 = ring(y0 + h * 0.45, tr, 6); side(trunk0, trunk1, TRUNK, y0 + h * 0.2);
+  const r1 = ring(y0 + h * 0.4, r, 8), r2 = ring(y0 + h * 0.72, r * 0.7, 8); side(r1, r2, crown, y0 + h * 0.6);
+  fan(r2, [cx, y0 + h, cz], crown, y0 + h * 0.8); fan([...r1].reverse(), [cx, y0 + h * 0.3, cz], crown, y0 + h * 0.3);
+  const ctr = [cx, y0 + h * 0.55, cz]; // convex enough: flip any triangle whose normal points toward the middle of the tree
+  for (const t of out) { const [, A, B, C] = t, e1 = B.map((x, k) => x - A[k]), e2 = C.map((x, k) => x - A[k]), n = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+    if (n.reduce((a, x, k) => a + x * ((A[k] + B[k] + C[k]) / 3 - ctr[k]), 0) < 0) { t[2] = C; t[3] = B; } }
+  return { out, cx, cz }; };
+const bake = new Map(); // group node -> Map(colourKey -> number[] world positions)
+let treesBaked = 0;
+if (process.env.LOD_TREE_DETAIL !== "1") for (const g of groups.values()) for (const n of [...g.listChildren()]) {
+  const mesh = n.getMesh(); if (!mesh || !FAR_TREE.test(mesh.getName())) continue;
+  const ext = n.getExtension("EXT_mesh_gpu_instancing"), N = n.getMatrix(), mats = [];
+  if (ext) { const T = ext.getAttribute("TRANSLATION")?.getArray(), R = ext.getAttribute("ROTATION")?.getArray(), S = ext.getAttribute("SCALE")?.getArray(), cnt = ext.listAttributes()[0].getCount();
+    for (let i = 0; i < cnt; i++) mats.push(mul(N, trs(T ? [T[i * 3], T[i * 3 + 1], T[i * 3 + 2]] : [0, 0, 0], R ? [R[i * 4], R[i * 4 + 1], R[i * 4 + 2], R[i * 4 + 3]] : [0, 0, 0, 1], S ? [S[i * 3], S[i * 3 + 1], S[i * 3 + 2]] : [1, 1, 1]))); }
+  else mats.push(N);
+  const { out } = treeTris(meshBox(mesh), crownColour(mesh.getName()));
+  let per = bake.get(g); if (!per) bake.set(g, per = new Map());
+  for (const M of mats) { treesBaked++;
+    for (const [key, a, b2, c, [cy]] of out.map(t => [t[0], t[1], t[2], t[3], [t[4]]])) {
+      const P = [a, b2, c].map(v => [wx(M, v[0], v[1], v[2]), M[1] * v[0] + M[5] * v[1] + M[9] * v[2] + M[13], wz(M, v[0], v[1], v[2])]);
+      const e1 = P[1].map((x, k) => x - P[0][k]), e2 = P[2].map((x, k) => x - P[0][k]), nrm = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+      const arr = per.get(key) ?? per.set(key, []).get(key); for (const q of P) arr.push(...q, ...nrm); } }
+  n.dispose(); }
+for (const [g, per] of bake) { const mesh = doc.createMesh("");
+  for (const [key, arr] of per) { const f = Float32Array.from(arr), cnt = f.length / 6, P = new Float32Array(cnt * 3), Nn = new Float32Array(cnt * 3);
+    for (let i = 0; i < cnt; i++) { P.set(f.subarray(i * 6, i * 6 + 3), i * 3); const nx = f[i * 6 + 3], ny = f[i * 6 + 4], nz = f[i * 6 + 5], l = Math.hypot(nx, ny, nz) || 1; Nn.set([nx / l, ny / l, nz / l], i * 3); }
+    const acc = (a) => doc.createAccessor().setType("VEC3").setArray(a).setBuffer(buffer);
+    mesh.addPrimitive(doc.createPrimitive().setAttribute("POSITION", acc(P)).setAttribute("NORMAL", acc(Nn)).setMaterial(proxyMat[key])); }
+  g.addChild(doc.createNode("").setMesh(mesh)); }
+console.log(`far trees: ${treesBaked} baked into ${bake.size} tile meshes`);
 // remove the original nodes (everything not under a shell_ group), then everything they alone referenced
 for (const n of [...scene.listChildren()]) if (!n.getName().startsWith("shell_")) n.dispose();
 for (const n of root.listNodes()) if (!n.getName().startsWith("shell_") && n.listParents().every(p => p === scene)) n.dispose();
@@ -156,7 +219,7 @@ await doc.transform(prune({ keepLeaves: false }), dedup());
 const draws = () => root.listMeshes().reduce((a, m) => a + m.listPrimitives().length, 0);
 const before = draws();
 await doc.transform(join({ keepMeshes: false, keepNamed: true }), prune({ keepLeaves: false, keepAttributes: false })); // fewer draw calls: one primitive per material per tile
-console.log(`kept ${kept} nodes, dropped ${dropped}; ${groups.size} tile groups, ${shared} shared-mesh placements; ${Math.round(trisIn)} tris in; draw calls ${before} -> ${draws()}`);
+console.log(`kept ${kept} nodes, dropped ${dropped}; ${groups.size} tile groups, ${shared} shared-mesh placements in ${instBatches} instanced batches; ${Math.round(trisIn)} tris in; draw calls ${before} -> ${draws()}`);
 // far view: textures capped at 512 px (the 1k ground maps alone were ~6 MB of a 9 MB LOD; from 100+ m 512 px is plenty). slim_textures.py
 // rewrites buffer views, so it runs before meshopt (whose extension points into the buffer by offset)
 const tmp = `${tmpdir()}/split_lod_${process.pid}.glb`;
