@@ -45,3 +45,6 @@ export const CORE_TEXTURES_HOLD_MS = 5_000;
  * runs out) puts the whole link on the first view; the rest streams right behind it.
  */
 export const coreHoldOver = (now: number = performance.now()): boolean => !coreTexturesPending() || now - startedAt >= CORE_TEXTURES_HOLD_MS;
+
+/** True once the core batch has begun (the next batch is a streamed tile). */
+export const coreBatchStarted = (): boolean => started;
