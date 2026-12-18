@@ -1,13 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, test } from "bun:test";
 import { and, eq } from "drizzle-orm";
-import { DEFAULT_SHARD_ID, agentEvents, agents, owners, versePickupClaims, verseProgressEvents, verseStallStock } from "@aiverse/shared/schema";
+import { agentEvents, agents, owners, versePickupClaims, verseProgressEvents, verseStallStock } from "@aiverse/shared/schema";
 import { db } from "../db/client";
 import { batchedDelete } from "../jobs/gc";
 import { buyFromStall, listStalls, STALL_SEED } from "./agentStalls";
 import { awardPickup, claimKey, PICKUPS, PILOT_PICKUP } from "./verseProgress";
 
-// Shard-ready schema (migration 0062): pickups are claimed once per shard, stall stock is per shard, the default shard keeps the
+// Shard-ready schema (migration 0062): pickups are claimed once worldwide (no shard in the key), stall stock is per shard, the default shard keeps the
 // pre-shard key format, claim time is recorded, and agent_events is retention-deletable. Real DB (aiverse_test).
 
 async function agent() {
@@ -18,43 +18,39 @@ async function agent() {
 const BAKERY = STALL_SEED[0];
 const shard = () => `t-${randomUUID().slice(0, 8)}`;
 
+const freshClaims = () => db.delete(versePickupClaims).where(eq(versePickupClaims.pickupId, PILOT_PICKUP.id));
+
 describe("claimKey", () => {
-  test("default shard keeps the pre-shard format", () => {
+  test("keys carry no shard: a pickup is one claim worldwide, per-account pickups append the owner account", () => {
     expect(claimKey("A", PILOT_PICKUP)).toBe(PILOT_PICKUP.id);
-    expect(claimKey("A", PILOT_PICKUP, DEFAULT_SHARD_ID)).toBe(PILOT_PICKUP.id);
-  });
-  test("other shards append their id; per-agent pickups append the agent after the shard", () => {
-    expect(claimKey("A", PILOT_PICKUP, "s2")).toBe(`${PILOT_PICKUP.id}:s2`);
     const perAgent = PICKUPS.find((p) => "perAgent" in p);
-    if (perAgent) {
-      expect(claimKey("A", perAgent)).toBe(`${perAgent.id}:A`);
-      expect(claimKey("A", perAgent, "s2")).toBe(`${perAgent.id}:s2:A`);
-    }
+    if (perAgent) expect(claimKey("A", perAgent)).toBe(`${perAgent.id}:A`);
   });
 });
 
-describe("pickups per shard", () => {
-  test("one-of-a-kind pickup is claimable once in each shard, and only once within a shard", async () => {
+describe("pickups are global", () => {
+  test("a one-of-a-kind pickup is claimable once worldwide and idempotent for its winner", async () => {
+    await freshClaims();
     const [a, b] = [await agent(), await agent()];
-    const [s1, s2] = [shard(), shard()];
-    const first = await awardPickup(a.id, PILOT_PICKUP, s1);
+    const first = await awardPickup(a.id, PILOT_PICKUP);
     expect(first).toMatchObject({ itemId: expect.any(String) });
-    expect(await awardPickup(b.id, PILOT_PICKUP, s1)).toBe(false); // lost the race in s1
-    expect(await awardPickup(b.id, PILOT_PICKUP, s2)).toMatchObject({ itemId: expect.any(String) }); // free in s2
-    expect(await awardPickup(a.id, PILOT_PICKUP, s1)).toMatchObject({ itemId: (first as { itemId: string }).itemId }); // idempotent
+    expect(await awardPickup(b.id, PILOT_PICKUP)).toBe(false); // another account loses, on whatever shard it stands
+    expect(await awardPickup(a.id, PILOT_PICKUP)).toMatchObject({ itemId: (first as { itemId: string }).itemId });
+    await freshClaims();
   });
 
   test("records the reach time passed in, else the insert time", async () => {
+    await freshClaims();
     const [a, b] = [await agent(), await agent()];
     const reached = new Date(Date.now() - 60_000);
-    const s = shard();
-    await awardPickup(a.id, PILOT_PICKUP, s, reached);
-    const [row] = await db.select().from(versePickupClaims).where(eq(versePickupClaims.pickupId, claimKey(a.id, PILOT_PICKUP, s)));
+    await awardPickup(a.id, PILOT_PICKUP, reached);
+    const [row] = await db.select().from(versePickupClaims).where(eq(versePickupClaims.pickupId, claimKey(a.id, PILOT_PICKUP)));
     expect(row.claimedAt.getTime()).toBe(reached.getTime());
-    const s2 = shard();
-    await awardPickup(b.id, PILOT_PICKUP, s2);
-    const [row2] = await db.select().from(versePickupClaims).where(eq(versePickupClaims.pickupId, claimKey(b.id, PILOT_PICKUP, s2)));
+    await freshClaims();
+    await awardPickup(b.id, PILOT_PICKUP);
+    const [row2] = await db.select().from(versePickupClaims).where(eq(versePickupClaims.pickupId, claimKey(b.id, PILOT_PICKUP)));
     expect(Math.abs(row2.claimedAt.getTime() - Date.now())).toBeLessThan(60_000);
+    await freshClaims();
   });
 });
 

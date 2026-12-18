@@ -1,7 +1,7 @@
 import { and, eq, gt, sql } from "drizzle-orm";
 import { EGGS } from "@aiverse/shared/eggs";
 import { MARKET_HALL_SAMPLE } from "@aiverse/shared/marketHall";
-import { DEFAULT_SHARD_ID, agents, verseInventory, versePickupClaims, verseProgressEvents } from "@aiverse/shared/schema";
+import { agents, verseInventory, versePickupClaims, verseProgressEvents } from "@aiverse/shared/schema";
 import { db } from "../db/client";
 import { vitalsChanged } from "./vitalsPush";
 
@@ -50,12 +50,11 @@ export async function lockSubject(tx: Pick<typeof db, "execute">, subjectId: str
   await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`subject:${subjectId}`}, 0))`);
 }
 
-/** The claim row's primary key. Pickups are claimed once per shard: the default shard keeps the pre-shard key format, so
- *  existing rows need no rewrite; any other shard appends its id (`pickup:shard`). Per-account pickups append the OWNER
- *  account id (`subjectId`), so every body of one account shares one claim. */
-export function claimKey(subjectId: string, pickup: Pickup, shardId: string = DEFAULT_SHARD_ID) {
-  const base = shardId === DEFAULT_SHARD_ID ? pickup.id : `${pickup.id}:${shardId}`;
-  return "perAgent" in pickup ? `${base}:${subjectId}` : base;
+/** The claim row's primary key. Pickups are claimed once WORLDWIDE, not per shard: the world is identical on every shard and
+ *  progress belongs to the account, so the key carries no shard (and pre-shard rows keep their key). Per-account pickups append
+ *  the OWNER account id (`subjectId`), so every body of one account shares one claim. */
+export function claimKey(subjectId: string, pickup: Pickup) {
+  return "perAgent" in pickup ? `${pickup.id}:${subjectId}` : pickup.id;
 }
 
 export async function ownsCabinTea(agentId: string) {
@@ -111,20 +110,20 @@ export async function awardConversationXp(agentId: string, source: string) {
   });
 }
 
-export async function pickupReceipt(agentId: string, pickup: Pickup = PILOT_PICKUP, shardId: string = DEFAULT_SHARD_ID) {
+export async function pickupReceipt(agentId: string, pickup: Pickup = PILOT_PICKUP) {
   const subjectId = await subjectOf(agentId);
   if (!subjectId) return null;
-  const [claim] = await db.select().from(versePickupClaims).where(eq(versePickupClaims.pickupId, claimKey(subjectId, pickup, shardId)));
+  const [claim] = await db.select().from(versePickupClaims).where(eq(versePickupClaims.pickupId, claimKey(subjectId, pickup)));
   if (!claim) return null;
   // A claim by another body of the same account is still "claimed" (false): one claim per account, receipt only for the claiming body.
   return claim.agentId === agentId ? { itemId: claim.itemId, credits: pickup.credits, xp: pickup.xp } : false;
 }
 
 /** `reachedAt`: when the body reached the item (sim time). Recorded as claimed_at; the first insert still wins. */
-export async function awardPickup(agentId: string, pickup: Pickup = PILOT_PICKUP, shardId: string = DEFAULT_SHARD_ID, reachedAt?: Date) {
+export async function awardPickup(agentId: string, pickup: Pickup = PILOT_PICKUP, reachedAt?: Date) {
   const subjectId = await subjectOf(agentId);
   if (!subjectId) return false;
-  const pickupId = claimKey(subjectId, pickup, shardId);
+  const pickupId = claimKey(subjectId, pickup);
   return db.transaction(async (tx) => {
     const [entry] = await tx.insert(versePickupClaims).values({ pickupId, agentId, subjectId, ...(reachedAt ? { claimedAt: reachedAt } : {}) })
       .onConflictDoNothing().returning();
