@@ -178,8 +178,9 @@ export function createApp(opts: CreateAppOpts = {}) {
     const v = Number(process.env.AIVERSE_HEALTH_PROBE_CACHE_MS);
     return Number.isFinite(v) && v > 0 ? v : 0;
   })();
-  let healthProbeCache: { at: number; dbOk: boolean; redisOk: boolean; nativesProbeOk: boolean; lastNativeAt: Date | null; lastTickAt: number | null; residentBeats: Record<string, string> | null } | null = null;
-  let lastFullProbe: NonNullable<typeof healthProbeCache> | null = null;
+  type HealthProbe = { at: number; dbOk: boolean; redisOk: boolean; nativesProbeOk: boolean; lastNativeAt: Date | null; lastTickAt: number | null; residentBeats: Record<string, string> | null };
+  let healthProbeCache: HealthProbe | null = null;
+  let lastFullProbe: HealthProbe | null = null;
   async function probeHealth() {
     if (HEALTH_PROBE_CACHE_MS > 0 && healthProbeCache && Date.now() - healthProbeCache.at < HEALTH_PROBE_CACHE_MS) {
       return healthProbeCache;
