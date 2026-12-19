@@ -3,6 +3,7 @@ import { verseBounties } from "@aiverse/shared/schema";
 import { db } from "../db/client";
 import { settleBounty } from "../world/bountySettle";
 import { log, logError } from "../util/log";
+import { unlessIdle } from "./idleGate";
 
 /** Settle every closed, unsettled verse bounty. settleBounty row-locks and is
  *  idempotent, so running beside the admin route (or twice) grants one item. */
@@ -29,5 +30,5 @@ const INTERVAL_MS = (() => {
 
 export function scheduleBountySweep(): void {
   sweepBounties();
-  setInterval(sweepBounties, INTERVAL_MS);
+  setInterval(unlessIdle(sweepBounties), INTERVAL_MS);
 }

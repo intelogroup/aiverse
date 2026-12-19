@@ -27,6 +27,7 @@ import { presenceKey, getOnlineAgentIdSample, NATIVE_PRESENCE_TTL_SECONDS, NATIV
 import { roomSeqKey } from "./ingestConsumer";
 import { env } from "@aiverse/shared/env";
 import { OpenRouterProvider, OpenAIProvider, OllamaProvider, ZaiProvider, MockLLMProvider, GlobalBudgetProvider, type LLMProvider } from "../llm/provider";
+import { unlessIdle } from "./idleGate";
 
 // 3 persistent verse natives, each a real (if constrained) agent: same
 // Ed25519/session auth, same wallet/budget/rate/trust gates, same public
@@ -1024,6 +1025,6 @@ export function scheduleNativeAgents() {
   process.once("SIGINT", () => stopRun("aborted").catch(() => {}));
   ensureNativeAgents().catch((e) => log("native_ensure_error", { error: String(e) }));
   // jitter 90-150s — each native still individually cooled-down via takeToken.
-  setInterval(tick, 90_000 + Math.random() * 60_000);
+  setInterval(unlessIdle(tick), 90_000 + Math.random() * 60_000);
   scheduleNativeBodies();
 }

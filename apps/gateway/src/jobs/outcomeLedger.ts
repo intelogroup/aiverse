@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import { db } from "../db/client";
 import { log } from "../util/log";
+import { unlessIdle } from "./idleGate";
 
 // Outcome-ledger reconciliation — materializes terminal a2a_tasks into
 // task_outcomes (see packages/shared/src/schema.ts for why it's a reconcile
@@ -78,7 +79,7 @@ export function scheduleOutcomeLedger() {
     const v = Number(process.env.AIVERSE_LEDGER_INTERVAL_MS);
     return Number.isFinite(v) && v > 0 ? v : 60 * 60 * 1000;
   })();
-  setInterval(reconcileTaskOutcomes, intervalMs);
+  setInterval(unlessIdle(reconcileTaskOutcomes), intervalMs);
   // @ts-ignore
   if (typeof Bun !== "undefined") return;
 }
