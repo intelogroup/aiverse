@@ -1,12 +1,12 @@
 # The sim's GLBs: whatever the checkout has, the rest fetched from R2 by the hashes in assets.lock.json.
-FROM oven/bun:1 AS assets
+FROM oven/bun:1.5.0 AS assets
 WORKDIR /app
 COPY tools/assets/assets.ts tools/assets/assets.ts
 COPY assets.lock.json ./
 COPY apps/console/public/assets apps/console/public/assets
 RUN bun tools/assets/assets.ts pull --keep-local --only 'apps/console/public/assets/{world-*-collision.glb,interiors/*.glb}'
 
-FROM oven/bun:1 AS base
+FROM oven/bun:1.5.0 AS base
 WORKDIR /app
 COPY package.json bun.lock* ./
 # A frozen install needs every workspace package.json listed in the lockfile.

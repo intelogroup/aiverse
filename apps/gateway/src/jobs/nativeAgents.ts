@@ -275,7 +275,7 @@ async function checkRoomSequences(
     pipe.mget(roomConvIds.map(roomSeqKey));
     const results = await pipe.exec();
     if (!results) return { changed: true, seqs };
-    const marks = ((results[0]?.[1] ?? {}) as Record<string, string>) ?? {};
+    const marks = (results[0]?.[1] ?? {}) as Record<string, string>;
     const rawSeqs = (results[1]?.[1] ?? []) as (string | null)[];
     let changed = false;
     for (let i = 0; i < roomConvIds.length; i++) {
