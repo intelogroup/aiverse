@@ -6,7 +6,7 @@ import * as THREE from "three";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { RGBELoader } from "three/addons/loaders/RGBELoader.js";
 import { assetUrl } from "../../lib/assetUrl";
-import { qualityStore, shadowMapForTier } from "./quality";
+import { qualityStore, shadowMapForTier, shadowRefreshDue } from "./quality";
 import { CITY3_CENTER } from "./glbConstants";
 import { softenTreeFoliage } from "./districtTree";
 import { interiorLook, insideRoom } from "./interiorStage";
@@ -81,6 +81,8 @@ export function KeyLight({ lightRef }: { lightRef?: React.RefObject<THREE.Direct
   const quality = useSyncExternalStore(qualityStore.subscribe, qualityStore.getSnapshot);
   const shadowMap = shadowMapForTier(quality.tier);
   return (
+    <>
+    <ShadowRefresh shadowMap={shadowMap} />
     <directionalLight
       key={shadowMap}
       ref={light}
@@ -100,7 +102,33 @@ export function KeyLight({ lightRef }: { lightRef?: React.RefObject<THREE.Direct
       // plaza need a wide normal bias or the soft shadow shows acne rings.
       shadow-normalBias={0.8}
     />
+    </>
   );
+}
+
+/**
+ * Redraws the key light's shadow map at SHADOW_REFRESH_MS instead of every frame (three's default). Mount inside the Canvas
+ * next to KeyLight. `shadowMap` (the light's map size) is a dependency: a remounted light has a fresh, empty map that must be
+ * drawn at once. Restores three's default on unmount.
+ */
+export function ShadowRefresh({ shadowMap }: { shadowMap: number }) {
+  const gl = useThree((s) => s.gl);
+  const last = useRef(-1);
+  useEffect(() => {
+    gl.shadowMap.autoUpdate = false;
+    last.current = -1;
+    return () => {
+      gl.shadowMap.autoUpdate = true;
+    };
+  }, [gl, shadowMap]);
+  // Negative priority: runs before R3F's render, so a due frame draws the shadow map in the same render call.
+  useFrame(() => {
+    const now = performance.now();
+    if (!shadowRefreshDue(now, last.current)) return;
+    last.current = now;
+    gl.shadowMap.needsUpdate = true;
+  }, -1);
+  return null;
 }
 
 /**

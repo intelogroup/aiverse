@@ -16,6 +16,8 @@ import {
   formatMB,
   governorSampleFps,
   shadowMapForTier,
+  shadowRefreshDue,
+  SHADOW_REFRESH_MS,
   startTier,
   summarizeLoad,
 } from "./quality";
@@ -179,5 +181,13 @@ describe("desktop start tier", () => {
     qualityStore.startAt("full");
     expect(qualityStore.getSnapshot().tier).toBe("lite");
     qualityStore.setOverride("auto");
+  });
+});
+
+describe("shadowRefreshDue", () => {
+  it("is due on the first call and after the interval, not before", () => {
+    expect(shadowRefreshDue(1000, -1)).toBe(true);
+    expect(shadowRefreshDue(1000 + SHADOW_REFRESH_MS - 1, 1000)).toBe(false);
+    expect(shadowRefreshDue(1000 + SHADOW_REFRESH_MS, 1000)).toBe(true);
   });
 });
