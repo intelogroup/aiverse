@@ -41,6 +41,7 @@ import { registerAgentWsRoute, registerConsoleWsRoute, registerPublicWsRoute } f
 import { getHuntRuntime, huntEnabled } from "./hunt";
 import type { PaypalFetch } from "@aiverse/hunt/paypal";
 import { log, logError } from "./util/log";
+import { noteActivity, worldIsIdle } from "./jobs/idleGate";
 import { createWorldRoute } from "./routes/world";
 import type { NarrationDeps } from "./routes/worldNarration";
 import { createResidentsRoute, residentsSecretFromEnv, residentsState, RESIDENTS_BEAT_KEY } from "./routes/residents";
@@ -99,6 +100,14 @@ export function createApp(opts: CreateAppOpts = {}) {
   });
 
   app.use("*", cors({ origin: env.CONSOLE_ORIGINS, credentials: true }));
+
+  // Idle gate (jobs/idleGate.ts): a signed-in request marks the world as in use, so the background loops run and /health
+  // probes Postgres live. Probes (no credentials: Render's health checker, uptime pings, crawlers) never count, so with
+  // nobody playing the Neon compute is left alone long enough to scale to zero.
+  app.use("*", async (c, next) => {
+    if (c.req.method !== "OPTIONS" && (c.req.header("authorization") || c.req.header("cookie"))) noteActivity();
+    await next();
+  });
 
   // No route takes more than a small JSON body, except the hunt admin routes (bodyCapExempt).
   // Without this, an unauthenticated POST was read and parsed up to Bun's own 128 MB default.
@@ -170,9 +179,25 @@ export function createApp(opts: CreateAppOpts = {}) {
     return Number.isFinite(v) && v > 0 ? v : 0;
   })();
   let healthProbeCache: { at: number; dbOk: boolean; redisOk: boolean; nativesProbeOk: boolean; lastNativeAt: Date | null; lastTickAt: number | null; residentBeats: Record<string, string> | null } | null = null;
+  let lastFullProbe: NonNullable<typeof healthProbeCache> | null = null;
   async function probeHealth() {
     if (HEALTH_PROBE_CACHE_MS > 0 && healthProbeCache && Date.now() - healthProbeCache.at < HEALTH_PROBE_CACHE_MS) {
       return healthProbeCache;
+    }
+    // While nobody is using the world, keep the last database answer and probe only Redis: two queries every 5 s would keep
+    // the Neon compute awake all day for no one. The first probe of a process always runs live (no snapshot yet), and the
+    // first signed-in request ends the idle spell. A failed database answer is never reused: it is probed live until it
+    // recovers, so a database that comes back (a quota reset) turns /health green without waiting for a player.
+    if (lastFullProbe?.dbOk && (await worldIsIdle())) {
+      const [redisResult, tickResult, beatsResult] = await Promise.allSettled([redis.ping(), redis.get(NATIVE_TICK_KEY), redis.hgetall(RESIDENTS_BEAT_KEY)]);
+      return {
+        ...lastFullProbe,
+        paused: true as const,
+        at: Date.now(),
+        redisOk: redisResult.status === "fulfilled",
+        lastTickAt: tickResult.status === "fulfilled" && tickResult.value ? Number(tickResult.value) : null,
+        residentBeats: beatsResult.status === "fulfilled" ? beatsResult.value : null,
+      };
     }
     const [dbResult, redisResult, nativesResult, tickResult, beatsResult] = await Promise.allSettled([
       db.execute(sql`select 1`),
@@ -198,6 +223,7 @@ export function createApp(opts: CreateAppOpts = {}) {
       residentBeats: beatsResult.status === "fulfilled" ? beatsResult.value : null,
     };
     if (HEALTH_PROBE_CACHE_MS > 0) healthProbeCache = snapshot;
+    lastFullProbe = snapshot;
     return snapshot;
   }
 
@@ -208,7 +234,7 @@ export function createApp(opts: CreateAppOpts = {}) {
     const redisOk = probe.redisOk;
     const status = dbOk && redisOk ? "ok" : "degraded";
 
-    let natives: "active" | "idle" | "stale" | "disabled" | "unknown" = "unknown";
+    let natives: "active" | "idle" | "paused" | "stale" | "disabled" | "unknown" = "unknown";
     // Edge-case test 2026-09-08: with AIVERSE_DISABLE_NATIVES=1 the tick loop
     // is off, but this probe still reported "active" from old message rows —
     // exactly the misleading read the Sept-3 ops confusion produced. Report
@@ -216,6 +242,10 @@ export function createApp(opts: CreateAppOpts = {}) {
     // from a dead one.
     if (process.env.AIVERSE_DISABLE_NATIVES === "1") {
       natives = "disabled";
+    } else if ("paused" in probe) {
+      // The idle gate (jobs/idleGate.ts) has paused the native loop because nobody is playing; it resumes on the next
+      // signed-in request. Without this the frozen tick would read as "stale".
+      natives = "paused";
     } else if (probe.nativesProbeOk) {
       const lastAt = probe.lastNativeAt;
       const tickAt = probe.lastTickAt;

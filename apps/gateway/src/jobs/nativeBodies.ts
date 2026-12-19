@@ -3,6 +3,7 @@ import { db } from "../db/client";
 import { agents } from "@aiverse/shared/schema";
 import { log } from "../util/log";
 import { simClientFromEnv, worldEnabled, type SimClient } from "../world/simClient";
+import { unlessIdle } from "./idleGate";
 
 // Natives live in the world like login agents: same sim calls the /world routes make, minus the agent token and the owner's visit
 // envelope (the platform owns them). A body that is gone (expired, sim restart) is re-attached on the next step.
@@ -37,5 +38,5 @@ async function stepAll(sim: SimClient) {
 export function scheduleNativeBodies() {
   const sim = worldEnabled() ? simClientFromEnv() : null;
   if (!sim) return;
-  setInterval(() => stepAll(sim).catch((e) => log("native_body_error", { error: String(e) })), STEP_MS);
+  setInterval(() => unlessIdle(stepAll)(sim).catch((e) => log("native_body_error", { error: String(e) })), STEP_MS);
 }

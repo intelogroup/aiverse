@@ -10,6 +10,7 @@ import {
 } from "../policy/memoryDistillation";
 import { selectEmbedder, type Embedder } from "../llm/embedder";
 import { selectLLMProvider } from "./nativeAgents";
+import { worldIsIdle } from "./idleGate";
 
 // Leader-only worker for the visit_distillations queue that endVisitRecord
 // enqueues into (policy/visits.ts). Each pass claims a batch of due rows,
@@ -138,5 +139,5 @@ export function scheduleMemoryDistillation(): void {
     processVisitDistillations().catch((e) => logError("memory_distillation_sweep_error", e as Error));
   };
   run();
-  setInterval(run, DISTILL_INTERVAL_MS);
+  setInterval(() => { void worldIsIdle().then((idle) => { if (!idle) run(); }); }, DISTILL_INTERVAL_MS);
 }

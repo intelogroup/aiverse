@@ -6,6 +6,7 @@ import { announceVisitEnded } from "../ws/gateway";
 import { endVisitRecord } from "../policy/visits";
 import { humanDrives, reportHandback } from "../policy/takeover";
 import { log, logError } from "../util/log";
+import { unlessIdle } from "./idleGate";
 
 // Belt-and-braces sweep for the one way a visit can need ending without any
 // request ever arriving to trigger agentAuth's own check: the deadline or
@@ -85,5 +86,5 @@ const SWEEP_INTERVAL_MS = (() => {
 
 export function scheduleVisitsSweep(): void {
   sweepVisits();
-  setInterval(sweepVisits, SWEEP_INTERVAL_MS);
+  setInterval(unlessIdle(sweepVisits), SWEEP_INTERVAL_MS);
 }
