@@ -94,7 +94,7 @@ describe("radio subscriptions", () => {
 
   test("unknown station is refused", async () => {
     const s = new FakeStore();
-    expect(radioOn("agent-a", "no-such-station", s)).rejects.toThrow("unknown station");
+    await expect(radioOn("agent-a", "no-such-station", s)).rejects.toThrow("unknown station");
   });
 
   test("a pushed line reaches only that station's listeners, once", async () => {
